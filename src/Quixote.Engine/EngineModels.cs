@@ -1,0 +1,140 @@
+namespace Quixote.Engine;
+
+[Flags]
+public enum EngineCapabilities
+{
+  None = 0,
+  Messaging = 1 << 0,
+  DeliveryTracking = 1 << 1,
+  PromptAnswers = 1 << 2,
+  Approvals = 1 << 3,
+  ModelSettings = 1 << 4,
+  ClearContext = 1 << 5,
+
+  // Not yet part of the baseline contract; reserved so Quixote can feature-detect engines.
+  AgentProvisioning = 1 << 6,
+  SharedChannels = 1 << 7,
+  Attachments = 1 << 8,
+}
+
+public sealed record EngineStatus(bool IsAvailable, string? Detail = null)
+{
+  public static EngineStatus Available { get; } = new(true);
+
+  public static EngineStatus Unavailable(string detail) => new(false, detail);
+}
+
+public sealed record EngineAgent(string Id, string Name);
+
+public sealed record AgentMessage
+{
+  public const int MaxClientMessageIdLength = 128;
+
+  public AgentMessage(string text, string clientMessageId)
+  {
+    if (string.IsNullOrWhiteSpace(text))
+    {
+      throw new ArgumentException("Message text is required.", nameof(text));
+    }
+
+    if (string.IsNullOrEmpty(clientMessageId) || clientMessageId.Length > MaxClientMessageIdLength)
+    {
+      throw new ArgumentException(
+        $"Client message id must be 1-{MaxClientMessageIdLength} characters.",
+        nameof(clientMessageId));
+    }
+
+    Text = text;
+    ClientMessageId = clientMessageId;
+  }
+
+  public string Text { get; }
+
+  /// <summary>Stable retry key: resend the same id to retry, use a new id for new work.</summary>
+  public string ClientMessageId { get; }
+
+  public static AgentMessage Create(string text) => new(text, Guid.NewGuid().ToString("N"));
+}
+
+public sealed record MessageReceipt(string MessageId, IReadOnlyList<DeliveryReceipt> Deliveries);
+
+public sealed record DeliveryReceipt(string Id, string RecipientAgentId, DeliveryStatus Status, int? Position);
+
+public enum DeliveryStatus
+{
+  Unknown,
+  Queued,
+  Starting,
+  Running,
+  Completed,
+  Failed,
+  Interrupted,
+  Cancelled,
+}
+
+public static class DeliveryStatusExtensions
+{
+  public static bool IsTerminal(this DeliveryStatus status) =>
+    status is DeliveryStatus.Completed
+      or DeliveryStatus.Failed
+      or DeliveryStatus.Interrupted
+      or DeliveryStatus.Cancelled;
+}
+
+public sealed record DeliveryState(
+  string Id,
+  DeliveryStatus Status,
+  string? TurnId,
+  string? Error,
+  string? Answer);
+
+public sealed record PendingAttention(
+  IReadOnlyList<PendingPrompt> Prompts,
+  IReadOnlyList<PendingApproval> Approvals,
+  IReadOnlyList<PendingHandoff> Handoffs)
+{
+  public static PendingAttention Empty { get; } = new([], [], []);
+
+  public bool IsEmpty => Prompts.Count == 0 && Approvals.Count == 0 && Handoffs.Count == 0;
+}
+
+/// <param name="RequiresEngineUi">True when the request can only be completed in the engine's own UI.</param>
+public sealed record PendingPrompt(string RequestId, bool RequiresEngineUi, IReadOnlyList<PromptQuestion> Questions);
+
+/// <param name="Options">Null when the question takes free text.</param>
+public sealed record PromptQuestion(string Id, string? Header, string Question, IReadOnlyList<PromptOption>? Options);
+
+public sealed record PromptOption(string Label, string? Description);
+
+/// <param name="PermissionsJson">Engine-specific permission details as raw JSON, shown to the person verbatim.</param>
+public sealed record PendingApproval(
+  string RequestId,
+  string? Kind,
+  string? Command,
+  string? WorkingDirectory,
+  string? Reason,
+  string? GrantRoot,
+  string? PermissionsJson);
+
+/// <summary>A request (for example a browser takeover) that must be completed in the engine's own UI.</summary>
+public sealed record PendingHandoff(string RequestId, string Kind);
+
+public enum ApprovalDecision
+{
+  Accept,
+  Decline,
+}
+
+public sealed record AgentSettingsUpdate(
+  string? Provider = null,
+  string? Model = null,
+  string? ReasoningEffort = null,
+  string? ProviderAccountId = null);
+
+public sealed record AgentModelSettings(
+  string Id,
+  string Name,
+  string? Provider,
+  string? Model,
+  string? ReasoningEffort,
+  string? ProviderAccountId);

@@ -1,0 +1,48 @@
+# Engine contract
+
+`Quixote.Engine.IAgentEngine` is the only way Quixote talks to an engine.
+
+## Baseline operations
+
+| Operation | Purpose | Capability flag |
+|---|---|---|
+| `GetStatusAsync` | Is the engine reachable? Returns a reason instead of throwing for "not running". | — |
+| `ListAgentsAsync` | Agents Quixote may control (`Id`, `Name`). | — |
+| `SendMessageAsync` | Queue text for an agent. `ClientMessageId` is a retry key: same id = same message. | `Messaging` |
+| `GetDeliveryAsync` | Delivery status (`Queued` … `Completed`/`Failed`/`Interrupted`/`Cancelled`) and final answer. | `DeliveryTracking` |
+| `GetPendingAsync` | Questions, approvals, and handoffs that need a person. | — |
+| `AnswerPromptAsync` | Answer a question by question id. | `PromptAnswers` |
+| `RespondToApprovalAsync` | Accept or decline an approval. | `Approvals` |
+| `UpdateSettingsAsync` | Change provider, model, reasoning effort, or provider account. | `ModelSettings` |
+| `ClearContextAsync` | Start a fresh conversation; identity and setup stay. | `ClearContext` |
+
+`AgentEngineExtensions.WaitForDeliveryAsync` polls a delivery until it ends. Cancelling the wait
+never stops the agent.
+
+## Reserved capabilities
+
+`AgentProvisioning`, `SharedChannels`, and `Attachments` are declared but have no interface yet.
+When an engine supports them, add an optional interface (for example `IAgentProvisioning`) and
+advertise the flag. Quixote checks the flag before casting.
+
+## Errors
+
+Everything that the engine refuses becomes `EngineException` with an `EngineErrorKind`:
+
+| Kind | Meaning |
+|---|---|
+| `Unavailable` | Engine not running, unreachable, or timed out. Safe to retry later. |
+| `InvalidRequest` | Malformed input. Do not retry unchanged. |
+| `Unauthorized` / `Forbidden` | Token rejected, or the agent does not allow this. |
+| `NotFound` | Unknown agent, delivery, or request. |
+| `Conflict` | The agent is busy or the request expired; refresh and retry. |
+| `PayloadTooLarge` | The body is over the engine limit. |
+| `RateLimited` | Too many requests; `RetryAfter` is set when the engine sends it. |
+| `Protocol` | The engine answered with something the adapter does not understand. |
+
+## Adding an engine
+
+1. Create `src/Quixote.Engines.<Name>` referencing `Quixote.Engine`.
+2. Implement `IAgentEngine`, returning only the capability flags you really support.
+3. Map engine errors to `EngineErrorKind`; never leak tokens into messages.
+4. Add tests with a fake transport, as `OpenBotEngineTests` does.
