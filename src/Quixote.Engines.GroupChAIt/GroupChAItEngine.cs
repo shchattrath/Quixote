@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json;
 using Quixote.Engine;
 
@@ -9,7 +11,12 @@ namespace Quixote.Engines.GroupChAIt;
 /// Quixote adapter for GroupChAIt's loopback Web API. GroupChAIt owns sessions and room state;
 /// this adapter supplies Quixote's framing as message context.
 /// </summary>
-public sealed class GroupChAItEngine : IAgentEngine, IAgentFramingEngine
+public sealed class GroupChAItEngine :
+  IAgentEngine,
+  IAgentFramingEngine,
+  IEngineEventStream,
+  IRoomControlEngine,
+  IAgentLifecycleEngine
 {
   public const int MaxRequestBodyBytes = 64 * 1024;
 
@@ -32,7 +39,10 @@ public sealed class GroupChAItEngine : IAgentEngine, IAgentFramingEngine
     | EngineCapabilities.DeliveryTracking
     | EngineCapabilities.Approvals
     | EngineCapabilities.ClearContext
-    | EngineCapabilities.PromptOverrides;
+    | EngineCapabilities.PromptOverrides
+    | EngineCapabilities.LiveEvents
+    | EngineCapabilities.RoomControl
+    | EngineCapabilities.AgentLifecycle;
 
   public async Task<EngineStatus> GetStatusAsync(CancellationToken cancellationToken = default)
   {
@@ -201,8 +211,251 @@ public sealed class GroupChAItEngine : IAgentEngine, IAgentFramingEngine
       body: null,
       cancellationToken);
 
+  public async IAsyncEnumerable<EngineEvent> WatchEventsAsync(
+    long resumeAfter = 0,
+    IReadOnlyCollection<string>? agentIds = null,
+    [EnumeratorCancellation] CancellationToken cancellationToken = default)
+  {
+    ArgumentOutOfRangeException.ThrowIfNegative(resumeAfter);
+    var path = "api/stream?resumeAfter=" + resumeAfter;
+    if (agentIds is { Count: > 0 })
+    {
+      path += "&agentIds=" + Uri.EscapeDataString(string.Join(',', agentIds));
+    }
+
+    using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_baseUri, path));
+    request.Headers.Accept.Clear();
+    request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+    HttpResponseMessage response;
+    try
+    {
+      response = await _httpClient.SendAsync(
+        request,
+        HttpCompletionOption.ResponseHeadersRead,
+        cancellationToken).ConfigureAwait(false);
+    }
+    catch (HttpRequestException error)
+    {
+      throw new EngineException(
+        EngineErrorKind.Unavailable,
+        "GroupChAIt's event stream could not be opened.",
+        innerException: error);
+    }
+
+    using (response)
+    {
+      if (!response.IsSuccessStatusCode)
+      {
+        var content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        throw CreateError(response.StatusCode, content);
+      }
+
+      await using var stream = await response.Content
+        .ReadAsStreamAsync(cancellationToken)
+        .ConfigureAwait(false);
+      using var reader = new StreamReader(stream, Encoding.UTF8);
+      var eventName = "";
+      var data = new StringBuilder();
+      var eventId = "";
+      while (!cancellationToken.IsCancellationRequested)
+      {
+        var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+        if (line is null)
+        {
+          yield break;
+        }
+
+        if (line.Length == 0)
+        {
+          var parsed = ParseEvent(eventName, eventId, data.ToString());
+          eventName = "";
+          eventId = "";
+          data.Clear();
+          if (parsed is not null)
+          {
+            yield return parsed;
+          }
+
+          continue;
+        }
+
+        if (line.StartsWith(":", StringComparison.Ordinal))
+        {
+          continue;
+        }
+
+        if (line.StartsWith("event:", StringComparison.Ordinal))
+        {
+          eventName = line["event:".Length..].TrimStart();
+        }
+        else if (line.StartsWith("id:", StringComparison.Ordinal))
+        {
+          eventId = line["id:".Length..].TrimStart();
+        }
+        else if (line.StartsWith("data:", StringComparison.Ordinal))
+        {
+          if (data.Length > 0)
+          {
+            data.Append('\n');
+          }
+
+          data.Append(line["data:".Length..].TrimStart());
+        }
+      }
+    }
+  }
+
+  public async Task<RoomControlState> GetRoomControlStateAsync(
+    CancellationToken cancellationToken = default)
+  {
+    var state = await SendAsync<PauseResponseDto>(
+      HttpMethod.Get,
+      "api/room/pause",
+      body: null,
+      cancellationToken).ConfigureAwait(false);
+    return new RoomControlState(state.RoomPaused);
+  }
+
+  public async Task<RoomControlState> SetRoomPausedAsync(
+    bool paused,
+    CancellationToken cancellationToken = default)
+  {
+    var state = await SendAsync<PauseResponseDto>(
+      HttpMethod.Post,
+      "api/room/pause",
+      new { roomPaused = paused },
+      cancellationToken).ConfigureAwait(false);
+    return new RoomControlState(state.RoomPaused);
+  }
+
+  public Task CancelTurnAsync(
+    string agentId,
+    string? deliveryId = null,
+    CancellationToken cancellationToken = default) =>
+    SendAsync<JsonElement>(
+      HttpMethod.Post,
+      AcpPath(agentId, "cancel"),
+      body: null,
+      cancellationToken);
+
+  public async Task<IReadOnlyList<AgentLifecycleInfo>> ListAgentDetailsAsync(
+    CancellationToken cancellationToken = default)
+  {
+    var state = await GetStateAsync(cancellationToken).ConfigureAwait(false);
+    var sessions = (state.AcpSessions ?? [])
+      .ToDictionary(session => session.ProfileId, StringComparer.Ordinal);
+    return (state.Profiles ?? [])
+      .Select(profile => ToLifecycleInfo(profile, sessions.GetValueOrDefault(profile.Id)))
+      .ToList();
+  }
+
+  public async Task<AgentLifecycleInfo> CreateAgentAsync(
+    AgentCreateRequest request,
+    CancellationToken cancellationToken = default)
+  {
+    ArgumentNullException.ThrowIfNull(request);
+    RejectModelFields(request.Provider, request.Model);
+    var created = await SendAsync<ProfileResponseDto>(
+      HttpMethod.Post,
+      "api/profiles",
+      new ProfileWriteDto(
+        request.Name,
+        "#6366F1",
+        "Complete the tasks assigned by Quixote.",
+        false,
+        request.WorkingDirectory),
+      cancellationToken).ConfigureAwait(false);
+    if (request.Framing is not null)
+    {
+      await SetAgentFramingAsync(created.Profile.Id, request.Framing, cancellationToken).ConfigureAwait(false);
+    }
+
+    return ToLifecycleInfo(created.Profile, null);
+  }
+
+  public async Task<AgentLifecycleInfo> UpdateAgentAsync(
+    string agentId,
+    AgentUpdateRequest request,
+    CancellationToken cancellationToken = default)
+  {
+    ArgumentNullException.ThrowIfNull(request);
+    RejectModelFields(request.Provider, request.Model);
+    var current = (await GetStateAsync(cancellationToken).ConfigureAwait(false)).Profiles?
+      .FirstOrDefault(profile => profile.Id == agentId)
+      ?? throw new EngineException(EngineErrorKind.NotFound, "Agent was not found.", 404);
+    var updated = await SendAsync<ProfileResponseDto>(
+      HttpMethod.Put,
+      ProfilePath(agentId),
+      new ProfileWriteDto(
+        request.Name ?? current.DisplayName,
+        current.Accent,
+        current.PersonalityPrompt,
+        current.AllowAllActions,
+        request.WorkingDirectory ?? current.WorkingDirectory),
+      cancellationToken).ConfigureAwait(false);
+    if (request.Framing is not null)
+    {
+      await SetAgentFramingAsync(agentId, request.Framing, cancellationToken).ConfigureAwait(false);
+    }
+
+    return ToLifecycleInfo(updated.Profile, null);
+  }
+
+  public Task DeleteAgentAsync(string agentId, CancellationToken cancellationToken = default) =>
+    SendAsync<JsonElement>(
+      HttpMethod.Delete,
+      ProfilePath(agentId),
+      body: null,
+      cancellationToken);
+
+  public async Task<AgentLifecycleInfo> StartAgentAsync(
+    string agentId,
+    string? workingDirectory = null,
+    CancellationToken cancellationToken = default)
+  {
+    var profile = await GetProfileAsync(agentId, cancellationToken).ConfigureAwait(false);
+    var snapshot = await SendAsync<AcpSessionDto>(
+      HttpMethod.Post,
+      AcpPath(agentId, "start"),
+      new StartAgentRequestDto(workingDirectory),
+      cancellationToken).ConfigureAwait(false);
+    return new AgentLifecycleInfo(
+      snapshot.ProfileId,
+      profile.DisplayName,
+      ParseRuntimeState(snapshot.Status),
+      snapshot.Cwd ?? profile.WorkingDirectory,
+      Role: profile.Role);
+  }
+
+  public async Task<AgentLifecycleInfo> StopAgentAsync(
+    string agentId,
+    CancellationToken cancellationToken = default)
+  {
+    var profile = await GetProfileAsync(agentId, cancellationToken).ConfigureAwait(false);
+    var snapshot = await SendAsync<AcpSessionDto>(
+      HttpMethod.Post,
+      AcpPath(agentId, "stop"),
+      body: null,
+      cancellationToken).ConfigureAwait(false);
+    return new AgentLifecycleInfo(
+      snapshot.ProfileId,
+      profile.DisplayName,
+      ParseRuntimeState(snapshot.Status),
+      snapshot.Cwd ?? profile.WorkingDirectory,
+      Role: profile.Role);
+  }
+
   private Task<StateDto> GetStateAsync(CancellationToken cancellationToken) =>
     SendAsync<StateDto>(HttpMethod.Get, "api/state", body: null, cancellationToken);
+
+  private async Task<ProfileDto> GetProfileAsync(
+    string agentId,
+    CancellationToken cancellationToken)
+  {
+    return (await GetStateAsync(cancellationToken).ConfigureAwait(false)).Profiles?
+      .FirstOrDefault(profile => profile.Id == agentId)
+      ?? throw new EngineException(EngineErrorKind.NotFound, "Agent was not found.", 404);
+  }
 
   private static string AcpPath(string agentId, params string[] segments)
   {
@@ -218,6 +471,81 @@ public sealed class GroupChAItEngine : IAgentEngine, IAgentFramingEngine
 
   private static AgentFramingDto? ToWire(AgentFraming? framing) =>
     framing is null ? null : new(framing.SystemPrompt, framing.Role, framing.Instructions);
+
+  private static AgentLifecycleInfo ToLifecycleInfo(
+    ProfileDto profile,
+    AcpSessionSummaryDto? session) =>
+    new(
+      profile.Id,
+      profile.DisplayName,
+      ParseRuntimeState(session?.Status),
+      session?.Cwd ?? profile.WorkingDirectory,
+      Role: profile.Role,
+      Detail: profile.QuixoteFraming is null ? null : "Quixote framing applied");
+
+  private static AgentRuntimeState ParseRuntimeState(string? status) => status switch
+  {
+    "stopped" => AgentRuntimeState.Stopped,
+    "starting" => AgentRuntimeState.Starting,
+    "ready" => AgentRuntimeState.Running,
+    "error" => AgentRuntimeState.Error,
+    _ => AgentRuntimeState.Unknown
+  };
+
+  private static void RejectModelFields(string? provider, string? model)
+  {
+    if (provider is not null || model is not null)
+    {
+      throw new ArgumentException("GroupChAIt does not expose provider/model lifecycle settings.");
+    }
+  }
+
+  private static EngineEvent? ParseEvent(string eventName, string eventId, string data)
+  {
+    if (string.IsNullOrWhiteSpace(data))
+    {
+      return null;
+    }
+
+    try
+    {
+      using var document = JsonDocument.Parse(data);
+      var root = document.RootElement;
+      var type = eventName == "reset"
+        ? "reset-required"
+        : root.TryGetProperty("type", out var typeValue)
+          ? typeValue.GetString()
+          : null;
+      var sequence = root.TryGetProperty("sequence", out var sequenceValue) &&
+        sequenceValue.TryGetInt64(out var value)
+          ? value
+          : long.TryParse(eventId, out var parsedId)
+            ? parsedId
+            : (long?)null;
+      var agentId = root.TryGetProperty("profileId", out var profileId)
+        ? profileId.GetString()
+        : null;
+      var reason = root.TryGetProperty("reason", out var reasonValue)
+        ? reasonValue.GetString()
+        : null;
+      var kind = type switch
+      {
+        "reset-required" => EngineEventKind.ResetRequired,
+        "roster" => EngineEventKind.AgentsUpdated,
+        "acp" => EngineEventKind.PendingUpdated,
+        "room" => EngineEventKind.RoomStateUpdated,
+        _ => EngineEventKind.Unknown
+      };
+      return new EngineEvent(kind, sequence, agentId, Reason: reason);
+    }
+    catch (JsonException error)
+    {
+      throw new EngineException(
+        EngineErrorKind.Protocol,
+        "GroupChAIt sent an event Quixote does not understand.",
+        innerException: error);
+    }
+  }
 
   private static AcpPermissionOptionDto? SelectPermissionOption(
     AcpPendingPermissionDto permission,

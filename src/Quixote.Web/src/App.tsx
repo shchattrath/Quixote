@@ -13,6 +13,7 @@ const EMPTY: AppState = {
   lead: { name: "Quixote", role: "Lead", identity: "Owl", framing: { systemPrompt: "", role: "Lead", instructions: "" } },
   agents: [],
   notes: [],
+  roomControl: null,
   deliveryStates: [],
   messages: [],
 };
@@ -20,7 +21,9 @@ const EMPTY: AppState = {
 export default function App() {
   const [state, setState] = useState(EMPTY);
   const [tab, setTab] = useState<Tab>("room");
-  const [selectedId, setSelectedId] = useState("");
+  const [chatId, setChatId] = useState("");
+  const [profileId, setProfileId] = useState("");
+  const [eventStreamLive, setEventStreamLive] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [baseUrl, setBaseUrl] = useState(EMPTY.groupChAItBaseUrl);
@@ -34,7 +37,8 @@ export default function App() {
   const leadDirty = useRef(false);
   const baseUrlDirty = useRef(false);
 
-  const selected = state.agents.find((agent) => agent.id === selectedId) ?? state.agents[0];
+  const selected = state.agents.find((agent) => agent.id === profileId) ?? state.agents[0];
+  const chatAgent = state.agents.find((agent) => agent.id === chatId);
   const hasCapability = (name: string) => state.capabilityNames.includes(name);
   const states = useMemo(
     () => new Map(state.deliveryStates.map((delivery) => [delivery.id, delivery])),
@@ -47,7 +51,9 @@ export default function App() {
       setState(next);
       if (!leadDirty.current) setLeadFraming(next.lead.framing);
       if (!baseUrlDirty.current) setBaseUrl(next.groupChAItBaseUrl);
-      setSelectedId((current) =>
+      setChatId((current) =>
+        current && next.agents.some((agent) => agent.id === current) ? current : "");
+      setProfileId((current) =>
         current && next.agents.some((agent) => agent.id === current)
           ? current
           : next.agents[0]?.id ?? "");
@@ -59,9 +65,27 @@ export default function App() {
 
   useEffect(() => {
     void refresh();
+  }, []);
+
+  const hasLiveEvents = state.capabilityNames.includes("LiveEvents");
+
+  useEffect(() => {
+    if (!hasLiveEvents) {
+      setEventStreamLive(false);
+      return;
+    }
+    const source = new EventSource("/api/events");
+    source.onopen = () => setEventStreamLive(true);
+    source.onmessage = () => void refresh();
+    source.onerror = () => setEventStreamLive(false);
+    return () => source.close();
+  }, [hasLiveEvents, state.engineId]);
+
+  useEffect(() => {
+    if (eventStreamLive) return;
     const timer = window.setInterval(() => void refresh(), 4000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [eventStreamLive]);
 
   useEffect(() => {
     if (selected) setFraming(selected.framing);
@@ -83,7 +107,8 @@ export default function App() {
     await run(async () => {
       const next = await api.engine(engineId, baseUrl);
       setState(next);
-      setSelectedId(next.agents[0]?.id ?? "");
+      setChatId("");
+      setProfileId(next.agents[0]?.id ?? "");
       setBaseUrl(next.groupChAItBaseUrl);
       baseUrlDirty.current = false;
     });
@@ -129,8 +154,8 @@ export default function App() {
 
   const roomMessages = state.messages.slice(-200);
   const chatMessages = useMemo(
-    () => selected ? state.messages.filter((message) => message.agentId === selected.id) : [],
-    [selected?.id, state.messages],
+    () => chatAgent ? state.messages.filter((message) => message.agentId === chatAgent.id) : [],
+    [chatAgent?.id, state.messages],
   );
 
   return (
@@ -141,8 +166,8 @@ export default function App() {
           {(["room", "agents", "health"] as Tab[]).map((item) => (
             <button
               key={item}
-              className={`tab ${tab === item && !selectedId ? "active" : ""}`}
-              onClick={() => { setTab(item); setSelectedId(""); }}
+              className={`tab ${tab === item && !chatId ? "active" : ""}`}
+              onClick={() => { setTab(item); setChatId(""); }}
             >
               {item[0].toUpperCase() + item.slice(1)}
             </button>
@@ -152,10 +177,10 @@ export default function App() {
           <div className="rail-title">Direct chats</div>
           {state.agents.map((agent) => (
             <button
-              className={`nav-item ${selectedId === agent.id ? "active" : ""}`}
+              className={`nav-item ${chatId === agent.id ? "active" : ""}`}
               style={{ "--accent": accent(agent.id) } as CSSProperties}
               key={agent.id}
-              onClick={() => { setSelectedId(agent.id); setTab("room"); }}
+              onClick={() => { setChatId(agent.id); setProfileId(agent.id); setTab("room"); }}
             >
               <Avatar agent={agent} size={24} />
               <span className="ellipsis grow">@{agent.name}</span>
@@ -182,18 +207,18 @@ export default function App() {
 
       <main className="view-col">
         {error && <div className="global-error" role="alert">{error}<button onClick={() => setError("")}>Dismiss</button></div>}
-        <div className="view" key={selectedId || tab}>
-          {selectedId && selected
+        <div className="view" key={chatId || tab}>
+          {chatId && chatAgent
             ? <DirectChat
-                agent={selected}
+                agent={chatAgent}
                 messages={chatMessages}
                 states={states}
                 draft={draft}
                 setDraft={setDraft}
                 busy={busy}
                 hasCapability={hasCapability}
-                send={() => void sendMessage(selected.id)}
-                clear={() => selected && void run(() => api.clear(selected.id))}
+                send={() => void sendMessage(chatAgent.id)}
+                clear={() => void run(() => api.clear(chatAgent.id))}
                 answerPrompt={answerPrompt}
                 run={run}
               />
@@ -207,6 +232,7 @@ export default function App() {
                   draft={draft}
                   setDraft={setDraft}
                   busy={busy}
+                  hasCapability={hasCapability}
                   notesOpen={notesOpen}
                   setNotesOpen={setNotesOpen}
                   noteKey={noteKey}
@@ -222,7 +248,7 @@ export default function App() {
                 ? <AgentsView
                     state={state}
                     selectedId={selected?.id ?? ""}
-                    onSelect={setSelectedId}
+                    onSelect={setProfileId}
                     framing={framing}
                     setFraming={setFraming}
                     leadFraming={leadFraming}
@@ -248,6 +274,7 @@ function RoomView(props: {
   draft: string;
   setDraft: (value: string) => void;
   busy: boolean;
+  hasCapability: (name: string) => boolean;
   notesOpen: boolean;
   setNotesOpen: (value: boolean) => void;
   noteKey: string;
@@ -266,21 +293,26 @@ function RoomView(props: {
   return <div className="room">
     <aside className="roster">
       <div className="rail-title">Agents</div>
-      {props.state.agents.map((agent) => (
-        <div className="roster-item" style={{ "--accent": accent(agent.id) } as CSSProperties} key={agent.id}>
+      {props.state.agents.map((agent) => {
+        const active = activeDeliveryFor(agent.id, props.messages, props.states);
+        return <div className="roster-item" style={{ "--accent": accent(agent.id) } as CSSProperties} key={agent.id}>
           <Avatar agent={agent} size={36} />
           <div className="roster-main">
             <div className="roster-name"><b>@{agent.name}</b><StatusPill ready={props.state.isAvailable} /></div>
-            <div className="small muted">{pendingCount(agent)} pending · {agent.pending.handoffs.length} handoff</div>
+            <div className="small muted">{agent.runtimeState ?? "ready"} · {pendingCount(agent)} pending</div>
+            {active && props.hasCapability("RoomControl") && <button className="btn small danger" onClick={() => void props.run(() => api.cancelTurn(agent.id, active.id))}>Cancel turn</button>}
           </div>
-        </div>
-      ))}
+        </div>;
+      })}
       {!props.state.agents.length && <p className="muted small pad">No agents are available from the active engine.</p>}
     </aside>
     <section className="room-main">
       <header className="topbar">
         <div><h1>Room</h1><div className="muted small">{props.state.agents.length} connected through {props.state.engineId}</div></div>
-        <button className={`pill action ${props.notesOpen ? "on" : ""}`} onClick={() => props.setNotesOpen(!props.notesOpen)}>📌 Shared Notes <span className="count">{props.state.notes.length}</span></button>
+        <div className="row">
+          {props.hasCapability("RoomControl") && props.state.roomControl && <button className={`pill action ${props.state.roomControl.isPaused ? "warn" : ""}`} onClick={() => void props.run(() => api.setRoomPaused(!props.state.roomControl!.isPaused))}>{props.state.roomControl.isPaused ? "▶ Resume Room" : "⏸ Pause Room"}</button>}
+          <button className={`pill action ${props.notesOpen ? "on" : ""}`} onClick={() => props.setNotesOpen(!props.notesOpen)}>📌 Shared Notes <span className="count">{props.state.notes.length}</span></button>
+        </div>
       </header>
       {props.notesOpen && <section className="notes">
         {props.state.notes.map((note) => <div className="note" key={note.key}>
@@ -325,10 +357,14 @@ function DirectChat(props: {
   answerPrompt: (agent: Agent, prompt: PendingPrompt) => Promise<void>;
   run: (action: () => Promise<unknown>) => Promise<void>;
 }) {
+  const active = activeDeliveryFor(props.agent.id, props.messages, props.states);
   return <div className="agent-chat" style={{ "--accent": accent(props.agent.id) } as CSSProperties}>
     <header className="topbar chat-head">
       <div className="row chat-id"><Avatar agent={props.agent} size={38} /><div><h1>@{props.agent.name}</h1><span className="state-pill idle"><i className="dot" />Ready</span></div></div>
-      {props.hasCapability("ClearContext") && <button className="btn danger" onClick={props.clear}>Clear context</button>}
+      <div className="row">
+        {active && props.hasCapability("RoomControl") && <button className="btn" onClick={() => void props.run(() => api.cancelTurn(props.agent.id, active.id))}>Cancel turn</button>}
+        {props.hasCapability("ClearContext") && <button className="btn danger" onClick={props.clear}>Clear context</button>}
+      </div>
     </header>
     <div className="chat-thread">
       {!props.messages.length && <div className="empty">Session ready. Say hello below.</div>}
@@ -364,20 +400,89 @@ function AgentsView(props: {
   run: (action: () => Promise<unknown>) => Promise<void>;
 }) {
   const selected = props.state.agents.find((agent) => agent.id === props.selectedId) ?? props.state.agents[0];
+  const lifecycle = props.hasCapability("AgentLifecycle");
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState("");
+  const [workingDirectory, setWorkingDirectory] = useState("");
+  const [provider, setProvider] = useState("");
+  const [model, setModel] = useState("");
+
+  useEffect(() => {
+    if (creating) return;
+    setName(selected?.name ?? "");
+    setWorkingDirectory(selected?.workingDirectory ?? "");
+    setProvider(selected?.provider ?? "");
+    setModel(selected?.model ?? "");
+  }, [selected?.id, creating]);
+
+  const request = () => ({
+    name: name.trim(),
+    workingDirectory: workingDirectory.trim() || null,
+    provider: provider.trim() || null,
+    model: model.trim() || null,
+    framing: props.framing,
+  });
+
+  const saveLifecycle = async () => {
+    await props.run(async () => {
+      const info = creating
+        ? await api.createAgent(request())
+        : selected
+          ? await api.updateAgent(selected.id, request())
+          : null;
+      if (info) {
+        props.onSelect(info.id);
+        setCreating(false);
+      }
+    });
+  };
+
+  const start = () => selected && void props.run(() =>
+    api.startAgent(selected.id, workingDirectory.trim() || undefined));
+  const stop = () => selected && void props.run(() => api.stopAgent(selected.id));
+  const remove = () => {
+    if (selected && window.confirm(`Delete @${selected.name}?`)) {
+      void props.run(() => api.deleteAgent(selected.id));
+    }
+  };
+
   return <div className="agents">
     <aside className="roster">
       <div className="rail-title">Profiles</div>
-      {props.state.agents.map((agent) => <button className={`nav-item ${selected?.id === agent.id ? "active" : ""}`} style={{ "--accent": accent(agent.id) } as CSSProperties} key={agent.id} onClick={() => props.onSelect(agent.id)}><Avatar agent={agent} size={30} /><b>@{agent.name}</b><i className="dot accent" /></button>)}
+      {props.state.agents.map((agent) => <button className={`nav-item ${!creating && selected?.id === agent.id ? "active" : ""}`} style={{ "--accent": accent(agent.id) } as CSSProperties} key={agent.id} onClick={() => { setCreating(false); props.onSelect(agent.id); }}><Avatar agent={agent} size={30} /><span className="grow"><b>@{agent.name}</b><span className="small muted">{agent.runtimeState ?? "ready"}</span></span><i className="dot accent" /></button>)}
+      {lifecycle && <button className={`nav-item new ${creating ? "active" : ""}`} onClick={() => {
+        setCreating(true);
+        setName("");
+        setWorkingDirectory("");
+        setProvider("");
+        setModel("");
+        props.setFraming({
+          systemPrompt: "You are a focused worker agent coordinated by Quixote, the lead owl.",
+          role: "Worker",
+          instructions: "Deliver concrete work, surface risks, and ask only when needed.",
+        });
+      }}>+ New agent</button>}
     </aside>
     <section className="editor enter">
-      <header className="editor-head"><Avatar agent={selected} size={48} /><div><h1>{selected ? `@${selected.name}` : "Agents"}</h1><div className="muted small">Quixote-owned framing and engine capabilities</div></div></header>
-      {!selected && <div className="empty">No engine agents are available to edit.</div>}
-      {selected && <>
+      <header className="editor-head"><Avatar agent={creating ? undefined : selected} size={48} /><div><h1>{creating ? "New agent" : selected ? `@${selected.name}` : "Agents"}</h1><div className="muted small">{lifecycle ? "Profile, runtime, and Quixote-owned framing" : "Quixote-owned framing"}</div></div></header>
+      {!creating && !selected && <div className="empty">No engine agents are available to edit.</div>}
+      {(creating || selected) && <>
+        {lifecycle && <div className="lifecycle-grid">
+          <label className="field"><span className="label">Name</span><input className="input" value={name} onChange={(event) => setName(event.target.value)} /></label>
+          <label className="field"><span className="label">Working directory</span><input className="input mono" value={workingDirectory} onChange={(event) => setWorkingDirectory(event.target.value)} /></label>
+          <label className="field"><span className="label">Provider</span><input className="input" value={provider} onChange={(event) => setProvider(event.target.value)} /></label>
+          <label className="field"><span className="label">Model</span><input className="input" value={model} onChange={(event) => setModel(event.target.value)} /></label>
+        </div>}
         <label className="field"><span className="label">Role</span><input className="input" value={props.framing.role ?? ""} onChange={(event) => props.setFraming({ ...props.framing, role: event.target.value })} /></label>
         <label className="field"><span className="label">System prompt</span><textarea className="input" rows={7} value={props.framing.systemPrompt} onChange={(event) => props.setFraming({ ...props.framing, systemPrompt: event.target.value })} /></label>
         <label className="field"><span className="label">Instructions</span><textarea className="input" rows={5} value={props.framing.instructions ?? ""} onChange={(event) => props.setFraming({ ...props.framing, instructions: event.target.value })} /></label>
-        <button className="btn primary" disabled={props.busy || !props.framing.systemPrompt.trim()} onClick={() => void props.run(() => api.framing(selected.id, props.framing))}>Save framing</button>
-        {props.hasCapability("ClearContext") && <button className="btn" onClick={() => void props.run(() => api.clear(selected.id))}>Clear context</button>}
+        <div className="row wrap">
+          {lifecycle
+            ? <button className="btn primary" disabled={props.busy || !name.trim() || !props.framing.systemPrompt.trim()} onClick={() => void saveLifecycle()}>{creating ? "Create agent" : "Save agent"}</button>
+            : selected && <button className="btn primary" disabled={props.busy || !props.framing.systemPrompt.trim()} onClick={() => void props.run(() => api.framing(selected.id, props.framing))}>Save framing</button>}
+          {!creating && selected && lifecycle && <><button className="btn" disabled={props.busy} onClick={start}>Start</button><button className="btn" disabled={props.busy} onClick={stop}>Stop</button><button className="btn danger" disabled={props.busy} onClick={remove}>Delete</button></>}
+          {!creating && selected && props.hasCapability("ClearContext") && <button className="btn" onClick={() => void props.run(() => api.clear(selected.id))}>Clear context</button>}
+        </div>
       </>}
       <section className="card connection">
         <h2>Quixote lead framing</h2>
@@ -435,6 +540,18 @@ function StatusPill({ ready }: { ready: boolean }) {
 }
 function pendingCount(agent: Agent) {
   return agent.pending.prompts.length + agent.pending.approvals.length + agent.pending.handoffs.length;
+}
+function activeDeliveryFor(agentId: string, messages: Message[], states: Map<string, DeliveryState>) {
+  for (const message of [...messages].reverse().filter((item) => item.agentId === agentId)) {
+    for (const receipt of message.deliveries) {
+      const state = states.get(receipt.id);
+      if (state && !isTerminal(state.status)) return state;
+    }
+  }
+  return null;
+}
+function isTerminal(status: string) {
+  return ["Completed", "Failed", "Interrupted", "Cancelled"].includes(status);
 }
 function accent(seed: string) {
   const colors = ["#6366f1", "#10b981", "#ec4899", "#f59e0b", "#06b6d4", "#8b5cf6"];

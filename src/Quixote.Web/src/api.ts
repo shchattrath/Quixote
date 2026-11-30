@@ -1,4 +1,4 @@
-import type { AgentSettingsUpdate, AppState, DeliveryState, Framing, Message } from "./types";
+import type { AgentLifecycleInfo, AgentLifecycleRequest, AgentSettingsUpdate, AppState, DeliveryState, Framing, Message } from "./types";
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(path, {
@@ -33,6 +33,20 @@ export const api = {
     call("POST", "/api/notes", { key, content }),
   deleteNote: (key: string) =>
     call("DELETE", `/api/notes/${enc(key)}`),
+  setRoomPaused: (paused: boolean) =>
+    call("PUT", "/api/room-control", { paused }),
+  cancelTurn: (agentId: string, deliveryId?: string) =>
+    call("POST", `/api/turns/${enc(agentId)}/cancel`, { deliveryId }),
+  createAgent: (request: AgentLifecycleRequest) =>
+    call<AgentLifecycleInfo>("POST", "/api/agents", request),
+  updateAgent: (agentId: string, request: AgentLifecycleRequest) =>
+    call<AgentLifecycleInfo>("PUT", `/api/agents/${enc(agentId)}`, request),
+  deleteAgent: (agentId: string) =>
+    call("DELETE", `/api/agents/${enc(agentId)}`),
+  startAgent: (agentId: string, workingDirectory?: string) =>
+    call<AgentLifecycleInfo>("POST", `/api/agents/${enc(agentId)}/start`, { workingDirectory }),
+  stopAgent: (agentId: string) =>
+    call<AgentLifecycleInfo>("POST", `/api/agents/${enc(agentId)}/stop`),
   prompt: (agentId: string, requestId: string, answers: Record<string, string[]>) =>
     call("POST", `/api/prompts/${enc(agentId)}/${enc(requestId)}`, { answers }),
   approval: (agentId: string, requestId: string, accept: boolean) =>

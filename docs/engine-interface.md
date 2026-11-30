@@ -24,7 +24,14 @@ never stops the agent.
 - `PromptOverrides` (`IAgentFramingEngine` + optional `AgentMessage.Framing`): lets Quixote push
   Quixote-owned system prompts, roles, and instructions to an engine rather than letting the engine
   own agent framing.
-- Add further capability flags and optional interfaces only when an engine implements them.
+- `LiveEvents` (`IEngineEventStream`): streams `EngineEvent` notifications (`DeliveryUpdated`,
+  `PendingUpdated`, `AgentsUpdated`, `RoomStateUpdated`, `ResetRequired`) with optional
+  `resumeAfter` sequence cursor so Quixote can update live without polling.
+- `RoomControl` (`IRoomControlEngine`): pause/resume room dispatch (`GetRoomControlStateAsync`,
+  `SetRoomPausedAsync`) and cancel an active turn (`CancelTurnAsync`).
+- `AgentLifecycle` (`IAgentLifecycleEngine`): inspect runtime state and working directories
+  (`ListAgentDetailsAsync`), create/update/delete agents, and start/stop agent runtimes.
+- Only advertise a capability flag when the engine adapter and backing runtime actually implement it.
 
 ## Errors
 

@@ -1,5 +1,4 @@
 using System.Text.Json.Serialization;
-using System.Text.Json;
 
 namespace Quixote.Engines.OpenBot;
 
@@ -72,13 +71,3 @@ internal sealed record SettingsResponseDto(
   string? Model,
   string? ReasoningEffort,
   string? ProviderAccountId);
-
-public sealed record OpenBotBridgeNotification(
-  string Type,
-  long? Sequence = null,
-  string? EventId = null,
-  DateTimeOffset? OccurredAt = null,
-  string? Kind = null,
-  string? AgentId = null,
-  JsonElement? Data = null,
-  string? Reason = null);

@@ -48,6 +48,12 @@ export interface Agent {
     handoffs: PendingHandoff[];
   };
   framing: Framing;
+  runtimeState: string | null;
+  workingDirectory: string | null;
+  provider: string | null;
+  model: string | null;
+  role: string | null;
+  detail: string | null;
 }
 
 export interface DeliveryReceipt {
@@ -74,8 +80,33 @@ export interface AppState {
   lead: { name: string; role: string; identity: string; framing: Framing };
   agents: Agent[];
   notes: Note[];
+  roomControl: RoomControlState | null;
   deliveryStates: DeliveryState[];
   messages: Message[];
+}
+
+export interface RoomControlState {
+  isPaused: boolean;
+  reason: string | null;
+}
+
+export interface AgentLifecycleRequest {
+  name: string;
+  workingDirectory?: string | null;
+  provider?: string | null;
+  model?: string | null;
+  framing: Framing | null;
+}
+
+export interface AgentLifecycleInfo {
+  id: string;
+  name: string;
+  runtimeState: string;
+  workingDirectory: string | null;
+  provider: string | null;
+  model: string | null;
+  role: string | null;
+  detail: string | null;
 }
 
 export interface Note {

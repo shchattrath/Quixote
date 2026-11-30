@@ -5,9 +5,27 @@ namespace Quixote.Engines.GroupChAIt;
 internal sealed record StateDto(
   bool HostReady,
   string? HostError,
-  List<RosterDto>? Roster);
+  List<RosterDto>? Roster,
+  List<ProfileDto>? Profiles,
+  List<AcpSessionSummaryDto>? AcpSessions);
 
 internal sealed record RosterDto(string ProfileId, string Name);
+
+internal sealed record ProfileDto(
+  string Id,
+  string DisplayName,
+  string Accent,
+  string PersonalityPrompt,
+  string Role,
+  bool AllowAllActions,
+  AgentFramingDto? QuixoteFraming,
+  string? WorkingDirectory);
+
+internal sealed record AcpSessionSummaryDto(
+  string ProfileId,
+  string Status,
+  string? Cwd,
+  bool IsWorking);
 
 internal sealed record AcpSessionDto(
   string ProfileId,
@@ -53,6 +71,19 @@ internal sealed record DeliveryDto(
 internal sealed record PermissionResponseRequest(string RequestId, string OptionId);
 
 internal sealed record PermissionResponseDto(string ProfileId);
+
+internal sealed record ProfileWriteDto(
+  string DisplayName,
+  string Accent,
+  string PersonalityPrompt,
+  bool AllowAllActions,
+  string? WorkingDirectory);
+
+internal sealed record ProfileResponseDto(ProfileDto Profile);
+
+internal sealed record StartAgentRequestDto(string? Cwd);
+
+internal sealed record PauseResponseDto(bool RoomPaused);
 
 internal static class WireJson
 {

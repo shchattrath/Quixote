@@ -29,19 +29,133 @@ internal sealed class QuixoteUiService
     var lead = _framing.Lead;
     if (!status.IsAvailable)
     {
-      return State(engine, status, lead, []);
+      return State(engine, status, lead, [], null);
     }
 
+    var lifecycle = await GetAgentDetailsAsync(engine, token);
     var roster = new List<AgentStateDto>();
     foreach (var agent in await engine.ListAgentsAsync(token))
     {
       var pending = await engine.GetPendingAsync(agent.Id, token);
       var framing = _framing.Get(engine.EngineId, agent.Id);
-      roster.Add(AgentDto(agent, pending, framing));
+      roster.Add(AgentDto(agent, lifecycle.GetValueOrDefault(agent.Id), pending, framing));
     }
     await RefreshDeliveriesAsync(engine, token);
-    return State(engine, status, lead, roster);
+    var roomControl = await GetRoomControlStateAsync(engine, token);
+    return State(engine, status, lead, roster, roomControl);
   }
+
+  public IAsyncEnumerable<EngineEvent> WatchEventsAsync(long resumeAfter, CancellationToken token)
+  {
+    var engine = RequireCapability<IEngineEventStream>(EngineCapabilities.LiveEvents);
+    return engine.WatchEventsAsync(resumeAfter, cancellationToken: token);
+  }
+
+  public Task<RoomControlState> GetRoomControlStateAsync(CancellationToken token) =>
+    RequireCapability<IRoomControlEngine>(EngineCapabilities.RoomControl)
+      .GetRoomControlStateAsync(token);
+
+  public Task<RoomControlState> SetRoomPausedAsync(bool paused, CancellationToken token) =>
+    RequireCapability<IRoomControlEngine>(EngineCapabilities.RoomControl)
+      .SetRoomPausedAsync(paused, token);
+
+  public Task CancelTurnAsync(string agentId, string? deliveryId, CancellationToken token) =>
+    RequireCapability<IRoomControlEngine>(EngineCapabilities.RoomControl)
+      .CancelTurnAsync(agentId, deliveryId, token);
+
+  public async Task<IReadOnlyList<AgentLifecycleInfo>> ListAgentDetailsAsync(CancellationToken token)
+  {
+    var engine = RequireCapability<IAgentLifecycleEngine>(EngineCapabilities.AgentLifecycle);
+    return await engine.ListAgentDetailsAsync(token);
+  }
+
+  public async Task<AgentLifecycleInfo> CreateAgentAsync(
+    LifecycleAgentRequest request,
+    CancellationToken token)
+  {
+    var framing = request.Framing is null
+      ? null
+      : new AgentFraming(
+        request.Framing.SystemPrompt,
+        request.Framing.Role,
+        request.Framing.Instructions);
+    var engine = RequireCapability<IAgentLifecycleEngine>(EngineCapabilities.AgentLifecycle);
+    var info = await engine.CreateAgentAsync(
+      new AgentCreateRequest(
+        request.Name,
+        request.WorkingDirectory,
+        request.Provider,
+        request.Model,
+        framing),
+      token);
+    if (framing is not null)
+    {
+      await _framing.SetAsync(
+        _engines.Active.EngineId,
+        info.Id,
+        framing,
+        token,
+        applyToEngine: false);
+    }
+    return info;
+  }
+
+  public async Task<AgentLifecycleInfo> UpdateAgentAsync(
+    string agentId,
+    LifecycleAgentRequest request,
+    CancellationToken token)
+  {
+    var framing = request.Framing is null
+      ? null
+      : new AgentFraming(
+        request.Framing.SystemPrompt,
+        request.Framing.Role,
+        request.Framing.Instructions);
+    var engine = RequireCapability<IAgentLifecycleEngine>(EngineCapabilities.AgentLifecycle);
+    var info = await engine.UpdateAgentAsync(
+      agentId,
+      new AgentUpdateRequest(
+        request.Name,
+        request.WorkingDirectory,
+        request.Provider,
+        request.Model,
+        framing),
+      token);
+    if (framing is not null)
+    {
+      await _framing.SetAsync(
+        _engines.Active.EngineId,
+        info.Id,
+        framing,
+        token,
+        applyToEngine: false);
+    }
+    return info;
+  }
+
+  public Task DeleteAgentAsync(string agentId, CancellationToken token) =>
+    RequireCapability<IAgentLifecycleEngine>(EngineCapabilities.AgentLifecycle)
+      .DeleteAgentAsync(agentId, token);
+
+  public async Task<AgentLifecycleInfo> StartAgentAsync(
+    string agentId,
+    string? workingDirectory,
+    CancellationToken token)
+  {
+    var engine = _engines.Active;
+    var framing = _framing.Get(engine.EngineId, agentId);
+    if (engine.Capabilities.HasFlag(EngineCapabilities.PromptOverrides) &&
+        engine is IAgentFramingEngine framingEngine)
+    {
+      await framingEngine.SetAgentFramingAsync(agentId, framing, token);
+    }
+    return await RequireCapability<IAgentLifecycleEngine>(EngineCapabilities.AgentLifecycle)
+      .StartAgentAsync(agentId, workingDirectory, token);
+  }
+
+  public Task<AgentLifecycleInfo> StopAgentAsync(string agentId, CancellationToken token) =>
+    RequireCapability<IAgentLifecycleEngine>(EngineCapabilities.AgentLifecycle)
+      .StopAgentAsync(agentId, token);
 
   public async Task SwitchEngineAsync(
     string engineId,
@@ -130,7 +244,8 @@ internal sealed class QuixoteUiService
     IAgentEngine engine,
     EngineStatus status,
     AgentFraming lead,
-    IReadOnlyList<AgentStateDto> agents)
+    IReadOnlyList<AgentStateDto> agents,
+    RoomControlState? roomControl)
   {
     return new AppStateDto(
       engine.EngineId,
@@ -141,6 +256,7 @@ internal sealed class QuixoteUiService
       new LeadFramingDto("Quixote", "Lead", "Owl", ToDto(lead)),
       agents,
       _notes.List(),
+      roomControl,
       _deliveryStates.Values.OrderBy(state => state.Id).ToList(),
       _messages.Values
         .Where(message => message.EngineId == engine.EngineId)
@@ -150,20 +266,66 @@ internal sealed class QuixoteUiService
 
   private static AgentStateDto AgentDto(
     EngineAgent agent,
+    AgentLifecycleInfo? lifecycle,
     PendingAttention pending,
     AgentFraming framing) =>
-    new(agent.Id, agent.Name, pending, ToDto(framing));
+    new(
+      agent.Id,
+      agent.Name,
+      pending,
+      ToDto(framing),
+      lifecycle?.RuntimeState.ToString(),
+      lifecycle?.WorkingDirectory,
+      lifecycle?.Provider,
+      lifecycle?.Model,
+      lifecycle?.Role,
+      lifecycle?.Detail);
 
   private IAgentEngine RequireCapability(EngineCapabilities capability)
   {
     var engine = _engines.Active;
     if (!engine.Capabilities.HasFlag(capability))
     {
-      throw new EngineException(
-        EngineErrorKind.Protocol,
+      throw new UnsupportedCapabilityException(
         $"The {engine.EngineId} engine does not advertise {capability}.");
     }
     return engine;
+  }
+
+  private T RequireCapability<T>(EngineCapabilities capability) where T : class
+  {
+    var engine = RequireCapability(capability);
+    if (engine is not T optional)
+    {
+      throw new UnsupportedCapabilityException(
+        $"The {engine.EngineId} engine advertises {capability} but does not implement its optional contract.");
+    }
+    return optional;
+  }
+
+  private static async Task<Dictionary<string, AgentLifecycleInfo>> GetAgentDetailsAsync(
+    IAgentEngine engine,
+    CancellationToken token)
+  {
+    if (!engine.Capabilities.HasFlag(EngineCapabilities.AgentLifecycle) ||
+        engine is not IAgentLifecycleEngine lifecycle)
+    {
+      return [];
+    }
+    return (await lifecycle.ListAgentDetailsAsync(token))
+      .ToDictionary(detail => detail.Id, StringComparer.Ordinal);
+  }
+
+  private static async Task<RoomControlState?> GetRoomControlStateAsync(
+    IAgentEngine engine,
+    CancellationToken token)
+  {
+    if (!engine.Capabilities.HasFlag(EngineCapabilities.RoomControl) ||
+        engine is not IRoomControlEngine room)
+    {
+      return null;
+    }
+    return await room.GetRoomControlStateAsync(token);
   }
 
   private void TrimMessages()
@@ -228,7 +390,13 @@ internal sealed record AgentStateDto(
   string Id,
   string Name,
   PendingAttention Pending,
-  FramingDto Framing);
+  FramingDto Framing,
+  string? RuntimeState,
+  string? WorkingDirectory,
+  string? Provider,
+  string? Model,
+  string? Role,
+  string? Detail);
 internal sealed record AppStateDto(
   string EngineId,
   string[] CapabilityNames,
@@ -238,6 +406,7 @@ internal sealed record AppStateDto(
   LeadFramingDto Lead,
   IReadOnlyList<AgentStateDto> Agents,
   IReadOnlyList<NoteDto> Notes,
+  RoomControlState? RoomControl,
   IReadOnlyList<DeliveryState> DeliveryStates,
   IReadOnlyList<MessageRecord> Messages);
 internal sealed record MessageRecord(
@@ -247,3 +416,12 @@ internal sealed record MessageRecord(
   string Text,
   DateTimeOffset CreatedAt,
   IReadOnlyList<DeliveryReceipt> Deliveries);
+
+internal sealed record LifecycleAgentRequest(
+  string Name,
+  string? WorkingDirectory,
+  string? Provider,
+  string? Model,
+  FramingDto? Framing);
+
+internal sealed class UnsupportedCapabilityException(string message) : Exception(message);

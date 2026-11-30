@@ -11,6 +11,9 @@ public enum EngineCapabilities
   ModelSettings = 1 << 4,
   ClearContext = 1 << 5,
   PromptOverrides = 1 << 6,
+  LiveEvents = 1 << 7,
+  RoomControl = 1 << 8,
+  AgentLifecycle = 1 << 9,
 }
 
 public sealed record EngineStatus(bool IsAvailable, string? Detail = null)
@@ -144,3 +147,78 @@ public sealed record AgentModelSettings(
   string? Model,
   string? ReasoningEffort,
   string? ProviderAccountId);
+
+public enum EngineEventKind
+{
+  Unknown,
+  ResetRequired,
+  DeliveryUpdated,
+  PendingUpdated,
+  AgentsUpdated,
+  RoomStateUpdated,
+}
+
+public sealed record EngineEvent(
+  EngineEventKind Kind,
+  long? Sequence = null,
+  string? AgentId = null,
+  string? DeliveryId = null,
+  DeliveryStatus? DeliveryStatus = null,
+  string? Reason = null,
+  DateTimeOffset? OccurredAt = null);
+
+public sealed record RoomControlState(bool IsPaused, string? Reason = null);
+
+public enum AgentRuntimeState
+{
+  Unknown,
+  Stopped,
+  Starting,
+  Running,
+  Error,
+}
+
+public sealed record AgentLifecycleInfo(
+  string Id,
+  string Name,
+  AgentRuntimeState RuntimeState,
+  string? WorkingDirectory = null,
+  string? Provider = null,
+  string? Model = null,
+  string? Role = null,
+  string? Detail = null);
+
+public sealed record AgentCreateRequest
+{
+  public AgentCreateRequest(
+    string name,
+    string? workingDirectory = null,
+    string? provider = null,
+    string? model = null,
+    AgentFraming? framing = null)
+  {
+    if (string.IsNullOrWhiteSpace(name))
+    {
+      throw new ArgumentException("Agent name is required.", nameof(name));
+    }
+
+    Name = name.Trim();
+    WorkingDirectory = workingDirectory;
+    Provider = provider;
+    Model = model;
+    Framing = framing;
+  }
+
+  public string Name { get; }
+  public string? WorkingDirectory { get; }
+  public string? Provider { get; }
+  public string? Model { get; }
+  public AgentFraming? Framing { get; }
+}
+
+public sealed record AgentUpdateRequest(
+  string? Name = null,
+  string? WorkingDirectory = null,
+  string? Provider = null,
+  string? Model = null,
+  AgentFraming? Framing = null);

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Quixote.Engine;
 
 namespace Quixote.App;
@@ -8,6 +9,7 @@ namespace Quixote.App;
 internal sealed class LocalAppHost : IAsyncDisposable
 {
   private const int MaxRequestBodyBytes = 32 * 1024;
+  private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
   private readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(30) };
   private readonly QuixoteUiService _ui;
   private readonly AgentFramingService _framing;
@@ -102,6 +104,10 @@ internal sealed class LocalAppHost : IAsyncDisposable
     {
       await WriteJsonAsync(context.Response, error.Message, HttpStatusCode.BadRequest, cancellationToken);
     }
+    catch (UnsupportedCapabilityException error)
+    {
+      await WriteJsonAsync(context.Response, error.Message, HttpStatusCode.NotImplemented, cancellationToken);
+    }
     catch (EngineException error)
     {
       await WriteJsonAsync(context.Response, error.Message, HttpStatusCode.BadGateway, cancellationToken);
@@ -123,7 +129,12 @@ internal sealed class LocalAppHost : IAsyncDisposable
     var method = context.Request.HttpMethod;
     object? result;
 
-    if (method == "GET" && path == "/api/state")
+    if (method == "GET" && path == "/api/events")
+    {
+      await StreamEventsAsync(context, token);
+      return;
+    }
+    else if (method == "GET" && path == "/api/state")
     {
       result = await _ui.GetStateAsync(token);
     }
@@ -137,6 +148,59 @@ internal sealed class LocalAppHost : IAsyncDisposable
     {
       var request = await ReadJsonAsync<SendMessageRequest>(context.Request, token);
       result = await _ui.SendAsync(request.AgentId, request.Text, token);
+    }
+    else if (method == "GET" && path == "/api/room-control")
+    {
+      result = await _ui.GetRoomControlStateAsync(token);
+    }
+    else if (method == "PUT" && path == "/api/room-control")
+    {
+      var request = await ReadJsonAsync<RoomControlRequest>(context.Request, token);
+      result = await _ui.SetRoomPausedAsync(request.Paused, token);
+    }
+    else if (method == "POST" && TryParseSegments(path, "/api/turns/", 2, out var turnPath)
+      && turnPath[1] == "cancel")
+    {
+      var request = context.Request.ContentLength64 == 0
+        ? new CancelTurnRequest(null)
+        : await ReadJsonAsync<CancelTurnRequest>(context.Request, token);
+      await _ui.CancelTurnAsync(turnPath[0], request.DeliveryId, token);
+      result = new { ok = true };
+    }
+    else if (method == "GET" && path == "/api/agents/details")
+    {
+      result = await _ui.ListAgentDetailsAsync(token);
+    }
+    else if (method == "POST" && path == "/api/agents")
+    {
+      result = await _ui.CreateAgentAsync(
+        await ReadJsonAsync<LifecycleAgentRequest>(context.Request, token),
+        token);
+    }
+    else if (method == "PUT" && TryParseSegments(path, "/api/agents/", 1, out var updateAgentPath))
+    {
+      result = await _ui.UpdateAgentAsync(
+        updateAgentPath[0],
+        await ReadJsonAsync<LifecycleAgentRequest>(context.Request, token),
+        token);
+    }
+    else if (method == "DELETE" && TryParseSegments(path, "/api/agents/", 1, out var deleteAgentPath))
+    {
+      await _ui.DeleteAgentAsync(deleteAgentPath[0], token);
+      result = new { ok = true };
+    }
+    else if (method == "POST" && TryParseSegments(path, "/api/agents/", 2, out var startAgentPath)
+      && startAgentPath[1] == "start")
+    {
+      var request = context.Request.ContentLength64 == 0
+        ? new StartAgentRequest(null)
+        : await ReadJsonAsync<StartAgentRequest>(context.Request, token);
+      result = await _ui.StartAgentAsync(startAgentPath[0], request.WorkingDirectory, token);
+    }
+    else if (method == "POST" && TryParseSegments(path, "/api/agents/", 2, out var stopAgentPath)
+      && stopAgentPath[1] == "stop")
+    {
+      result = await _ui.StopAgentAsync(stopAgentPath[0], token);
     }
     else if (method == "POST" && path == "/api/notes")
     {
@@ -203,6 +267,52 @@ internal sealed class LocalAppHost : IAsyncDisposable
     await WriteJsonAsync(context.Response, result, HttpStatusCode.OK, token);
   }
 
+  private async Task StreamEventsAsync(HttpListenerContext context, CancellationToken token)
+  {
+    var resumeAfter = 0L;
+    _ = long.TryParse(context.Request.Headers["Last-Event-ID"], out resumeAfter);
+    var events = _ui.WatchEventsAsync(resumeAfter, token);
+    var response = context.Response;
+    response.StatusCode = (int)HttpStatusCode.OK;
+    response.ContentType = "text/event-stream; charset=utf-8";
+    response.Headers["Cache-Control"] = "no-cache";
+    response.Headers["Connection"] = "keep-alive";
+    response.SendChunked = true;
+
+    try
+    {
+      await WriteSseAsync(response, "retry: 3000\n\n", token);
+      await foreach (var engineEvent in events)
+      {
+        var json = JsonSerializer.Serialize(
+          engineEvent,
+          JsonOptions);
+        var id = engineEvent.Sequence is null
+          ? ""
+          : $"id: {engineEvent.Sequence}\n";
+        await WriteSseAsync(response, $"{id}data: {json}\n\n", token);
+      }
+    }
+    catch (OperationCanceledException) when (token.IsCancellationRequested)
+    {
+    }
+    catch (Exception error) when (
+      (error is IOException or HttpListenerException) &&
+      !token.IsCancellationRequested)
+    {
+    }
+  }
+
+  private static async Task WriteSseAsync(
+    HttpListenerResponse response,
+    string value,
+    CancellationToken token)
+  {
+    var bytes = System.Text.Encoding.UTF8.GetBytes(value);
+    await response.OutputStream.WriteAsync(bytes, token);
+    await response.OutputStream.FlushAsync(token);
+  }
+
   private async Task ServeFileAsync(HttpListenerContext context, string path, CancellationToken token)
   {
     var relative = path == "/" ? "index.html" : path.TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
@@ -246,7 +356,7 @@ internal sealed class LocalAppHost : IAsyncDisposable
     await using var stream = request.InputStream;
     var value = await JsonSerializer.DeserializeAsync<T>(
       stream,
-      new JsonSerializerOptions(JsonSerializerDefaults.Web),
+      JsonOptions,
       token);
     return value ?? throw new ArgumentException("Request body is required.");
   }
@@ -260,7 +370,7 @@ internal sealed class LocalAppHost : IAsyncDisposable
     var json = JsonSerializer.SerializeToUtf8Bytes(
       value,
       value?.GetType() ?? typeof(object),
-      new JsonSerializerOptions(JsonSerializerDefaults.Web));
+      JsonOptions);
     response.StatusCode = (int)status;
     response.ContentType = "application/json; charset=utf-8";
     response.ContentLength64 = json.Length;
@@ -275,6 +385,13 @@ internal sealed class LocalAppHost : IAsyncDisposable
     listener.Stop();
     return port;
   }
+
+  private static JsonSerializerOptions CreateJsonOptions()
+  {
+    var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+    options.Converters.Add(new JsonStringEnumConverter());
+    return options;
+  }
 }
 
 internal sealed record SendMessageRequest(string AgentId, string Text);
@@ -282,3 +399,6 @@ internal sealed record AnswersRequest(IReadOnlyDictionary<string, IReadOnlyList<
 internal sealed record ApprovalRequest(bool Accept);
 internal sealed record EngineRequest(string EngineId, string? GroupChAItBaseUrl);
 internal sealed record NoteRequest(string Key, string Content);
+internal sealed record RoomControlRequest(bool Paused);
+internal sealed record CancelTurnRequest(string? DeliveryId);
+internal sealed record StartAgentRequest(string? WorkingDirectory);

@@ -12,7 +12,7 @@ namespace Quixote.Engines.OpenBot;
 /// <see cref="IAgentEngine"/> and <see cref="IAgentFramingEngine"/> over OpenBot Fork's
 /// <c>openbot-fork-bridge-v1</c> loopback HTTP bridge. Only agents with <b>Local scripts</b> enabled are visible.
 /// </summary>
-public sealed class OpenBotEngine : IAgentEngine, IAgentFramingEngine
+public sealed class OpenBotEngine : IAgentEngine, IAgentFramingEngine, IEngineEventStream
 {
   /// <summary>OpenBot rejects request bodies above 32 KiB with 413.</summary>
   public const int MaxRequestBodyBytes = 32 * 1024;
@@ -39,7 +39,8 @@ public sealed class OpenBotEngine : IAgentEngine, IAgentFramingEngine
     | EngineCapabilities.Approvals
     | EngineCapabilities.ModelSettings
     | EngineCapabilities.ClearContext
-    | EngineCapabilities.PromptOverrides;
+    | EngineCapabilities.PromptOverrides
+    | EngineCapabilities.LiveEvents;
 
   public async Task<EngineStatus> GetStatusAsync(CancellationToken cancellationToken = default)
   {
@@ -230,7 +231,7 @@ public sealed class OpenBotEngine : IAgentEngine, IAgentFramingEngine
   public Task ClearContextAsync(string agentId, CancellationToken cancellationToken = default) =>
     SendAsync<JsonElement>(HttpMethod.Post, AgentPath(agentId, "context", "clear"), body: null, cancellationToken);
 
-  public async IAsyncEnumerable<OpenBotBridgeNotification> WatchEventsAsync(
+  public async IAsyncEnumerable<EngineEvent> WatchEventsAsync(
     long resumeAfter = 0,
     IReadOnlyCollection<string>? agentIds = null,
     [EnumeratorCancellation] CancellationToken cancellationToken = default)
@@ -296,10 +297,10 @@ public sealed class OpenBotEngine : IAgentEngine, IAgentFramingEngine
         }
       } while (!result.EndOfMessage);
 
-      var notification = ParseBridgeNotification(message.ToArray());
-      if (notification is not null)
+      var engineEvent = ParseBridgeEvent(message.ToArray());
+      if (engineEvent is not null)
       {
-        yield return notification;
+        yield return engineEvent;
       }
     }
   }
@@ -467,7 +468,7 @@ public sealed class OpenBotEngine : IAgentEngine, IAgentFramingEngine
     return (clipped, retryAfter);
   }
 
-  private static OpenBotBridgeNotification? ParseBridgeNotification(ReadOnlyMemory<byte> content)
+  private static EngineEvent? ParseBridgeEvent(ReadOnlyMemory<byte> content)
   {
     try
     {
@@ -481,8 +482,8 @@ public sealed class OpenBotEngine : IAgentEngine, IAgentFramingEngine
 
       if (type == "reset")
       {
-        return new OpenBotBridgeNotification(
-          "reset",
+        return new EngineEvent(
+          EngineEventKind.ResetRequired,
           Reason: root.TryGetProperty("reason", out var reason) ? reason.GetString() : null);
       }
 
@@ -502,7 +503,6 @@ public sealed class OpenBotEngine : IAgentEngine, IAgentFramingEngine
       if (type != "event"
         || !root.TryGetProperty("sequence", out var sequenceElement)
         || !sequenceElement.TryGetInt64(out var sequence)
-        || !root.TryGetProperty("eventId", out var eventIdElement)
         || !root.TryGetProperty("kind", out var kindElement))
       {
         throw new EngineException(EngineErrorKind.Protocol, "OpenBot sent an event Quixote does not understand.");
@@ -516,15 +516,29 @@ public sealed class OpenBotEngine : IAgentEngine, IAgentFramingEngine
         && agentIdElement.ValueKind == JsonValueKind.String
           ? agentIdElement.GetString()
           : null;
-      var data = root.TryGetProperty("data", out var dataElement) ? dataElement.Clone() : (JsonElement?)null;
-      return new OpenBotBridgeNotification(
-        "event",
-        sequence,
-        eventIdElement.GetString(),
-        occurredAt,
-        kindElement.GetString(),
-        agentId,
-        data);
+      var data = root.TryGetProperty("data", out var dataElement) ? dataElement : default;
+      var kind = kindElement.GetString();
+      return kind switch
+      {
+        "delivery.changed" when data.ValueKind == JsonValueKind.Object => new EngineEvent(
+            EngineEventKind.DeliveryUpdated,
+            sequence,
+            agentId,
+            data.TryGetProperty("deliveryId", out var deliveryId) ? deliveryId.GetString() : null,
+            data.TryGetProperty("status", out var deliveryStatus) ? ParseStatus(deliveryStatus.GetString()) : null,
+            OccurredAt: occurredAt),
+        "attention.changed" => new EngineEvent(
+          EngineEventKind.PendingUpdated,
+          sequence,
+          agentId,
+          OccurredAt: occurredAt),
+        "agent.changed" => new EngineEvent(
+          EngineEventKind.AgentsUpdated,
+          sequence,
+          agentId,
+          OccurredAt: occurredAt),
+        _ => null,
+      };
     }
     catch (JsonException exception)
     {
