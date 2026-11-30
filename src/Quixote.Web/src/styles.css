@@ -134,6 +134,8 @@ select.input { width: auto; cursor: pointer; }
 .card { border: 1px solid var(--line); border-radius: 12px; padding: 16px; background: var(--surface); }
 .connection { margin-top: 28px; background: var(--rail); }
 .connection h2 { margin-bottom: 10px; }
+.lifecycle-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; }
+.nav-item .small { display: block; }
 .code { margin: 0; padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .health { flex: 1; flex-direction: column; overflow-y: auto; display: flex; }

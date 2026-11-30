@@ -315,7 +315,15 @@ public sealed class OpenBotEngineTests : IDisposable
         await SendTextAsync(webSocket.WebSocket, """{ "type": "subscribed", "revision": "1", "lastSequence": 12 }""", timeout.Token);
         await SendTextAsync(
           webSocket.WebSocket,
-          """{ "type": "event", "eventId": "e-13", "sequence": 13, "occurredAt": "2026-11-29T20:00:00Z", "kind": "delivery.changed", "agentId": "a", "data": { "status": "running" } }""",
+          """{ "type": "event", "eventId": "event-13", "sequence": 13, "occurredAt": "2026-11-29T20:00:00Z", "kind": "delivery.changed", "agentId": "a", "data": { "deliveryId": "e-13", "status": "running" } }""",
+          timeout.Token);
+        await SendTextAsync(
+          webSocket.WebSocket,
+          """{ "type": "event", "eventId": "event-14", "sequence": 14, "occurredAt": "2026-11-29T20:00:01Z", "kind": "attention.changed", "agentId": "a", "data": { "prompts": [] } }""",
+          timeout.Token);
+        await SendTextAsync(
+          webSocket.WebSocket,
+          """{ "type": "event", "eventId": "event-15", "sequence": 15, "occurredAt": "2026-11-29T20:00:02Z", "kind": "agent.changed", "agentId": "a", "data": { "agentId": "a" } }""",
           timeout.Token);
         await SendTextAsync(
           webSocket.WebSocket,
@@ -325,7 +333,7 @@ public sealed class OpenBotEngineTests : IDisposable
       },
       timeout.Token);
 
-    var notifications = new List<OpenBotBridgeNotification>();
+    var notifications = new List<EngineEvent>();
     await foreach (var notification in CreateEngine().WatchEventsAsync(12, ["a"], timeout.Token))
     {
       notifications.Add(notification);
@@ -336,16 +344,40 @@ public sealed class OpenBotEngineTests : IDisposable
       notifications,
       eventNotification =>
       {
-        Assert.Equal("event", eventNotification.Type);
+        Assert.Equal(EngineEventKind.DeliveryUpdated, eventNotification.Kind);
         Assert.Equal(13, eventNotification.Sequence);
-        Assert.Equal("delivery.changed", eventNotification.Kind);
-        Assert.Equal("running", eventNotification.Data?.GetProperty("status").GetString());
+        Assert.Equal("a", eventNotification.AgentId);
+        Assert.Equal("e-13", eventNotification.DeliveryId);
+        Assert.Equal(DeliveryStatus.Running, eventNotification.DeliveryStatus);
+      },
+      pending =>
+      {
+        Assert.Equal(EngineEventKind.PendingUpdated, pending.Kind);
+        Assert.Equal(14, pending.Sequence);
+        Assert.Equal("a", pending.AgentId);
+      },
+      agents =>
+      {
+        Assert.Equal(EngineEventKind.AgentsUpdated, agents.Kind);
+        Assert.Equal(15, agents.Sequence);
+        Assert.Equal("a", agents.AgentId);
       },
       reset =>
       {
-        Assert.Equal("reset", reset.Type);
+        Assert.Equal(EngineEventKind.ResetRequired, reset.Kind);
         Assert.Equal("history-expired", reset.Reason);
       });
+  }
+
+  [Fact]
+  public void Capabilities_AdvertiseLiveEventsButNotUnsupportedTier1Controls()
+  {
+    var capabilities = CreateEngine().Capabilities;
+
+    Assert.IsAssignableFrom<IEngineEventStream>(CreateEngine());
+    Assert.True(capabilities.HasFlag(EngineCapabilities.LiveEvents));
+    Assert.False(capabilities.HasFlag(EngineCapabilities.RoomControl));
+    Assert.False(capabilities.HasFlag(EngineCapabilities.AgentLifecycle));
   }
 
   private OpenBotEngine CreateEngine() =>

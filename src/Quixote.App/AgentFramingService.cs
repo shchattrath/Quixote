@@ -59,14 +59,16 @@ internal sealed class AgentFramingService
     string engineId,
     string agentId,
     AgentFraming framing,
-    CancellationToken token)
+    CancellationToken token,
+    bool applyToEngine = true)
   {
     ArgumentException.ThrowIfNullOrWhiteSpace(agentId);
     Validate(framing);
     await UpdateAsync(data => data.Agents[Key(engineId, agentId)] = framing, token);
 
     var engine = _engines.Active;
-    if (engine.EngineId == engineId &&
+    if (applyToEngine &&
+        engine.EngineId == engineId &&
         engine.Capabilities.HasFlag(EngineCapabilities.PromptOverrides) &&
         engine is IAgentFramingEngine framingEngine)
     {

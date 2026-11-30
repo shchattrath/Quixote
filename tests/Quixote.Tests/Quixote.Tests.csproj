@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Quixote.Engine\Quixote.Engine.csproj" />
+    <ProjectReference Include="..\..\src\Quixote.Engines.GroupChAIt\Quixote.Engines.GroupChAIt.csproj" />
     <ProjectReference Include="..\..\src\Quixote.Engines.OpenBot\Quixote.Engines.OpenBot.csproj" />
   </ItemGroup>
 
