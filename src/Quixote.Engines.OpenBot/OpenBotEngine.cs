@@ -40,7 +40,8 @@ public sealed class OpenBotEngine : IAgentEngine, IAgentFramingEngine, IEngineEv
     | EngineCapabilities.ModelSettings
     | EngineCapabilities.ClearContext
     | EngineCapabilities.PromptOverrides
-    | EngineCapabilities.LiveEvents;
+    | EngineCapabilities.LiveEvents
+    | EngineCapabilities.Marketplace;
 
   public async Task<EngineStatus> GetStatusAsync(CancellationToken cancellationToken = default)
   {

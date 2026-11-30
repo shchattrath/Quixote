@@ -77,7 +77,7 @@ export default function App() {
   const hasLiveEvents = state.capabilityNames.includes("LiveEvents");
 
   useEffect(() => {
-    if (!hasLiveEvents) {
+    if (!hasLiveEvents || !state.isAvailable) {
       setEventStreamLive(false);
       return;
     }
@@ -86,7 +86,7 @@ export default function App() {
     source.onmessage = () => void refresh();
     source.onerror = () => setEventStreamLive(false);
     return () => source.close();
-  }, [hasLiveEvents, state.engineId]);
+  }, [hasLiveEvents, state.isAvailable, state.engineId]);
 
   useEffect(() => {
     if (eventStreamLive) return;

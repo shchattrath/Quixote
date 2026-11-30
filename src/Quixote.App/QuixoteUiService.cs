@@ -1,5 +1,8 @@
 using System.Collections.Concurrent;
+using System.Text.RegularExpressions;
 using Quixote.Engine;
+using Quixote.Engines.GroupChAIt;
+using Quixote.Engines.OpenBot;
 
 namespace Quixote.App;
 
@@ -34,21 +37,160 @@ internal sealed class QuixoteUiService
 
     var lifecycle = await GetAgentDetailsAsync(engine, token);
     var roster = new List<AgentStateDto>();
+    var seenIds = new HashSet<string>(StringComparer.Ordinal);
     foreach (var agent in await engine.ListAgentsAsync(token))
     {
+      seenIds.Add(agent.Id);
       var pending = await engine.GetPendingAsync(agent.Id, token);
       var framing = _framing.Get(engine.EngineId, agent.Id);
       roster.Add(AgentDto(agent, lifecycle.GetValueOrDefault(agent.Id), pending, framing));
+    }
+    foreach (var detail in lifecycle.Values)
+    {
+      if (!seenIds.Add(detail.Id))
+      {
+        continue;
+      }
+      var framing = _framing.Get(engine.EngineId, detail.Id);
+      roster.Add(AgentDto(
+        new EngineAgent(detail.Id, detail.Name),
+        detail,
+        PendingAttention.Empty,
+        framing));
     }
     await RefreshDeliveriesAsync(engine, token);
     var roomControl = await GetRoomControlStateAsync(engine, token);
     return State(engine, status, lead, roster, roomControl);
   }
 
+  public Task<EngineStatus> GetEngineStatusAsync(CancellationToken token) =>
+    _engines.Active.GetStatusAsync(token);
+
   public IAsyncEnumerable<EngineEvent> WatchEventsAsync(long resumeAfter, CancellationToken token)
   {
     var engine = RequireCapability<IEngineEventStream>(EngineCapabilities.LiveEvents);
     return engine.WatchEventsAsync(resumeAfter, cancellationToken: token);
+  }
+
+  public async Task<ItemsDto<McpServerDto>> ListMcpServersAsync(CancellationToken token)
+  {
+    var engine = RequireCapability<GroupChAItEngine>(EngineCapabilities.McpManagement);
+    var servers = await engine.ListMcpServersAsync(token);
+    return new ItemsDto<McpServerDto>(servers.Select(ToMcpDto).ToArray());
+  }
+
+  public Task<McpServerDto> CreateMcpServerAsync(McpServerInputDto input, CancellationToken token)
+  {
+    var id = string.IsNullOrWhiteSpace(input.Id) ? Slugify(input.Name) : input.Id.Trim();
+    return UpsertMcpServerAsync(id, input, token);
+  }
+
+  public Task<McpServerDto> UpdateMcpServerAsync(string id, McpServerInputDto input, CancellationToken token) =>
+    UpsertMcpServerAsync(id, input, token);
+
+  public async Task<object> DeleteMcpServerAsync(string id, CancellationToken token)
+  {
+    var engine = RequireCapability<GroupChAItEngine>(EngineCapabilities.McpManagement);
+    await engine.DeleteMcpServerAsync(id, token);
+    return new { deleted = true };
+  }
+
+  public async Task<MarketplaceCatalogDto> GetMarketplaceCatalogAsync(string? query, CancellationToken token)
+  {
+    var engine = RequireCapability<OpenBotEngine>(EngineCapabilities.Marketplace);
+    var snapshot = await engine.GetMarketplaceAsync(token);
+    var filter = query?.Trim();
+    var items = snapshot.Plugins
+      .Where(plugin =>
+        string.IsNullOrEmpty(filter) ||
+        plugin.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+        plugin.Slug.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+        plugin.Tagline.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+        plugin.Description.Contains(filter, StringComparison.OrdinalIgnoreCase))
+      .Select(plugin =>
+      {
+        var serverId = snapshot.Servers
+          .FirstOrDefault(server => string.Equals(server.CatalogSlug, plugin.Slug, StringComparison.OrdinalIgnoreCase))
+          ?.Id ?? (plugin.Installed ? plugin.Slug : null);
+        return new MarketplaceListingDto(
+          plugin.Slug,
+          plugin.Name,
+          string.IsNullOrWhiteSpace(plugin.Description) ? plugin.Tagline : plugin.Description,
+          plugin.Apps.FirstOrDefault()?.Transport ?? "plugin",
+          plugin.Apps.SelectMany(app => app.Setup).Distinct(StringComparer.Ordinal).ToArray(),
+          serverId);
+      })
+      .ToArray();
+    return new MarketplaceCatalogDto(items, null);
+  }
+
+  public async Task<ItemsDto<MarketplaceServerDto>> GetMarketplaceServersAsync(CancellationToken token)
+  {
+    var engine = RequireCapability<OpenBotEngine>(EngineCapabilities.Marketplace);
+    var snapshot = await engine.GetMarketplaceAsync(token);
+    var items = snapshot.Servers
+      .Select(server => new MarketplaceServerDto(
+        server.Id,
+        server.Name,
+        server.Transport,
+        server.Enabled,
+        [],
+        server.Enabled ? "enabled" : "disabled",
+        null))
+      .ToArray();
+    return new ItemsDto<MarketplaceServerDto>(items);
+  }
+
+  private async Task<McpServerDto> UpsertMcpServerAsync(
+    string id,
+    McpServerInputDto input,
+    CancellationToken token)
+  {
+    if (string.IsNullOrWhiteSpace(id))
+    {
+      throw new ArgumentException("MCP server id is required.");
+    }
+    if (string.IsNullOrWhiteSpace(input.Name))
+    {
+      throw new ArgumentException("MCP server name is required.");
+    }
+    var engine = RequireCapability<GroupChAItEngine>(EngineCapabilities.McpManagement);
+    var isHttp = string.Equals(input.Transport, "http", StringComparison.OrdinalIgnoreCase);
+    var saved = await engine.UpsertMcpServerAsync(
+      new GroupChAItMcpServerUpdate(
+        id.Trim(),
+        input.Name.Trim(),
+        input.Description?.Trim() ?? "",
+        string.IsNullOrWhiteSpace(input.LogoUrl) ? null : input.LogoUrl.Trim(),
+        isHttp ? "http" : "local",
+        input.Enabled,
+        input.AgentIds ?? [],
+        Command: isHttp ? null : input.Endpoint?.Trim(),
+        Url: isHttp ? input.Endpoint?.Trim() : null),
+      token);
+    return ToMcpDto(saved);
+  }
+
+  private static McpServerDto ToMcpDto(GroupChAItMcpServer server)
+  {
+    var isHttp = string.Equals(server.Type, "http", StringComparison.OrdinalIgnoreCase);
+    return new McpServerDto(
+      server.Id,
+      server.Name,
+      server.Description,
+      server.LogoUrl,
+      isHttp ? "http" : "stdio",
+      (isHttp ? server.Url : server.Command) ?? "",
+      server.Enabled,
+      server.AgentIds,
+      server.Enabled ? "configured" : "disabled",
+      null);
+  }
+
+  private static string Slugify(string? name)
+  {
+    var slug = Regex.Replace((name ?? "").Trim().ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-');
+    return string.IsNullOrEmpty(slug) ? Guid.NewGuid().ToString("n")[..12] : slug;
   }
 
   public Task<RoomControlState> GetRoomControlStateAsync(CancellationToken token) =>
@@ -423,5 +565,50 @@ internal sealed record LifecycleAgentRequest(
   string? Provider,
   string? Model,
   FramingDto? Framing);
+
+internal sealed record ItemsDto<T>(IReadOnlyList<T> Items);
+
+internal sealed record McpServerInputDto(
+  string? Id,
+  string Name,
+  string? Description,
+  string? LogoUrl,
+  string Transport,
+  string? Endpoint,
+  bool Enabled,
+  IReadOnlyList<string>? AgentIds);
+
+internal sealed record McpServerDto(
+  string Id,
+  string Name,
+  string Description,
+  string? LogoUrl,
+  string Transport,
+  string Endpoint,
+  bool Enabled,
+  IReadOnlyList<string> AgentIds,
+  string ConnectionState,
+  string? LastTestResult);
+
+internal sealed record MarketplaceListingDto(
+  string ListingId,
+  string Name,
+  string Description,
+  string Transport,
+  IReadOnlyList<string> RequiredFields,
+  string? InstalledServerId);
+
+internal sealed record MarketplaceCatalogDto(
+  IReadOnlyList<MarketplaceListingDto> Items,
+  string? NextCursor);
+
+internal sealed record MarketplaceServerDto(
+  string Id,
+  string Name,
+  string Transport,
+  bool Enabled,
+  IReadOnlyList<string> AgentIds,
+  string ConnectionState,
+  string? LastTestResult);
 
 internal sealed class UnsupportedCapabilityException(string message) : Exception(message);

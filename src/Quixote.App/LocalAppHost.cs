@@ -134,12 +134,49 @@ internal sealed class LocalAppHost : IAsyncDisposable
       await StreamEventsAsync(context, token);
       return;
     }
-    else if (path.StartsWith("/api/marketplace", StringComparison.Ordinal) ||
-      path.StartsWith("/api/mcp", StringComparison.Ordinal))
+    else if (method == "GET" && path == "/api/mcp/servers")
     {
+      result = await _ui.ListMcpServersAsync(token);
+    }
+    else if (method == "POST" && path == "/api/mcp/servers")
+    {
+      result = await _ui.CreateMcpServerAsync(await ReadJsonAsync<McpServerInputDto>(context.Request, token), token);
+    }
+    else if (method == "PUT" && TryParseSegments(path, "/api/mcp/servers/", 1, out var mcpPut))
+    {
+      result = await _ui.UpdateMcpServerAsync(
+        mcpPut[0],
+        await ReadJsonAsync<McpServerInputDto>(context.Request, token),
+        token);
+    }
+    else if (method == "DELETE" && TryParseSegments(path, "/api/mcp/servers/", 1, out var mcpDelete))
+    {
+      result = await _ui.DeleteMcpServerAsync(mcpDelete[0], token);
+    }
+    else if (method == "POST" && TryParseSegments(path, "/api/mcp/servers/", 2, out var mcpTest) && mcpTest[1] == "test")
+    {
+      // shortcut: GroupChAIt does not expose an MCP connection test endpoint yet; wire here once added upstream.
       await WriteJsonAsync(
         context.Response,
-        "The active engine does not expose a marketplace capability yet.",
+        "GroupChAIt does not support testing MCP server connections yet.",
+        HttpStatusCode.NotImplemented,
+        token);
+      return;
+    }
+    else if (method == "GET" && path == "/api/marketplace/catalog")
+    {
+      result = await _ui.GetMarketplaceCatalogAsync(context.Request.QueryString["query"], token);
+    }
+    else if (method == "GET" && path == "/api/marketplace/servers")
+    {
+      result = await _ui.GetMarketplaceServersAsync(token);
+    }
+    else if (path.StartsWith("/api/marketplace/", StringComparison.Ordinal))
+    {
+      // shortcut: OpenBot local bridge only exposes GET v1/marketplace today; wire write routes when bridge adds them.
+      await WriteJsonAsync(
+        context.Response,
+        "OpenBot marketplace is currently read-only over the local bridge; install or manage servers in OpenBot.",
         HttpStatusCode.NotImplemented,
         token);
       return;
@@ -282,6 +319,17 @@ internal sealed class LocalAppHost : IAsyncDisposable
     var resumeAfter = 0L;
     _ = long.TryParse(context.Request.Headers["Last-Event-ID"], out resumeAfter);
     var events = _ui.WatchEventsAsync(resumeAfter, token);
+    var status = await _ui.GetEngineStatusAsync(token);
+    if (!status.IsAvailable)
+    {
+      await WriteJsonAsync(
+        context.Response,
+        status.Detail ?? "The active engine event stream is unavailable.",
+        HttpStatusCode.ServiceUnavailable,
+        token);
+      return;
+    }
+
     var response = context.Response;
     response.StatusCode = (int)HttpStatusCode.OK;
     response.ContentType = "text/event-stream; charset=utf-8";
@@ -307,7 +355,7 @@ internal sealed class LocalAppHost : IAsyncDisposable
     {
     }
     catch (Exception error) when (
-      (error is IOException or HttpListenerException) &&
+      (error is IOException or HttpListenerException or EngineException) &&
       !token.IsCancellationRequested)
     {
     }

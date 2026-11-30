@@ -19,6 +19,8 @@ public sealed class EngineContractTests
       EngineCapabilities.LiveEvents,
       EngineCapabilities.RoomControl,
       EngineCapabilities.AgentLifecycle,
+      EngineCapabilities.McpManagement,
+      EngineCapabilities.Marketplace,
     };
 
     var combined = EngineCapabilities.None;

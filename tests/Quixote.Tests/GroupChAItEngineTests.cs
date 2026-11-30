@@ -18,6 +18,8 @@ public sealed class GroupChAItTierOneEngineTests
     Assert.True(capabilities.HasFlag(EngineCapabilities.LiveEvents));
     Assert.True(capabilities.HasFlag(EngineCapabilities.RoomControl));
     Assert.True(capabilities.HasFlag(EngineCapabilities.AgentLifecycle));
+    Assert.True(capabilities.HasFlag(EngineCapabilities.McpManagement));
+    Assert.False(capabilities.HasFlag(EngineCapabilities.Marketplace));
   }
 
   [Fact]

@@ -14,6 +14,8 @@ public enum EngineCapabilities
   LiveEvents = 1 << 7,
   RoomControl = 1 << 8,
   AgentLifecycle = 1 << 9,
+  McpManagement = 1 << 10,
+  Marketplace = 1 << 11,
 }
 
 public sealed record EngineStatus(bool IsAvailable, string? Detail = null)
