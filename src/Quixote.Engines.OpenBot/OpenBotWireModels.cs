@@ -71,3 +71,43 @@ internal sealed record SettingsResponseDto(
   string? Model,
   string? ReasoningEffort,
   string? ProviderAccountId);
+
+public sealed record OpenBotMarketplaceSnapshot(
+  IReadOnlyList<OpenBotMarketplacePlugin> Plugins,
+  IReadOnlyList<OpenBotMarketplaceServer> Servers);
+
+public sealed record OpenBotMarketplacePlugin(
+  string Slug,
+  string Name,
+  string Tagline,
+  string Description,
+  string Category,
+  string CreatorName,
+  string? IconUrl,
+  string Version,
+  bool Featured,
+  string UpdatedAt,
+  string? WebsiteUrl,
+  string? PrivacyPolicyUrl,
+  string? TermsUrl,
+  bool Installed,
+  bool Enabled,
+  IReadOnlyList<OpenBotMarketplacePrompt> Prompts,
+  IReadOnlyList<OpenBotMarketplaceApp> Apps);
+
+public sealed record OpenBotMarketplacePrompt(string Id, string Text);
+
+public sealed record OpenBotMarketplaceApp(
+  string Id,
+  string Name,
+  string Description,
+  string? IconUrl,
+  string Transport,
+  IReadOnlyList<string> Setup);
+
+public sealed record OpenBotMarketplaceServer(
+  string Id,
+  string Name,
+  string Transport,
+  bool Enabled,
+  string? CatalogSlug);

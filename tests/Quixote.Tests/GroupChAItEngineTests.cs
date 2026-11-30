@@ -177,6 +177,62 @@ public sealed class GroupChAItTierOneEngineTests
     Assert.Empty(_handler.Requests);
   }
 
+  [Fact]
+  public async Task McpManagerMapsDescriptionsLogosAssignmentsAndSecretNamesOnly()
+  {
+    _handler.Respond(HttpStatusCode.OK, """
+      [{
+        "id":"github","name":"GitHub","description":"Repository tools",
+        "logoUrl":"https://example.test/github.svg","type":"http","enabled":true,
+        "agentIds":["agent-1"],"command":null,"url":"https://mcp.example.test",
+        "argumentCount":0,"environmentVariableNames":["GITHUB_TOKEN"],
+        "headerNames":["Authorization"]
+      }]
+      """);
+
+    var server = Assert.Single(await CreateEngine().ListMcpServersAsync());
+
+    Assert.Equal("GitHub", server.Name);
+    Assert.Equal("Repository tools", server.Description);
+    Assert.Equal("https://example.test/github.svg", server.LogoUrl);
+    Assert.Equal(["agent-1"], server.AgentIds);
+    Assert.Equal(["GITHUB_TOKEN"], server.EnvironmentVariableNames);
+    Assert.DoesNotContain("secret", JsonSerializer.Serialize(server));
+    Assert.Equal("/api/mcp/servers", _handler.Requests[0].Uri.AbsolutePath);
+  }
+
+  [Fact]
+  public async Task McpManagerCanSaveAndDeleteAConfiguration()
+  {
+    _handler.Respond(HttpStatusCode.OK, """
+      {
+        "id":"github","name":"GitHub","description":"Repository tools",
+        "logoUrl":"https://example.test/github.svg","type":"http","enabled":true,
+        "agentIds":["agent-1"],"command":null,"url":"https://mcp.example.test",
+        "argumentCount":0,"environmentVariableNames":["TOKEN"],"headerNames":[]
+      }
+      """);
+    _handler.Respond(HttpStatusCode.OK, """{ "deleted": true }""");
+    var engine = CreateEngine();
+
+    var saved = await engine.UpsertMcpServerAsync(new GroupChAItMcpServerUpdate(
+      "github",
+      "GitHub",
+      "Repository tools",
+      "https://example.test/github.svg",
+      "http",
+      true,
+      ["agent-1"],
+      Url: "https://mcp.example.test",
+      Environment: new Dictionary<string, string> { ["TOKEN"] = "secret" }));
+    await engine.DeleteMcpServerAsync("github");
+
+    Assert.Equal("github", saved.Id);
+    Assert.Equal("/api/mcp/servers/github", _handler.Requests[0].Uri.AbsolutePath);
+    Assert.Contains("\"TOKEN\":\"secret\"", _handler.Requests[0].Body);
+    Assert.Equal(HttpMethod.Delete, _handler.Requests[1].Method);
+  }
+
   private GroupChAItEngine CreateEngine() =>
     new(
       new HttpClient(_handler),

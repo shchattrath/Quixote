@@ -1,4 +1,4 @@
-import type { AgentLifecycleInfo, AgentLifecycleRequest, AgentSettingsUpdate, AppState, DeliveryState, Framing, Message } from "./types";
+import type { AgentLifecycleInfo, AgentLifecycleRequest, AgentSettingsUpdate, AppState, DeliveryState, Framing, MarketplaceListing, MarketplaceServer, McpServer, McpServerConfig, Message } from "./types";
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(path, {
@@ -52,4 +52,33 @@ export const api = {
   approval: (agentId: string, requestId: string, accept: boolean) =>
     call("POST", `/api/approvals/${enc(agentId)}/${enc(requestId)}`, { accept }),
   clear: (agentId: string) => call("POST", `/api/context/${enc(agentId)}`),
+  marketplaceCatalog: (query = "") =>
+    call<{ items: MarketplaceListing[]; nextCursor: string | null }>(
+      "GET",
+      `/api/marketplace/catalog?query=${enc(query)}`),
+  marketplaceServers: () =>
+    call<{ items: MarketplaceServer[] }>("GET", "/api/marketplace/servers"),
+  installMarketplaceItem: (listingId: string, agentIds: string[]) =>
+    call("POST", `/api/marketplace/catalog/${enc(listingId)}/install`, {
+      clientOperationId: crypto.randomUUID(),
+      agentIds,
+    }),
+  updateMarketplaceAssignment: (serverId: string, enabled: boolean, agentIds: string[]) =>
+    call("PUT", `/api/marketplace/servers/${enc(serverId)}/assignment`, { enabled, agentIds }),
+  testMarketplaceServer: (serverId: string) =>
+    call("POST", `/api/marketplace/servers/${enc(serverId)}/test`, {
+      clientOperationId: crypto.randomUUID(),
+    }),
+  disableMarketplaceServer: (serverId: string) =>
+    call("POST", `/api/marketplace/servers/${enc(serverId)}/disable`),
+  mcpServers: () =>
+    call<{ items: McpServer[] }>("GET", "/api/mcp/servers"),
+  createMcpServer: (config: McpServerConfig) =>
+    call<McpServer>("POST", "/api/mcp/servers", config),
+  updateMcpServer: (serverId: string, config: McpServerConfig) =>
+    call<McpServer>("PUT", `/api/mcp/servers/${enc(serverId)}`, config),
+  deleteMcpServer: (serverId: string) =>
+    call("DELETE", `/api/mcp/servers/${enc(serverId)}`),
+  testMcpServer: (serverId: string) =>
+    call("POST", `/api/mcp/servers/${enc(serverId)}/test`),
 };

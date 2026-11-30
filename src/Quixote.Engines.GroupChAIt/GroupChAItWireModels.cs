@@ -85,6 +85,20 @@ internal sealed record StartAgentRequestDto(string? Cwd);
 
 internal sealed record PauseResponseDto(bool RoomPaused);
 
+internal sealed record McpServerDto(
+  string Id,
+  string Name,
+  string Description,
+  string? LogoUrl,
+  string Type,
+  bool Enabled,
+  List<string>? AgentIds,
+  string? Command,
+  string? Url,
+  int ArgumentCount,
+  List<string>? EnvironmentVariableNames,
+  List<string>? HeaderNames);
+
 internal static class WireJson
 {
   public static string SerializePermissions(AcpPendingPermissionDto permission) =>

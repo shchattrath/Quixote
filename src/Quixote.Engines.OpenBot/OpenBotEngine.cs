@@ -79,6 +79,22 @@ public sealed class OpenBotEngine : IAgentEngine, IAgentFramingEngine, IEngineEv
     return agents.Select(agent => new EngineAgent(agent.Id, agent.Name)).ToList();
   }
 
+  public async Task<OpenBotMarketplaceSnapshot> GetMarketplaceAsync(
+    CancellationToken cancellationToken = default)
+  {
+    var snapshot = await SendAsync<OpenBotMarketplaceSnapshot>(
+        HttpMethod.Get,
+        "v1/marketplace",
+        body: null,
+        cancellationToken)
+      .ConfigureAwait(false);
+    return snapshot with
+    {
+      Plugins = snapshot.Plugins ?? [],
+      Servers = snapshot.Servers ?? [],
+    };
+  }
+
   public async Task<MessageReceipt> SendMessageAsync(
     string agentId,
     AgentMessage message,

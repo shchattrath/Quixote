@@ -134,6 +134,16 @@ internal sealed class LocalAppHost : IAsyncDisposable
       await StreamEventsAsync(context, token);
       return;
     }
+    else if (path.StartsWith("/api/marketplace", StringComparison.Ordinal) ||
+      path.StartsWith("/api/mcp", StringComparison.Ordinal))
+    {
+      await WriteJsonAsync(
+        context.Response,
+        "The active engine does not expose a marketplace capability yet.",
+        HttpStatusCode.NotImplemented,
+        token);
+      return;
+    }
     else if (method == "GET" && path == "/api/state")
     {
       result = await _ui.GetStateAsync(token);

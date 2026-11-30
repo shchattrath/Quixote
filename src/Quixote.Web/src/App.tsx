@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { api } from "./api";
-import type { Agent, AppState, DeliveryState, Framing, Message, PendingPrompt } from "./types";
+import type { Agent, AppState, DeliveryState, Framing, MarketplaceListing, MarketplaceServer, McpServer, McpServerConfig, Message, PendingPrompt } from "./types";
 
-type Tab = "room" | "agents" | "health";
+type Tab = "room" | "agents" | "marketplace" | "health";
 
 const EMPTY: AppState = {
   engineId: "openbot",
@@ -163,7 +163,7 @@ export default function App() {
       <nav className="nav">
         <div className="brand"><span className="logo" />Quixote<span className="brand-role">Lead owl</span></div>
         <div className="tabs" role="tablist">
-          {(["room", "agents", "health"] as Tab[]).map((item) => (
+          {(["room", "agents", "marketplace", "health"] as Tab[]).map((item) => (
             <button
               key={item}
               className={`tab ${tab === item && !chatId ? "active" : ""}`}
@@ -258,7 +258,9 @@ export default function App() {
                     hasCapability={hasCapability}
                     run={run}
                   />
-                : <HealthView state={state} />}
+                : tab === "marketplace"
+                  ? <MarketplaceView state={state} hasCapability={hasCapability} run={run} />
+                  : <HealthView state={state} />}
         </div>
       </main>
     </div>
@@ -493,6 +495,265 @@ function AgentsView(props: {
     </section>
   </div>;
 }
+
+function MarketplaceView(props: {
+  state: AppState;
+  hasCapability: (name: string) => boolean;
+  run: (action: () => Promise<unknown>) => Promise<void>;
+}) {
+  if (props.state.engineId === "groupchait") {
+    return <McpManager state={props.state} hasCapability={props.hasCapability} run={props.run} />;
+  }
+  const supported = props.hasCapability("Marketplace")
+    || props.hasCapability("McpMarketplace");
+  const [query, setQuery] = useState("");
+  const [catalog, setCatalog] = useState<MarketplaceListing[]>([]);
+  const [servers, setServers] = useState<MarketplaceServer[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [selectedAgentIds, setSelectedAgentIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!supported) return;
+    let current = true;
+    setLoading(true);
+    Promise.all([api.marketplaceCatalog(query), api.marketplaceServers()])
+      .then(([catalogResult, serversResult]) => {
+        if (!current) return;
+        setCatalog(catalogResult.items);
+        setServers(serversResult.items);
+      })
+      .catch(() => {
+        if (current) {
+          setCatalog([]);
+          setServers([]);
+        }
+      })
+      .finally(() => current && setLoading(false));
+    return () => { current = false; };
+  }, [supported, query, props.state.engineId]);
+
+  const toggleAgent = (id: string) => setSelectedAgentIds((current) =>
+    current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
+
+  return <div className="marketplace enter">
+    <header className="topbar">
+      <div><h1>Marketplace</h1><div className="muted small">MCP integrations for {props.state.engineId}</div></div>
+      <input className="input marketplace-search" placeholder="Search integrations…" value={query} onChange={(event) => setQuery(event.target.value)} disabled={!supported} />
+    </header>
+    {!supported ? (
+      <div className="marketplace-unavailable">
+        <div className="marketplace-symbol">◇</div>
+        <h2>Marketplace is not available for this engine yet</h2>
+        <p>Quixote will show catalog and installed-server controls only after the active engine advertises a marketplace capability and a secret-safe bridge contract.</p>
+        <div className="capability-list">
+          <span className="pill soft">Catalog</span>
+          <span className="pill soft">Installed servers</span>
+          <span className="pill soft">Agent assignment</span>
+          <span className="pill soft">Connection test</span>
+          <span className="pill soft">OAuth stays in engine UI</span>
+        </div>
+      </div>
+    ) : <>
+      <section className="marketplace-agents">
+        <span className="label">Assign to agents</span>
+        <div className="row wrap">
+          {props.state.agents.map((agent) => <button
+            className={`pill action ${selectedAgentIds.includes(agent.id) ? "on" : ""}`}
+            key={agent.id}
+            onClick={() => toggleAgent(agent.id)}
+          >@{agent.name}</button>)}
+        </div>
+      </section>
+      <div className="marketplace-grid">
+        <section className="marketplace-section">
+          <div className="section-heading"><h2>Discover</h2><span className="muted small">{loading ? "Loading…" : `${catalog.length} integrations`}</span></div>
+          <div className="listing-grid">
+            {catalog.map((listing) => <article className="listing-card" key={listing.listingId}>
+              <div className="listing-icon">{listing.name.slice(0, 1).toUpperCase()}</div>
+              <div><h2>{listing.name}</h2><p className="muted small">{listing.description}</p></div>
+              <div className="listing-meta"><span className="pill soft">{listing.transport}</span>{listing.requiredFields.map((field) => <span className="pill soft" key={field}>{field}</span>)}</div>
+              <button className="btn primary" disabled={Boolean(listing.installedServerId)} onClick={() => void props.run(() => api.installMarketplaceItem(listing.listingId, selectedAgentIds))}>{listing.installedServerId ? "Installed" : "Install"}</button>
+            </article>)}
+            {!loading && catalog.length === 0 && <div className="empty compact">No integrations match this search.</div>}
+          </div>
+        </section>
+        <section className="marketplace-section installed">
+          <div className="section-heading"><h2>Installed</h2><span className="muted small">{servers.length} servers</span></div>
+          {servers.map((server) => <article className="server-card" key={server.id}>
+            <div className="row between">
+              <div><b>{server.name}</b><div className="muted small">{server.transport} · {server.connectionState}</div></div>
+              <StatusPill ready={server.enabled} />
+            </div>
+            {server.lastTestResult && <p className="muted small">{server.lastTestResult}</p>}
+            <div className="row wrap">
+              <button className="btn small" onClick={() => void props.run(() => api.testMarketplaceServer(server.id))}>Test</button>
+              <button className="btn small" onClick={() => void props.run(() => api.updateMarketplaceAssignment(server.id, !server.enabled, selectedAgentIds))}>{server.enabled ? "Update assignment" : "Enable"}</button>
+              <button className="btn small danger" onClick={() => void props.run(() => api.disableMarketplaceServer(server.id))}>Disable</button>
+            </div>
+          </article>)}
+          {!loading && servers.length === 0 && <div className="empty compact">No MCP servers installed.</div>}
+        </section>
+      </div>
+    </>}
+  </div>;
+}
+
+function McpManager(props: {
+  state: AppState;
+  hasCapability: (name: string) => boolean;
+  run: (action: () => Promise<unknown>) => Promise<void>;
+}) {
+  const supported = props.hasCapability("McpManagement")
+    || props.hasCapability("McpManager");
+  const [servers, setServers] = useState<McpServer[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [editing, setEditing] = useState<McpServerConfig | null>(null);
+  const [query, setQuery] = useState("");
+
+  async function reload() {
+    if (!supported) return;
+    setLoading(true);
+    try {
+      setServers((await api.mcpServers()).items);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void reload();
+  }, [supported, props.state.engineId]);
+
+  const save = () => {
+    if (!editing?.name.trim()) return;
+    void props.run(async () => {
+      if (editing.id) await api.updateMcpServer(editing.id, editing);
+      else await api.createMcpServer(editing);
+      setEditing(null);
+      await reload();
+    });
+  };
+
+  const remove = (server: McpServer) => {
+    if (!window.confirm(`Remove ${server.name}?`)) return;
+    void props.run(async () => {
+      await api.deleteMcpServer(server.id);
+      await reload();
+    });
+  };
+
+  const startNew = () => setEditing({
+    name: "",
+    description: "",
+    logoUrl: null,
+    transport: "http",
+    endpoint: "",
+    enabled: true,
+    agentIds: [],
+  });
+
+  const filtered = servers.filter((server) =>
+    `${server.name} ${server.description} ${server.transport}`
+      .toLowerCase()
+      .includes(query.toLowerCase()));
+
+  return <div className="marketplace enter">
+    <header className="topbar">
+      <div><h1>MCP Manager</h1><div className="muted small">GroupChAIt integrations · credentials stay in GroupChAIt</div></div>
+      <div className="row">
+        <input className="input marketplace-search" placeholder="Search MCP servers…" value={query} onChange={(event) => setQuery(event.target.value)} />
+        <button className="btn primary" disabled={!supported} onClick={startNew}>+ Add MCP</button>
+      </div>
+    </header>
+    {!supported ? (
+      <div className="marketplace-unavailable">
+        <div className="marketplace-symbol">M</div>
+        <h2>GroupChAIt MCP management is not advertised yet</h2>
+        <p>The UI is ready for cataloging MCP servers, descriptions, logos, assignments, enable/disable, and connection tests. The GroupChAIt adapter/server must expose `McpManagement` next.</p>
+      </div>
+    ) : <div className="mcp-layout">
+      <section className="mcp-list">
+        {loading && <p className="muted">Loading MCP servers…</p>}
+        {!loading && filtered.length === 0 && <div className="empty compact">No MCP servers match.</div>}
+        <div className="mcp-card-grid">
+          {filtered.map((server) => <article className="mcp-card" key={server.id}>
+            <div className="mcp-card-head">
+              <McpLogo server={server} size={52} />
+              <div className="grow">
+                <h2>{server.name}</h2>
+                <div className="muted small">{server.transport.toUpperCase()} · {server.connectionState}</div>
+              </div>
+              <StatusPill ready={server.enabled} />
+            </div>
+            <p className="mcp-description">{server.description || "No description."}</p>
+            <div className="mcp-endpoint mono small" title={server.endpoint}>{server.endpoint}</div>
+            <div className="row wrap">
+              <button className="btn small" onClick={() => {
+                void props.run(async () => { await api.testMcpServer(server.id); await reload(); });
+              }}>Test</button>
+              <button className="btn small" onClick={() => setEditing(server)}>Edit</button>
+              <button className="btn small" onClick={() => {
+                void props.run(async () => {
+                  await api.updateMcpServer(server.id, { ...server, enabled: !server.enabled });
+                  await reload();
+                });
+              }}>{server.enabled ? "Disable" : "Enable"}</button>
+              <button className="btn small danger" onClick={() => remove(server)}>Remove</button>
+            </div>
+            <div className="mcp-agents muted small">{server.agentIds.length ? `Agents: ${server.agentIds.map((id) => props.state.agents.find((agent) => agent.id === id)?.name ?? id).join(", ")}` : "Not assigned"}</div>
+            {server.lastTestResult && <p className="muted small">{server.lastTestResult}</p>}
+          </article>)}
+        </div>
+      </section>
+      <aside className="mcp-editor card">
+        <h2>{editing?.id ? "Edit MCP server" : "Add MCP server"}</h2>
+        {!editing ? <p className="muted small">Choose a server to edit or add a new one.</p> : <>
+          <div className="mcp-editor-logo"><McpLogo server={{ ...editing, id: editing.id ?? "new", connectionState: "", lastTestResult: null }} size={64} /></div>
+          <label className="field"><span className="label">Name</span><input className="input" value={editing.name} onChange={(event) => setEditing({ ...editing, name: event.target.value })} /></label>
+          <label className="field"><span className="label">Description</span><textarea className="input" rows={3} value={editing.description} onChange={(event) => setEditing({ ...editing, description: event.target.value })} /></label>
+          <label className="field"><span className="label">Logo URL</span><input className="input" placeholder="https://…" value={editing.logoUrl ?? ""} onChange={(event) => setEditing({ ...editing, logoUrl: event.target.value || null })} /></label>
+          <div className="lifecycle-grid">
+            <label className="field"><span className="label">Transport</span><select className="input" value={editing.transport} onChange={(event) => setEditing({ ...editing, transport: event.target.value as "http" | "stdio" })}><option value="http">HTTP / SSE</option><option value="stdio">Command (stdio)</option></select></label>
+            <label className="field"><span className="label">Endpoint / command</span><input className="input mono" value={editing.endpoint} onChange={(event) => setEditing({ ...editing, endpoint: event.target.value })} /></label>
+          </div>
+          <label className="check"><input type="checkbox" checked={editing.enabled} onChange={(event) => setEditing({ ...editing, enabled: event.target.checked })} /> Enabled</label>
+          <span className="label">Assign agents</span>
+          <div className="row wrap mcp-assignments">
+            {props.state.agents.map((agent) => <button
+              className={`pill action ${editing.agentIds.includes(agent.id) ? "on" : ""}`}
+              key={agent.id}
+              onClick={() => setEditing({
+                ...editing,
+                agentIds: editing.agentIds.includes(agent.id)
+                  ? editing.agentIds.filter((id) => id !== agent.id)
+                  : [...editing.agentIds, agent.id],
+              })}
+            >@{agent.name}</button>)}
+          </div>
+          <p className="muted small">Do not enter tokens, keys, passwords, headers, or environment secrets here. Credential setup stays in GroupChAIt's secure MCP setup flow.</p>
+          <div className="row wrap"><button className="btn primary" disabled={!editing.name.trim() || !editing.endpoint.trim()} onClick={save}>{editing.id ? "Save" : "Add server"}</button><button className="btn" onClick={() => setEditing(null)}>Cancel</button></div>
+        </>}
+      </aside>
+    </div>}
+  </div>;
+}
+
+function McpLogo({ server, size }: { server: McpServer; size: number }) {
+  const [failed, setFailed] = useState(false);
+  if (server.logoUrl && !failed) {
+    return <img className="mcp-logo" width={size} height={size} src={server.logoUrl} alt={`${server.name} logo`} onError={() => setFailed(true)} />;
+  }
+  const mark = server.name.toLowerCase().includes("notion")
+    ? "N"
+    : server.name.toLowerCase().includes("github")
+      ? "GH"
+      : server.name.toLowerCase().includes("postgres")
+        ? "PG"
+        : server.name.slice(0, 2).toUpperCase() || "MC";
+  return <span className={`mcp-logo fallback ${mark.toLowerCase()}`} style={{ width: size, height: size }}>{mark}</span>;
+}
+
+
 
 function HealthView({ state }: { state: AppState }) {
   return <div className="health enter">

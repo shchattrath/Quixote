@@ -130,3 +130,39 @@ export interface AgentSettingsUpdate {
   reasoningEffort?: string | null;
   providerAccountId?: string | null;
 }
+
+export interface MarketplaceListing {
+  listingId: string;
+  name: string;
+  description: string;
+  transport: string;
+  requiredFields: string[];
+  installedServerId: string | null;
+}
+
+export interface MarketplaceServer {
+  id: string;
+  name: string;
+  transport: string;
+  enabled: boolean;
+  agentIds: string[];
+  connectionState: string;
+  lastTestResult: string | null;
+}
+
+export interface McpServerConfig {
+  id?: string;
+  name: string;
+  description: string;
+  logoUrl: string | null;
+  transport: "http" | "stdio";
+  endpoint: string;
+  enabled: boolean;
+  agentIds: string[];
+}
+
+export interface McpServer extends McpServerConfig {
+  id: string;
+  connectionState: string;
+  lastTestResult: string | null;
+}
