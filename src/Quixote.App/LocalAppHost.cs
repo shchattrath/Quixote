@@ -104,6 +104,10 @@ internal sealed class LocalAppHost : IAsyncDisposable
     {
       await WriteJsonAsync(context.Response, error.Message, HttpStatusCode.BadRequest, cancellationToken);
     }
+    catch (ConflictException error)
+    {
+      await WriteJsonAsync(context.Response, error.Message, HttpStatusCode.Conflict, cancellationToken);
+    }
     catch (UnsupportedCapabilityException error)
     {
       await WriteJsonAsync(context.Response, error.Message, HttpStatusCode.NotImplemented, cancellationToken);
@@ -318,9 +322,8 @@ internal sealed class LocalAppHost : IAsyncDisposable
   {
     var resumeAfter = 0L;
     _ = long.TryParse(context.Request.Headers["Last-Event-ID"], out resumeAfter);
-    var events = _ui.WatchEventsAsync(resumeAfter, token);
-    var status = await _ui.GetEngineStatusAsync(token);
-    if (!status.IsAvailable)
+    var (status, events) = await _ui.OpenEventStreamAsync(resumeAfter, token);
+    if (!status.IsAvailable || events is null)
     {
       await WriteJsonAsync(
         context.Response,

@@ -157,12 +157,14 @@ export interface McpServerConfig {
   logoUrl: string | null;
   transport: "http" | "stdio";
   endpoint: string;
+  args?: string[];
   enabled: boolean;
   agentIds: string[];
 }
 
 export interface McpServer extends McpServerConfig {
   id: string;
+  argumentCount: number;
   connectionState: string;
   lastTestResult: string | null;
 }

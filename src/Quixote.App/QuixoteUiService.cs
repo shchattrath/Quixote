@@ -63,13 +63,23 @@ internal sealed class QuixoteUiService
     return State(engine, status, lead, roster, roomControl);
   }
 
-  public Task<EngineStatus> GetEngineStatusAsync(CancellationToken token) =>
-    _engines.Active.GetStatusAsync(token);
-
-  public IAsyncEnumerable<EngineEvent> WatchEventsAsync(long resumeAfter, CancellationToken token)
+  public async Task<(EngineStatus Status, IAsyncEnumerable<EngineEvent>? Events)> OpenEventStreamAsync(
+    long resumeAfter,
+    CancellationToken token)
   {
-    var engine = RequireCapability<IEngineEventStream>(EngineCapabilities.LiveEvents);
-    return engine.WatchEventsAsync(resumeAfter, cancellationToken: token);
+    var engine = _engines.Active;
+    if (!engine.Capabilities.HasFlag(EngineCapabilities.LiveEvents) ||
+      engine is not IEngineEventStream streamEngine)
+    {
+      throw new UnsupportedCapabilityException(
+        $"The active engine '{engine.EngineId}' does not support {EngineCapabilities.LiveEvents}.");
+    }
+    var status = await engine.GetStatusAsync(token);
+    if (!status.IsAvailable)
+    {
+      return (status, null);
+    }
+    return (status, streamEngine.WatchEventsAsync(resumeAfter, cancellationToken: token));
   }
 
   public async Task<ItemsDto<McpServerDto>> ListMcpServersAsync(CancellationToken token)
@@ -79,14 +89,20 @@ internal sealed class QuixoteUiService
     return new ItemsDto<McpServerDto>(servers.Select(ToMcpDto).ToArray());
   }
 
-  public Task<McpServerDto> CreateMcpServerAsync(McpServerInputDto input, CancellationToken token)
+  public async Task<McpServerDto> CreateMcpServerAsync(McpServerInputDto input, CancellationToken token)
   {
+    var engine = RequireCapability<GroupChAItEngine>(EngineCapabilities.McpManagement);
     var id = string.IsNullOrWhiteSpace(input.Id) ? Slugify(input.Name) : input.Id.Trim();
-    return UpsertMcpServerAsync(id, input, token);
+    var existing = await engine.ListMcpServersAsync(token);
+    if (existing.Any(server => string.Equals(server.Id, id, StringComparison.OrdinalIgnoreCase)))
+    {
+      throw new ConflictException($"MCP server '{id}' already exists.");
+    }
+    return await UpsertMcpServerAsync(engine, id, input, token);
   }
 
   public Task<McpServerDto> UpdateMcpServerAsync(string id, McpServerInputDto input, CancellationToken token) =>
-    UpsertMcpServerAsync(id, input, token);
+    UpsertMcpServerAsync(RequireCapability<GroupChAItEngine>(EngineCapabilities.McpManagement), id, input, token);
 
   public async Task<object> DeleteMcpServerAsync(string id, CancellationToken token)
   {
@@ -141,7 +157,8 @@ internal sealed class QuixoteUiService
     return new ItemsDto<MarketplaceServerDto>(items);
   }
 
-  private async Task<McpServerDto> UpsertMcpServerAsync(
+  private static async Task<McpServerDto> UpsertMcpServerAsync(
+    GroupChAItEngine engine,
     string id,
     McpServerInputDto input,
     CancellationToken token)
@@ -154,7 +171,6 @@ internal sealed class QuixoteUiService
     {
       throw new ArgumentException("MCP server name is required.");
     }
-    var engine = RequireCapability<GroupChAItEngine>(EngineCapabilities.McpManagement);
     var isHttp = string.Equals(input.Transport, "http", StringComparison.OrdinalIgnoreCase);
     var saved = await engine.UpsertMcpServerAsync(
       new GroupChAItMcpServerUpdate(
@@ -166,6 +182,7 @@ internal sealed class QuixoteUiService
         input.Enabled,
         input.AgentIds ?? [],
         Command: isHttp ? null : input.Endpoint?.Trim(),
+        Args: isHttp ? [] : input.Args,
         Url: isHttp ? input.Endpoint?.Trim() : null),
       token);
     return ToMcpDto(saved);
@@ -181,6 +198,7 @@ internal sealed class QuixoteUiService
       server.LogoUrl,
       isHttp ? "http" : "stdio",
       (isHttp ? server.Url : server.Command) ?? "",
+      server.ArgumentCount,
       server.Enabled,
       server.AgentIds,
       server.Enabled ? "configured" : "disabled",
@@ -575,6 +593,7 @@ internal sealed record McpServerInputDto(
   string? LogoUrl,
   string Transport,
   string? Endpoint,
+  IReadOnlyList<string>? Args,
   bool Enabled,
   IReadOnlyList<string>? AgentIds);
 
@@ -585,6 +604,7 @@ internal sealed record McpServerDto(
   string? LogoUrl,
   string Transport,
   string Endpoint,
+  int ArgumentCount,
   bool Enabled,
   IReadOnlyList<string> AgentIds,
   string ConnectionState,
@@ -612,3 +632,5 @@ internal sealed record MarketplaceServerDto(
   string? LastTestResult);
 
 internal sealed class UnsupportedCapabilityException(string message) : Exception(message);
+
+internal sealed class ConflictException(string message) : Exception(message);

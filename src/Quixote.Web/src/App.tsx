@@ -629,9 +629,15 @@ function McpManager(props: {
 
   const save = () => {
     if (!editing?.name.trim()) return;
+    const payload: McpServerConfig = {
+      ...editing,
+      args: editing.transport === "stdio"
+        ? editing.args?.map((line) => line.trim()).filter(Boolean)
+        : undefined,
+    };
     void props.run(async () => {
-      if (editing.id) await api.updateMcpServer(editing.id, editing);
-      else await api.createMcpServer(editing);
+      if (editing.id) await api.updateMcpServer(editing.id, payload);
+      else await api.createMcpServer(payload);
       setEditing(null);
       await reload();
     });
@@ -651,6 +657,7 @@ function McpManager(props: {
     logoUrl: null,
     transport: "http",
     endpoint: "",
+    args: [],
     enabled: true,
     agentIds: [],
   });
@@ -701,7 +708,9 @@ function McpManager(props: {
               <StatusPill ready={server.enabled} />
             </div>
             <p className="mcp-description">{server.description || "No description."}</p>
-            <div className="mcp-endpoint mono small" title={server.endpoint}>{server.endpoint}</div>
+            <div className="mcp-endpoint mono small" title={server.endpoint}>
+              {server.endpoint}{server.transport === "stdio" && server.argumentCount > 0 ? ` (${server.argumentCount} arg${server.argumentCount === 1 ? "" : "s"})` : ""}
+            </div>
             <div className="row wrap">
               <button className="btn small" onClick={() => {
                 void props.run(async () => { await api.testMcpServer(server.id); await reload(); });
@@ -723,7 +732,7 @@ function McpManager(props: {
       <aside className="mcp-editor card">
         <h2>{editing?.id ? "Edit MCP server" : "Add MCP server"}</h2>
         {!editing ? <p className="muted small">Choose a server to edit or add a new one.</p> : <>
-          <div className="mcp-editor-logo"><McpLogo server={{ ...editing, id: editing.id ?? "new", connectionState: "", lastTestResult: null }} size={64} /></div>
+          <div className="mcp-editor-logo"><McpLogo server={{ ...editing, id: editing.id ?? "new", argumentCount: 0, connectionState: "", lastTestResult: null }} size={64} /></div>
           <label className="field"><span className="label">Name</span><input className="input" value={editing.name} onChange={(event) => setEditing({ ...editing, name: event.target.value })} /></label>
           <label className="field"><span className="label">Description</span><textarea className="input" rows={3} value={editing.description} onChange={(event) => setEditing({ ...editing, description: event.target.value })} /></label>
           <label className="field"><span className="label">Logo URL</span><input className="input" placeholder="https://…" value={editing.logoUrl ?? ""} onChange={(event) => setEditing({ ...editing, logoUrl: event.target.value || null })} /></label>
@@ -731,6 +740,24 @@ function McpManager(props: {
             <label className="field"><span className="label">Transport</span><select className="input" value={editing.transport} onChange={(event) => setEditing({ ...editing, transport: event.target.value as "http" | "stdio" })}><option value="http">HTTP / SSE</option><option value="stdio">Command (stdio)</option></select></label>
             <label className="field"><span className="label">Endpoint / command</span><input className="input mono" value={editing.endpoint} onChange={(event) => setEditing({ ...editing, endpoint: event.target.value })} /></label>
           </div>
+          {editing.transport === "stdio" && (
+            <label className="field">
+              <span className="label">Arguments (one per line)</span>
+              <textarea
+                className="input mono"
+                rows={3}
+                placeholder={editing.id ? "Leave blank to keep existing arguments" : "-y\n@modelcontextprotocol/server-filesystem"}
+                value={(editing.args ?? []).join("\n")}
+                onChange={(event) => {
+                  const raw = event.target.value;
+                  setEditing({
+                    ...editing,
+                    args: editing.id && raw.trim() === "" ? undefined : raw.split(/\r?\n/),
+                  });
+                }}
+              />
+            </label>
+          )}
           <label className="check"><input type="checkbox" checked={editing.enabled} onChange={(event) => setEditing({ ...editing, enabled: event.target.checked })} /> Enabled</label>
           <span className="label">Assign agents</span>
           <div className="row wrap mcp-assignments">
