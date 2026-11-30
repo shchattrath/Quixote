@@ -42,7 +42,8 @@ public sealed class GroupChAItEngine :
     | EngineCapabilities.PromptOverrides
     | EngineCapabilities.LiveEvents
     | EngineCapabilities.RoomControl
-    | EngineCapabilities.AgentLifecycle;
+    | EngineCapabilities.AgentLifecycle
+    | EngineCapabilities.McpManagement;
 
   public async Task<EngineStatus> GetStatusAsync(CancellationToken cancellationToken = default)
   {

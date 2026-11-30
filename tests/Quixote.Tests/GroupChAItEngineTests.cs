@@ -18,6 +18,8 @@ public sealed class GroupChAItTierOneEngineTests
     Assert.True(capabilities.HasFlag(EngineCapabilities.LiveEvents));
     Assert.True(capabilities.HasFlag(EngineCapabilities.RoomControl));
     Assert.True(capabilities.HasFlag(EngineCapabilities.AgentLifecycle));
+    Assert.True(capabilities.HasFlag(EngineCapabilities.McpManagement));
+    Assert.False(capabilities.HasFlag(EngineCapabilities.Marketplace));
   }
 
   [Fact]
@@ -231,6 +233,54 @@ public sealed class GroupChAItTierOneEngineTests
     Assert.Equal("/api/mcp/servers/github", _handler.Requests[0].Uri.AbsolutePath);
     Assert.Contains("\"TOKEN\":\"secret\"", _handler.Requests[0].Body);
     Assert.Equal(HttpMethod.Delete, _handler.Requests[1].Method);
+  }
+
+  [Fact]
+  public async Task McpManagerForwardsLocalArgsAndPreservesNullWhenOmitted()
+  {
+    _handler.Respond(HttpStatusCode.OK, """
+      {
+        "id":"fs","name":"Filesystem","description":"Local files",
+        "logoUrl":null,"type":"local","enabled":true,
+        "agentIds":["host"],"command":"npx","url":null,
+        "argumentCount":2,"environmentVariableNames":[],"headerNames":[]
+      }
+      """);
+    _handler.Respond(HttpStatusCode.OK, """
+      {
+        "id":"fs","name":"Filesystem","description":"Local files",
+        "logoUrl":null,"type":"local","enabled":false,
+        "agentIds":["host"],"command":"npx","url":null,
+        "argumentCount":2,"environmentVariableNames":[],"headerNames":[]
+      }
+      """);
+    var engine = CreateEngine();
+
+    var created = await engine.UpsertMcpServerAsync(new GroupChAItMcpServerUpdate(
+      "fs",
+      "Filesystem",
+      "Local files",
+      null,
+      "local",
+      true,
+      ["host"],
+      Command: "npx",
+      Args: ["-y", "@modelcontextprotocol/server-filesystem"]));
+    var toggled = await engine.UpsertMcpServerAsync(new GroupChAItMcpServerUpdate(
+      "fs",
+      "Filesystem",
+      "Local files",
+      null,
+      "local",
+      false,
+      ["host"],
+      Command: "npx",
+      Args: null));
+
+    Assert.Equal(2, created.ArgumentCount);
+    Assert.Equal(2, toggled.ArgumentCount);
+    Assert.Contains("\"args\":[\"-y\",\"@modelcontextprotocol/server-filesystem\"]", _handler.Requests[0].Body);
+    Assert.Contains("\"args\":null", _handler.Requests[1].Body);
   }
 
   private GroupChAItEngine CreateEngine() =>

@@ -376,8 +376,10 @@ public sealed class OpenBotEngineTests : IDisposable
 
     Assert.IsAssignableFrom<IEngineEventStream>(CreateEngine());
     Assert.True(capabilities.HasFlag(EngineCapabilities.LiveEvents));
+    Assert.True(capabilities.HasFlag(EngineCapabilities.Marketplace));
     Assert.False(capabilities.HasFlag(EngineCapabilities.RoomControl));
     Assert.False(capabilities.HasFlag(EngineCapabilities.AgentLifecycle));
+    Assert.False(capabilities.HasFlag(EngineCapabilities.McpManagement));
   }
 
   [Fact]
