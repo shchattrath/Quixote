@@ -58,3 +58,53 @@ public interface IAgentFramingEngine
 {
   Task SetAgentFramingAsync(string agentId, AgentFraming framing, CancellationToken cancellationToken = default);
 }
+
+/// <summary>
+/// Optional engine capability for pushing live state updates instead of polling.
+/// Advertised via <see cref="EngineCapabilities.LiveEvents"/>.
+/// </summary>
+public interface IEngineEventStream
+{
+  IAsyncEnumerable<EngineEvent> WatchEventsAsync(
+    long resumeAfter = 0,
+    IReadOnlyCollection<string>? agentIds = null,
+    CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Optional engine capability for pausing/resuming room dispatch and cancelling active turns.
+/// Advertised via <see cref="EngineCapabilities.RoomControl"/>.
+/// </summary>
+public interface IRoomControlEngine
+{
+  Task<RoomControlState> GetRoomControlStateAsync(CancellationToken cancellationToken = default);
+
+  Task<RoomControlState> SetRoomPausedAsync(bool paused, CancellationToken cancellationToken = default);
+
+  Task CancelTurnAsync(string agentId, string? deliveryId = null, CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Optional engine capability for creating, configuring, starting, and stopping agents.
+/// Advertised via <see cref="EngineCapabilities.AgentLifecycle"/>.
+/// </summary>
+public interface IAgentLifecycleEngine
+{
+  Task<IReadOnlyList<AgentLifecycleInfo>> ListAgentDetailsAsync(CancellationToken cancellationToken = default);
+
+  Task<AgentLifecycleInfo> CreateAgentAsync(AgentCreateRequest request, CancellationToken cancellationToken = default);
+
+  Task<AgentLifecycleInfo> UpdateAgentAsync(
+    string agentId,
+    AgentUpdateRequest request,
+    CancellationToken cancellationToken = default);
+
+  Task DeleteAgentAsync(string agentId, CancellationToken cancellationToken = default);
+
+  Task<AgentLifecycleInfo> StartAgentAsync(
+    string agentId,
+    string? workingDirectory = null,
+    CancellationToken cancellationToken = default);
+
+  Task<AgentLifecycleInfo> StopAgentAsync(string agentId, CancellationToken cancellationToken = default);
+}
