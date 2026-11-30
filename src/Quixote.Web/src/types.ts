@@ -73,7 +73,16 @@ export interface AppState {
   error: string | null;
   lead: { name: string; role: string; identity: string; framing: Framing };
   agents: Agent[];
+  notes: Note[];
+  deliveryStates: DeliveryState[];
   messages: Message[];
+}
+
+export interface Note {
+  key: string;
+  content: string;
+  authorName: string;
+  updatedAt: string;
 }
 
 export interface DeliveryState {

@@ -29,6 +29,10 @@ export const api = {
     call<Framing>("PUT", "/api/framing/lead", framing),
   updateSettings: (agentId: string, settings: AgentSettingsUpdate) =>
     call<unknown>("PUT", `/api/settings/${enc(agentId)}`, settings),
+  setNote: (key: string, content: string) =>
+    call("POST", "/api/notes", { key, content }),
+  deleteNote: (key: string) =>
+    call("DELETE", `/api/notes/${enc(key)}`),
   prompt: (agentId: string, requestId: string, answers: Record<string, string[]>) =>
     call("POST", `/api/prompts/${enc(agentId)}/${enc(requestId)}`, { answers }),
   approval: (agentId: string, requestId: string, accept: boolean) =>

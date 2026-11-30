@@ -7,13 +7,19 @@ internal sealed class QuixoteUiService
 {
   private readonly EngineRegistry _engines;
   private readonly AgentFramingService _framing;
+  private readonly RoomNotesService _notes;
   private readonly ConcurrentDictionary<string, MessageRecord> _messages = new();
+  private readonly ConcurrentDictionary<string, DeliveryState> _deliveryStates = new();
   private const int MaxRetainedMessages = 200;
 
-  public QuixoteUiService(EngineRegistry engines, AgentFramingService framing)
+  public QuixoteUiService(
+    EngineRegistry engines,
+    AgentFramingService framing,
+    RoomNotesService notes)
   {
     _engines = engines;
     _framing = framing;
+    _notes = notes;
   }
 
   public async Task<AppStateDto> GetStateAsync(CancellationToken token)
@@ -33,6 +39,7 @@ internal sealed class QuixoteUiService
       var framing = _framing.Get(engine.EngineId, agent.Id);
       roster.Add(AgentDto(agent, pending, framing));
     }
+    await RefreshDeliveriesAsync(engine, token);
     return State(engine, status, lead, roster);
   }
 
@@ -65,6 +72,12 @@ internal sealed class QuixoteUiService
     TrimMessages();
     return record;
   }
+
+  public Task SetNoteAsync(string key, string content, CancellationToken token) =>
+    _notes.SetAsync(key, content, token);
+
+  public Task DeleteNoteAsync(string key, CancellationToken token) =>
+    _notes.DeleteAsync(key, token);
 
   public Task<DeliveryState> GetDeliveryAsync(string agentId, string deliveryId, CancellationToken token) =>
     _engines.Active.GetDeliveryAsync(agentId, deliveryId, token);
@@ -127,6 +140,8 @@ internal sealed class QuixoteUiService
       status.Detail,
       new LeadFramingDto("Quixote", "Lead", "Owl", ToDto(lead)),
       agents,
+      _notes.List(),
+      _deliveryStates.Values.OrderBy(state => state.Id).ToList(),
       _messages.Values
         .Where(message => message.EngineId == engine.EngineId)
         .OrderBy(message => message.CreatedAt)
@@ -166,6 +181,37 @@ internal sealed class QuixoteUiService
     }
   }
 
+  private async Task RefreshDeliveriesAsync(IAgentEngine engine, CancellationToken token)
+  {
+    foreach (var message in _messages.Values
+      .Where(message => message.EngineId == engine.EngineId)
+      .OrderByDescending(message => message.CreatedAt)
+      .Take(MaxRetainedMessages))
+    {
+      foreach (var receipt in message.Deliveries)
+      {
+        if (_deliveryStates.TryGetValue(receipt.Id, out var known) && known.Status.IsTerminal())
+        {
+          continue;
+        }
+        try
+        {
+          var delivery = await engine.GetDeliveryAsync(message.AgentId, receipt.Id, token);
+          _deliveryStates[receipt.Id] = delivery;
+        }
+        catch (EngineException error)
+        {
+          _deliveryStates[receipt.Id] = new DeliveryState(
+            receipt.Id,
+            receipt.Status,
+            null,
+            error.Message,
+            null);
+        }
+      }
+    }
+  }
+
   private static string[] CapabilityNames(EngineCapabilities capabilities) =>
     Enum.GetValues<EngineCapabilities>()
       .Where(value => value != EngineCapabilities.None && capabilities.HasFlag(value))
@@ -191,6 +237,8 @@ internal sealed record AppStateDto(
   string? Error,
   LeadFramingDto Lead,
   IReadOnlyList<AgentStateDto> Agents,
+  IReadOnlyList<NoteDto> Notes,
+  IReadOnlyList<DeliveryState> DeliveryStates,
   IReadOnlyList<MessageRecord> Messages);
 internal sealed record MessageRecord(
   string Id,

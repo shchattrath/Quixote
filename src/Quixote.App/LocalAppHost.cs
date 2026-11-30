@@ -11,6 +11,7 @@ internal sealed class LocalAppHost : IAsyncDisposable
   private readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(30) };
   private readonly QuixoteUiService _ui;
   private readonly AgentFramingService _framing;
+  private readonly RoomNotesService _notes;
   private HttpListener? _listener;
   private CancellationTokenSource? _stop;
   private Task? _listenerTask;
@@ -20,7 +21,8 @@ internal sealed class LocalAppHost : IAsyncDisposable
   {
     var engines = new EngineRegistry(_httpClient);
     _framing = new AgentFramingService(engines);
-    _ui = new QuixoteUiService(engines, _framing);
+    _notes = new RoomNotesService();
+    _ui = new QuixoteUiService(engines, _framing, _notes);
   }
 
   public string? WebUiUrl { get; private set; }
@@ -28,6 +30,7 @@ internal sealed class LocalAppHost : IAsyncDisposable
   public async Task StartAsync(CancellationToken cancellationToken = default)
   {
     await _framing.LoadAsync(cancellationToken);
+    await _notes.LoadAsync(cancellationToken);
     _wwwroot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "wwwroot"));
     if (!File.Exists(Path.Combine(_wwwroot, "index.html")))
     {
@@ -134,6 +137,17 @@ internal sealed class LocalAppHost : IAsyncDisposable
     {
       var request = await ReadJsonAsync<SendMessageRequest>(context.Request, token);
       result = await _ui.SendAsync(request.AgentId, request.Text, token);
+    }
+    else if (method == "POST" && path == "/api/notes")
+    {
+      var request = await ReadJsonAsync<NoteRequest>(context.Request, token);
+      await _ui.SetNoteAsync(request.Key, request.Content, token);
+      result = new { ok = true };
+    }
+    else if (method == "DELETE" && TryParseSegments(path, "/api/notes/", 1, out var notePath))
+    {
+      await _ui.DeleteNoteAsync(notePath[0], token);
+      result = new { ok = true };
     }
     else if (method == "GET" && TryParseSegments(path, "/api/deliveries/", 2, out var delivery))
     {
@@ -267,3 +281,4 @@ internal sealed record SendMessageRequest(string AgentId, string Text);
 internal sealed record AnswersRequest(IReadOnlyDictionary<string, IReadOnlyList<string>> Answers);
 internal sealed record ApprovalRequest(bool Accept);
 internal sealed record EngineRequest(string EngineId, string? GroupChAItBaseUrl);
+internal sealed record NoteRequest(string Key, string Content);
