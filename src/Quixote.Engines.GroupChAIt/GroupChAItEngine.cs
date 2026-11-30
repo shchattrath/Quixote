@@ -445,6 +445,42 @@ public sealed class GroupChAItEngine :
       Role: profile.Role);
   }
 
+  public async Task<IReadOnlyList<GroupChAItMcpServer>> ListMcpServersAsync(
+    CancellationToken cancellationToken = default)
+  {
+    var servers = await SendAsync<List<McpServerDto>>(
+      HttpMethod.Get,
+      "api/mcp/servers",
+      body: null,
+      cancellationToken).ConfigureAwait(false);
+    return servers.Select(ToMcpServer).ToList();
+  }
+
+  public async Task<GroupChAItMcpServer> UpsertMcpServerAsync(
+    GroupChAItMcpServerUpdate update,
+    CancellationToken cancellationToken = default)
+  {
+    ArgumentNullException.ThrowIfNull(update);
+    var saved = await SendAsync<McpServerDto>(
+      HttpMethod.Put,
+      "api/mcp/servers/" + Uri.EscapeDataString(update.Id),
+      update,
+      cancellationToken).ConfigureAwait(false);
+    return ToMcpServer(saved);
+  }
+
+  public Task DeleteMcpServerAsync(
+    string id,
+    CancellationToken cancellationToken = default)
+  {
+    ArgumentException.ThrowIfNullOrEmpty(id);
+    return SendAsync<JsonElement>(
+      HttpMethod.Delete,
+      "api/mcp/servers/" + Uri.EscapeDataString(id),
+      body: null,
+      cancellationToken);
+  }
+
   private Task<StateDto> GetStateAsync(CancellationToken cancellationToken) =>
     SendAsync<StateDto>(HttpMethod.Get, "api/state", body: null, cancellationToken);
 
@@ -482,6 +518,21 @@ public sealed class GroupChAItEngine :
       session?.Cwd ?? profile.WorkingDirectory,
       Role: profile.Role,
       Detail: profile.QuixoteFraming is null ? null : "Quixote framing applied");
+
+  private static GroupChAItMcpServer ToMcpServer(McpServerDto server) =>
+    new(
+      server.Id,
+      server.Name,
+      server.Description,
+      server.LogoUrl,
+      server.Type,
+      server.Enabled,
+      server.AgentIds ?? [],
+      server.Command,
+      server.Url,
+      server.ArgumentCount,
+      server.EnvironmentVariableNames ?? [],
+      server.HeaderNames ?? []);
 
   private static AgentRuntimeState ParseRuntimeState(string? status) => status switch
   {
@@ -690,3 +741,31 @@ public sealed class GroupChAItEngine :
     new(EngineErrorKind.Protocol, detail);
 
 }
+
+public sealed record GroupChAItMcpServer(
+  string Id,
+  string Name,
+  string Description,
+  string? LogoUrl,
+  string Type,
+  bool Enabled,
+  IReadOnlyList<string> AgentIds,
+  string? Command,
+  string? Url,
+  int ArgumentCount,
+  IReadOnlyList<string> EnvironmentVariableNames,
+  IReadOnlyList<string> HeaderNames);
+
+public sealed record GroupChAItMcpServerUpdate(
+  string Id,
+  string Name,
+  string Description,
+  string? LogoUrl,
+  string Type,
+  bool Enabled,
+  IReadOnlyList<string> AgentIds,
+  string? Command = null,
+  string? Url = null,
+  IReadOnlyList<string>? Args = null,
+  IReadOnlyDictionary<string, string>? Environment = null,
+  IReadOnlyDictionary<string, string>? Headers = null);

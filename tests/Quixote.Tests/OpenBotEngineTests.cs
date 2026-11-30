@@ -380,6 +380,36 @@ public sealed class OpenBotEngineTests : IDisposable
     Assert.False(capabilities.HasFlag(EngineCapabilities.AgentLifecycle));
   }
 
+  [Fact]
+  public async Task GetMarketplace_MapsRedactedCatalogAndInstalledServers()
+  {
+    _handler.Respond(HttpStatusCode.OK, """
+      {
+        "plugins": [{
+          "slug": "example", "name": "Example", "tagline": "A safe app", "description": "Example plugin",
+          "category": "developer-tools", "creatorName": "Acme", "iconUrl": null, "version": "1.0.0",
+          "featured": true, "updatedAt": "2026-11-29", "websiteUrl": "https://example.test",
+          "privacyPolicyUrl": null, "termsUrl": null, "installed": true, "enabled": false,
+          "prompts": [{ "id": "hello", "text": "Say hello" }],
+          "apps": [{ "id": "example-http", "name": "Example HTTP", "description": "HTTP app",
+            "iconUrl": null, "transport": "http", "setup": ["Sign in"] }]
+        }],
+        "servers": [{ "id": "server-1", "name": "Example HTTP", "transport": "http",
+          "enabled": false, "catalogSlug": "example" }]
+      }
+      """);
+
+    var marketplace = await CreateEngine().GetMarketplaceAsync();
+
+    Assert.Equal("/v1/marketplace", Assert.Single(_handler.Requests).Uri.AbsolutePath);
+    var plugin = Assert.Single(marketplace.Plugins);
+    Assert.Equal("example", plugin.Slug);
+    Assert.True(plugin.Installed);
+    Assert.Equal("Say hello", Assert.Single(plugin.Prompts).Text);
+    Assert.Equal("Example HTTP", Assert.Single(plugin.Apps).Name);
+    Assert.Equal("example", Assert.Single(marketplace.Servers).CatalogSlug);
+  }
+
   private OpenBotEngine CreateEngine() =>
     new(
       new HttpClient(_handler),
