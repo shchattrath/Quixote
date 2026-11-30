@@ -14,11 +14,13 @@ See [docs/vision.md](docs/vision.md) for the plan.
 
 | Path | Role |
 |---|---|
-| `src/Quixote.Engine` | Engine-neutral contract (`IAgentEngine`), models, and errors. |
-| `src/Quixote.Engines.OpenBot` | `OpenBotEngine`: adapter over OpenBot's loopback Local scripts API. |
-| `src/Quixote.Spike` | `quixote-spike` console for manual checks against a running OpenBot. |
-| `tests/Quixote.Tests` | xUnit tests for the adapter (fake HTTP, no OpenBot needed). |
-| `docs/` | Vision, engine contract, OpenBot adapter notes, and the GroupChAIt migration plan. |
+| `src/Quixote.Engine` | Engine-neutral contract (`IAgentEngine`, `IAgentFramingEngine`), models, and errors. |
+| `src/Quixote.Engines.OpenBot` | `OpenBotEngine`: adapter over the OpenBot Fork `openbot-fork-bridge-v1` loopback API. |
+| `src/Quixote.Engines.GroupChAIt` | `GroupChAItEngine`: adapter over the GroupChAIt local engine API. |
+| `src/Quixote.App` / `src/Quixote.Web` | Desktop shell (WinUI 3 + WebView2 + React) and Quixote-owned prompt framing. |
+| `tests/Quixote.Tests` | xUnit tests for `OpenBotEngine` and core contracts. |
+| `tests/Quixote.Engines.GroupChAIt.Tests` | xUnit tests for `GroupChAItEngine`. |
+| `docs/` | Vision, engine contract, OpenBot Fork bridge contract, and GroupChAIt migration status. |
 
 ## Build and test
 
@@ -28,23 +30,8 @@ Requires the .NET 10 SDK (`global.json` pins 10.0.404 with `latestFeature` roll-
 dotnet test Quixote.sln
 ```
 
-## Try it against OpenBot
-
-1. Install OpenBot and create an agent.
-2. In the agent's settings, open **Permissions** and turn on **Local scripts**.
-3. Run:
-
-```powershell
-dotnet run --project src\Quixote.Spike -- status
-dotnet run --project src\Quixote.Spike -- agents
-dotnet run --project src\Quixote.Spike -- send "Ada" "Say hello in one sentence" --wait
-dotnet run --project src\Quixote.Spike -- pending "Ada"
-```
-
-Exit codes: `0` ok, `1` failed or refused, `2` bad arguments, `4` wait timed out, `5` OpenBot unavailable.
-
 ## Licensing
 
-Quixote is MIT. OpenBot is **PolyForm Noncommercial 1.0.0**: Quixote talks to it only over its
-documented API and contains no OpenBot code. Using OpenBot for anything commercial needs a license
-from its authors.
+Quixote is MIT. OpenBot Fork stays strictly under upstream **PolyForm Noncommercial 1.0.0**:
+Quixote talks to it only over the separate loopback `openbot-fork-bridge-v1` API and contains no
+OpenBot code. Using OpenBot for anything commercial needs a license from its authors.

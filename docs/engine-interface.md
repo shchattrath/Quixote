@@ -19,11 +19,12 @@
 `AgentEngineExtensions.WaitForDeliveryAsync` polls a delivery until it ends. Cancelling the wait
 never stops the agent.
 
-## Reserved capabilities
+## Optional capabilities
 
-`AgentProvisioning`, `SharedChannels`, and `Attachments` are declared but have no interface yet.
-When an engine supports them, add an optional interface (for example `IAgentProvisioning`) and
-advertise the flag. Quixote checks the flag before casting.
+- `PromptOverrides` (`IAgentFramingEngine` + optional `AgentMessage.Framing`): lets Quixote push
+  Quixote-owned system prompts, roles, and instructions to an engine rather than letting the engine
+  own agent framing.
+- Add further capability flags and optional interfaces only when an engine implements them.
 
 ## Errors
 

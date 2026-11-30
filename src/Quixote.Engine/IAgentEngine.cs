@@ -1,7 +1,7 @@
 namespace Quixote.Engine;
 
 /// <summary>
-/// The operational layer Quixote drives. Implementations (OpenBot today, the GroupChAIt engine later)
+/// The operational layer Quixote drives. Implementations (OpenBot fork bridge and GroupChAIt)
 /// own agent sessions, queues, and providers; Quixote only talks to them through this contract.
 /// Optional features beyond this baseline are exposed as separate interfaces and advertised in
 /// <see cref="Capabilities"/>.
@@ -48,4 +48,13 @@ public interface IAgentEngine
 
   /// <summary>Starts a fresh conversation context while keeping the agent's identity and setup.</summary>
   Task ClearContextAsync(string agentId, CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Optional engine capability for applying Quixote-owned agent framing and system prompts.
+/// Advertised via <see cref="EngineCapabilities.PromptOverrides"/>.
+/// </summary>
+public interface IAgentFramingEngine
+{
+  Task SetAgentFramingAsync(string agentId, AgentFraming framing, CancellationToken cancellationToken = default);
 }

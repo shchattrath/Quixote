@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.WebSockets;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Quixote.Engine;
@@ -7,10 +9,10 @@ using Quixote.Engine;
 namespace Quixote.Engines.OpenBot;
 
 /// <summary>
-/// <see cref="IAgentEngine"/> over OpenBot's Local scripts API: a loopback HTTP listener that OpenBot
-/// opens while at least one agent has <b>Local scripts</b> turned on. Only those agents are visible.
+/// <see cref="IAgentEngine"/> and <see cref="IAgentFramingEngine"/> over OpenBot Fork's
+/// <c>openbot-fork-bridge-v1</c> loopback HTTP bridge. Only agents with <b>Local scripts</b> enabled are visible.
 /// </summary>
-public sealed class OpenBotEngine : IAgentEngine
+public sealed class OpenBotEngine : IAgentEngine, IAgentFramingEngine
 {
   /// <summary>OpenBot rejects request bodies above 32 KiB with 413.</summary>
   public const int MaxRequestBodyBytes = 32 * 1024;
@@ -36,7 +38,8 @@ public sealed class OpenBotEngine : IAgentEngine
     | EngineCapabilities.PromptAnswers
     | EngineCapabilities.Approvals
     | EngineCapabilities.ModelSettings
-    | EngineCapabilities.ClearContext;
+    | EngineCapabilities.ClearContext
+    | EngineCapabilities.PromptOverrides;
 
   public async Task<EngineStatus> GetStatusAsync(CancellationToken cancellationToken = default)
   {
@@ -47,8 +50,17 @@ public sealed class OpenBotEngine : IAgentEngine
 
     try
     {
-      await ListAgentsAsync(cancellationToken).ConfigureAwait(false);
-      return EngineStatus.Available;
+      var status = await SendAsync<StatusResponseDto>(HttpMethod.Get, "v1/status", body: null, cancellationToken)
+        .ConfigureAwait(false);
+      if (!string.Equals(status.Protocol, OpenBotAutomationLocator.ExpectedProtocol, StringComparison.Ordinal))
+      {
+        return EngineStatus.Unavailable(
+          $"OpenBot bridge protocol '{status.Protocol}' is unsupported; expected '{OpenBotAutomationLocator.ExpectedProtocol}'.");
+      }
+
+      return status.Available
+        ? EngineStatus.Available
+        : EngineStatus.Unavailable(status.Detail ?? "OpenBot bridge is unavailable.");
     }
     catch (EngineException exception) when (exception.Kind is EngineErrorKind.Unavailable
       or EngineErrorKind.Unauthorized
@@ -72,10 +84,11 @@ public sealed class OpenBotEngine : IAgentEngine
     CancellationToken cancellationToken = default)
   {
     ArgumentNullException.ThrowIfNull(message);
+    var framing = message.Framing is { } f ? new FramingDto(f.SystemPrompt, f.Role, f.Instructions) : null;
     var receipt = await SendAsync<MessageReceiptDto>(
         HttpMethod.Post,
         AgentPath(agentId, "messages"),
-        new SendMessageRequestDto(message.Text, message.ClientMessageId),
+        new SendMessageRequestDto(message.Text, message.ClientMessageId, framing),
         cancellationToken)
       .ConfigureAwait(false);
 
@@ -87,6 +100,19 @@ public sealed class OpenBotEngine : IAgentEngine
         delivery.Position))
       .ToList();
     return new MessageReceipt(receipt.MessageId, deliveries);
+  }
+
+  public Task SetAgentFramingAsync(
+    string agentId,
+    AgentFraming framing,
+    CancellationToken cancellationToken = default)
+  {
+    ArgumentNullException.ThrowIfNull(framing);
+    return SendAsync<JsonElement>(
+      HttpMethod.Put,
+      AgentPath(agentId, "framing"),
+      new FramingDto(framing.SystemPrompt, framing.Role, framing.Instructions),
+      cancellationToken);
   }
 
   public async Task<DeliveryState> GetDeliveryAsync(
@@ -111,7 +137,7 @@ public sealed class OpenBotEngine : IAgentEngine
     var prompts = (pending.Prompts ?? [])
       .Select(prompt => new PendingPrompt(
         prompt.RequestId,
-        prompt.RequiresOpenBot,
+        prompt.RequiresEngineUi,
         (prompt.Questions ?? [])
           .Select(question => new PromptQuestion(
             question.Id,
@@ -126,16 +152,14 @@ public sealed class OpenBotEngine : IAgentEngine
         approval.RequestId,
         approval.Kind,
         approval.Command,
-        approval.Cwd,
+        approval.WorkingDirectory,
         approval.Reason,
         approval.GrantRoot,
-        approval.Permissions is { ValueKind: not JsonValueKind.Null and not JsonValueKind.Undefined } permissions
-          ? permissions.GetRawText()
-          : null))
+        approval.PermissionsJson))
       .ToList();
 
-    var handoffs = (pending.BrowserTakeovers ?? [])
-      .Select(takeover => new PendingHandoff(takeover.RequestId, "browser-takeover"))
+    var handoffs = (pending.Handoffs ?? [])
+      .Select(handoff => new PendingHandoff(handoff.RequestId, handoff.Kind))
       .ToList();
 
     return new PendingAttention(prompts, approvals, handoffs);
@@ -205,6 +229,80 @@ public sealed class OpenBotEngine : IAgentEngine
 
   public Task ClearContextAsync(string agentId, CancellationToken cancellationToken = default) =>
     SendAsync<JsonElement>(HttpMethod.Post, AgentPath(agentId, "context", "clear"), body: null, cancellationToken);
+
+  public async IAsyncEnumerable<OpenBotBridgeNotification> WatchEventsAsync(
+    long resumeAfter = 0,
+    IReadOnlyCollection<string>? agentIds = null,
+    [EnumeratorCancellation] CancellationToken cancellationToken = default)
+  {
+    ArgumentOutOfRangeException.ThrowIfNegative(resumeAfter);
+    if (!_locator.TryLocate(out var endpoint, out var reason))
+    {
+      throw new EngineException(EngineErrorKind.Unavailable, reason!);
+    }
+
+    var eventUri = new UriBuilder(endpoint!.BaseUri)
+    {
+      Scheme = Uri.UriSchemeWs,
+      Path = "v1/events",
+    }.Uri;
+
+    using var socket = new ClientWebSocket();
+    socket.Options.SetRequestHeader("Authorization", $"Bearer {endpoint.Token}");
+    try
+    {
+      await socket.ConnectAsync(eventUri, cancellationToken).ConfigureAwait(false);
+    }
+    catch (WebSocketException exception)
+    {
+      throw new EngineException(
+        EngineErrorKind.Unavailable,
+        "OpenBot's event stream could not be opened. It may have quit or restarted.",
+        innerException: exception);
+    }
+
+    var subscribe = JsonSerializer.SerializeToUtf8Bytes(
+      new
+      {
+        type = "subscribe",
+        protocol = OpenBotAutomationLocator.ExpectedProtocol,
+        resumeAfter,
+        agentIds = agentIds ?? [],
+      },
+      JsonOptions);
+    if (subscribe.Length > MaxRequestBodyBytes)
+    {
+      throw new EngineException(EngineErrorKind.PayloadTooLarge, "The event subscription is larger than 32 KiB.");
+    }
+
+    await socket.SendAsync(subscribe, WebSocketMessageType.Text, true, cancellationToken).ConfigureAwait(false);
+    var buffer = new byte[64 * 1024];
+    while (socket.State == WebSocketState.Open && !cancellationToken.IsCancellationRequested)
+    {
+      using var message = new MemoryStream();
+      WebSocketReceiveResult result;
+      do
+      {
+        result = await socket.ReceiveAsync(buffer, cancellationToken).ConfigureAwait(false);
+        if (result.MessageType == WebSocketMessageType.Close)
+        {
+          yield break;
+        }
+
+        message.Write(buffer, 0, result.Count);
+        if (message.Length > 1024 * 1024)
+        {
+          throw new EngineException(EngineErrorKind.Protocol, "OpenBot sent an event frame larger than 1 MiB.");
+        }
+      } while (!result.EndOfMessage);
+
+      var notification = ParseBridgeNotification(message.ToArray());
+      if (notification is not null)
+      {
+        yield return notification;
+      }
+    }
+  }
 
   private static string AgentPath(string agentId, params string[] segments)
   {
@@ -298,13 +396,15 @@ public sealed class OpenBotEngine : IAgentEngine
     var statusCode = (int)response.StatusCode;
     var kind = response.StatusCode switch
     {
-      HttpStatusCode.BadRequest or HttpStatusCode.UnsupportedMediaType => EngineErrorKind.InvalidRequest,
+      HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity or HttpStatusCode.UnsupportedMediaType =>
+        EngineErrorKind.InvalidRequest,
       HttpStatusCode.Unauthorized => EngineErrorKind.Unauthorized,
       HttpStatusCode.Forbidden => EngineErrorKind.Forbidden,
       HttpStatusCode.NotFound => EngineErrorKind.NotFound,
       HttpStatusCode.Conflict => EngineErrorKind.Conflict,
       HttpStatusCode.RequestEntityTooLarge => EngineErrorKind.PayloadTooLarge,
       HttpStatusCode.TooManyRequests => EngineErrorKind.RateLimited,
+      HttpStatusCode.InternalServerError or HttpStatusCode.ServiceUnavailable => EngineErrorKind.Unavailable,
       _ => EngineErrorKind.Unknown,
     };
 
@@ -315,33 +415,47 @@ public sealed class OpenBotEngine : IAgentEngine
       _ => (TimeSpan?)null,
     };
 
-    var detail = ExtractErrorDetail(content);
+    var (detail, bodyRetryAfter) = ExtractErrorDetail(content);
+    retryAfter ??= bodyRetryAfter;
     var message = detail is null
       ? $"OpenBot refused the request ({statusCode})."
       : $"OpenBot refused the request ({statusCode}): {detail}";
     return new EngineException(kind, message, statusCode, retryAfter);
   }
 
-  private static string? ExtractErrorDetail(string content)
+  private static (string? Detail, TimeSpan? RetryAfter) ExtractErrorDetail(string content)
   {
     if (string.IsNullOrWhiteSpace(content))
     {
-      return null;
+      return (null, null);
     }
 
     string detail = content.Trim();
+    TimeSpan? retryAfter = null;
     try
     {
       using var document = JsonDocument.Parse(content);
-      if (document.RootElement.ValueKind == JsonValueKind.Object)
+      if (document.RootElement.ValueKind == JsonValueKind.Object
+        && document.RootElement.TryGetProperty("error", out var errorElement))
       {
-        foreach (var name in new[] { "error", "message", "reason" })
+        if (errorElement.ValueKind == JsonValueKind.Object)
         {
-          if (document.RootElement.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String)
+          if (errorElement.TryGetProperty("message", out var msg) && msg.ValueKind == JsonValueKind.String)
           {
-            detail = value.GetString()!;
-            break;
+            detail = msg.GetString()!;
           }
+
+          if (errorElement.TryGetProperty("retryAfterSeconds", out var retrySec)
+            && retrySec.ValueKind == JsonValueKind.Number
+            && retrySec.TryGetDouble(out var seconds)
+            && seconds >= 0)
+          {
+            retryAfter = TimeSpan.FromSeconds(seconds);
+          }
+        }
+        else if (errorElement.ValueKind == JsonValueKind.String)
+        {
+          detail = errorElement.GetString()!;
         }
       }
     }
@@ -349,7 +463,76 @@ public sealed class OpenBotEngine : IAgentEngine
     {
     }
 
-    return detail.Length <= MaxErrorDetailLength ? detail : detail[..MaxErrorDetailLength] + "…";
+    var clipped = detail.Length <= MaxErrorDetailLength ? detail : detail[..MaxErrorDetailLength] + "…";
+    return (clipped, retryAfter);
+  }
+
+  private static OpenBotBridgeNotification? ParseBridgeNotification(ReadOnlyMemory<byte> content)
+  {
+    try
+    {
+      using var document = JsonDocument.Parse(content);
+      var root = document.RootElement;
+      var type = root.GetProperty("type").GetString();
+      if (type == "subscribed")
+      {
+        return null;
+      }
+
+      if (type == "reset")
+      {
+        return new OpenBotBridgeNotification(
+          "reset",
+          Reason: root.TryGetProperty("reason", out var reason) ? reason.GetString() : null);
+      }
+
+      if (type == "error")
+      {
+        var message = "OpenBot rejected the event subscription.";
+        if (root.TryGetProperty("error", out var error)
+          && error.TryGetProperty("message", out var errorMessage)
+          && errorMessage.ValueKind == JsonValueKind.String)
+        {
+          message = errorMessage.GetString() ?? message;
+        }
+
+        throw new EngineException(EngineErrorKind.Protocol, message);
+      }
+
+      if (type != "event"
+        || !root.TryGetProperty("sequence", out var sequenceElement)
+        || !sequenceElement.TryGetInt64(out var sequence)
+        || !root.TryGetProperty("eventId", out var eventIdElement)
+        || !root.TryGetProperty("kind", out var kindElement))
+      {
+        throw new EngineException(EngineErrorKind.Protocol, "OpenBot sent an event Quixote does not understand.");
+      }
+
+      var occurredAt = root.TryGetProperty("occurredAt", out var occurredAtElement)
+        && occurredAtElement.TryGetDateTimeOffset(out var parsedTime)
+          ? parsedTime
+          : (DateTimeOffset?)null;
+      var agentId = root.TryGetProperty("agentId", out var agentIdElement)
+        && agentIdElement.ValueKind == JsonValueKind.String
+          ? agentIdElement.GetString()
+          : null;
+      var data = root.TryGetProperty("data", out var dataElement) ? dataElement.Clone() : (JsonElement?)null;
+      return new OpenBotBridgeNotification(
+        "event",
+        sequence,
+        eventIdElement.GetString(),
+        occurredAt,
+        kindElement.GetString(),
+        agentId,
+        data);
+    }
+    catch (JsonException exception)
+    {
+      throw new EngineException(
+        EngineErrorKind.Protocol,
+        "OpenBot sent an event Quixote does not understand.",
+        innerException: exception);
+    }
   }
 
   private static DeliveryStatus ParseStatus(string? status) => status?.ToLowerInvariant() switch

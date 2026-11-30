@@ -31,21 +31,12 @@ so nothing breaks.
 The GroupChAIt engine replaces OpenBot once it covers what Quixote uses. Rows are ordered by how
 soon Quixote needs them.
 
-| Capability | OpenBot (via Local scripts) | GroupChAIt engine today | To do |
+| Capability | OpenBot Fork (`openbot-fork-bridge-v1`) | GroupChAIt engine | Status |
 |---|---|---|---|
-| List controllable agents | Yes | Profiles over HTTP (`/api/state`) | Expose through a GroupChAIt `IAgentEngine` adapter |
-| Send message with retry key | Yes (`clientMessageId` ≤ 128 chars, 24 h) | Yes (`clientMessageId` ≤ 64 chars, idempotent in SQLite) | Raise the limit to 128 to match the contract |
-| Per-message delivery status + final answer | Yes | Delivery/ack per room message; ACP turns | Map to `DeliveryState`; capture last answer |
-| Pending questions | Yes | No | Surface ACP/CLI questions |
-| Pending approvals + accept/decline | Yes | ACP permission requests in managed sessions | Expose and route decisions |
-| Change model / provider | Yes | No | Add per-agent model settings |
-| Clear context / new chat | Yes | No | Restart ACP session, keep profile |
-| Managed sessions for many CLIs | 12+ providers via ACP/app servers | Copilot CLI (ACP + MCP bridge + doorbell) | Add adapters as needed |
-| Agent-to-agent messaging | Yes | Yes (room, `@Name`) | — |
-| Shared channels with task owner | Yes (not in Local scripts API) | Room | Define `SharedChannels` interface |
-| Agent creation | Yes (UI only) | Yes (profiles API) | Define `AgentProvisioning` interface; **GroupChAIt can lead here** |
-| Attachments | Yes (not in Local scripts API) | Yes | Define `Attachments` interface; **GroupChAIt can lead here** |
-| Push events instead of polling | No (Local scripts) | Yes (SSE) | Optional engine event stream; **GroupChAIt can lead here** |
-
-Rows marked "GroupChAIt can lead here" are features Quixote may want that OpenBot's Local scripts API
-cannot give it. They are a reason to switch sooner.
+| List controllable agents | Yes | Yes (`GroupChAItEngine` over `/api/state`) | Wired |
+| Send message with retry key | Yes (`clientMessageId` ≤ 128 chars) | Yes (idempotent in SQLite) | Wired |
+| Quixote-owned prompt framing | Yes (`PUT /v1/agents/{id}/framing` + per-message `framing`) | Yes (`IAgentFramingEngine`) | Wired |
+| Per-message delivery status + final answer | Yes | Yes | Wired |
+| Pending questions & approvals | Yes | In progress | Tracked on `IAgentEngine` |
+| Change model / provider | Yes | Planned | Optional via `ModelSettings` |
+| Clear context / new chat | Yes | Planned | Optional via `ClearContext` |

@@ -1,14 +1,28 @@
-using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json;
 
 namespace Quixote.Engines.OpenBot;
 
-// Wire shapes of OpenBot's Local scripts API (docs/automation.md in nightly-labs/openbot).
-// Written from the public documentation; no OpenBot source is copied.
+// Wire shapes of the openbot-fork-bridge-v1 contract (docs/engines/openbot-fork-bridge.md).
+// Written from Quixote's bridge specification; no OpenBot source is copied.
+
+internal sealed record StatusResponseDto(
+  string? Protocol,
+  string? EngineId,
+  bool Available,
+  string? Detail);
 
 internal sealed record AgentDto(string Id, string Name);
 
-internal sealed record SendMessageRequestDto(string Text, string ClientMessageId);
+internal sealed record FramingDto(
+  string SystemPrompt,
+  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Role,
+  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Instructions);
+
+internal sealed record SendMessageRequestDto(
+  string Text,
+  string ClientMessageId,
+  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FramingDto? Framing = null);
 
 internal sealed record MessageReceiptDto(string MessageId, List<DeliveryReceiptDto>? Deliveries);
 
@@ -19,9 +33,12 @@ internal sealed record DeliveryStateDto(string Id, string? Status, string? TurnI
 internal sealed record PendingDto(
   List<PromptDto>? Prompts,
   List<ApprovalDto>? Approvals,
-  List<BrowserTakeoverDto>? BrowserTakeovers);
+  List<HandoffDto>? Handoffs);
 
-internal sealed record PromptDto(string RequestId, bool RequiresOpenBot, List<QuestionDto>? Questions);
+internal sealed record PromptDto(
+  string RequestId,
+  bool RequiresEngineUi,
+  List<QuestionDto>? Questions);
 
 internal sealed record QuestionDto(string Id, string? Header, string Question, List<OptionDto>? Options);
 
@@ -31,12 +48,12 @@ internal sealed record ApprovalDto(
   string RequestId,
   string? Kind,
   string? Command,
-  string? Cwd,
+  string? WorkingDirectory,
   string? Reason,
   string? GrantRoot,
-  JsonElement? Permissions);
+  string? PermissionsJson);
 
-internal sealed record BrowserTakeoverDto(string RequestId);
+internal sealed record HandoffDto(string RequestId, string Kind);
 
 internal sealed record AnswerPromptRequestDto(IReadOnlyDictionary<string, IReadOnlyList<string>> Answers);
 
@@ -55,3 +72,13 @@ internal sealed record SettingsResponseDto(
   string? Model,
   string? ReasoningEffort,
   string? ProviderAccountId);
+
+public sealed record OpenBotBridgeNotification(
+  string Type,
+  long? Sequence = null,
+  string? EventId = null,
+  DateTimeOffset? OccurredAt = null,
+  string? Kind = null,
+  string? AgentId = null,
+  JsonElement? Data = null,
+  string? Reason = null);
