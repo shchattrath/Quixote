@@ -10,11 +10,7 @@ public enum EngineCapabilities
   Approvals = 1 << 3,
   ModelSettings = 1 << 4,
   ClearContext = 1 << 5,
-
-  // Not yet part of the baseline contract; reserved so Quixote can feature-detect engines.
-  AgentProvisioning = 1 << 6,
-  SharedChannels = 1 << 7,
-  Attachments = 1 << 8,
+  PromptOverrides = 1 << 6,
 }
 
 public sealed record EngineStatus(bool IsAvailable, string? Detail = null)
@@ -26,11 +22,16 @@ public sealed record EngineStatus(bool IsAvailable, string? Detail = null)
 
 public sealed record EngineAgent(string Id, string Name);
 
+public sealed record AgentFraming(
+  string SystemPrompt,
+  string? Role = null,
+  string? Instructions = null);
+
 public sealed record AgentMessage
 {
   public const int MaxClientMessageIdLength = 128;
 
-  public AgentMessage(string text, string clientMessageId)
+  public AgentMessage(string text, string clientMessageId, AgentFraming? framing = null)
   {
     if (string.IsNullOrWhiteSpace(text))
     {
@@ -46,6 +47,7 @@ public sealed record AgentMessage
 
     Text = text;
     ClientMessageId = clientMessageId;
+    Framing = framing;
   }
 
   public string Text { get; }
@@ -53,7 +55,11 @@ public sealed record AgentMessage
   /// <summary>Stable retry key: resend the same id to retry, use a new id for new work.</summary>
   public string ClientMessageId { get; }
 
-  public static AgentMessage Create(string text) => new(text, Guid.NewGuid().ToString("N"));
+  /// <summary>Optional Quixote-owned framing/system prompt override for this message.</summary>
+  public AgentFraming? Framing { get; }
+
+  public static AgentMessage Create(string text, AgentFraming? framing = null) =>
+    new(text, Guid.NewGuid().ToString("N"), framing);
 }
 
 public sealed record MessageReceipt(string MessageId, IReadOnlyList<DeliveryReceipt> Deliveries);

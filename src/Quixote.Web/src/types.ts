@@ -1,0 +1,92 @@
+export type DeliveryStatus = "Unknown" | "Queued" | "Starting" | "Running" | "Completed" | "Failed" | "Interrupted" | "Cancelled";
+
+export interface Framing {
+  systemPrompt: string;
+  role: string | null;
+  instructions: string | null;
+}
+
+export interface PromptOption {
+  label: string;
+  description: string | null;
+}
+
+export interface PromptQuestion {
+  id: string;
+  header: string | null;
+  question: string;
+  options: PromptOption[] | null;
+}
+
+export interface PendingPrompt {
+  requestId: string;
+  requiresEngineUi: boolean;
+  questions: PromptQuestion[];
+}
+
+export interface PendingApproval {
+  requestId: string;
+  kind: string | null;
+  command: string | null;
+  workingDirectory: string | null;
+  reason: string | null;
+  grantRoot: string | null;
+  permissionsJson: string | null;
+}
+
+export interface PendingHandoff {
+  requestId: string;
+  kind: string;
+}
+
+export interface Agent {
+  id: string;
+  name: string;
+  pending: {
+    prompts: PendingPrompt[];
+    approvals: PendingApproval[];
+    handoffs: PendingHandoff[];
+  };
+  framing: Framing;
+}
+
+export interface DeliveryReceipt {
+  id: string;
+  recipientAgentId: string;
+  status: DeliveryStatus;
+  position: number | null;
+}
+
+export interface Message {
+  id: string;
+  agentId: string;
+  text: string;
+  createdAt: string;
+  deliveries: DeliveryReceipt[];
+}
+
+export interface AppState {
+  engineId: string;
+  capabilityNames: string[];
+  groupChAItBaseUrl: string;
+  isAvailable: boolean;
+  error: string | null;
+  lead: { name: string; role: string; identity: string; framing: Framing };
+  agents: Agent[];
+  messages: Message[];
+}
+
+export interface DeliveryState {
+  id: string;
+  status: DeliveryStatus;
+  turnId: string | null;
+  error: string | null;
+  answer: string | null;
+}
+
+export interface AgentSettingsUpdate {
+  provider?: string | null;
+  model?: string | null;
+  reasoningEffort?: string | null;
+  providerAccountId?: string | null;
+}

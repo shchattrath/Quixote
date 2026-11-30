@@ -1,0 +1,37 @@
+import type { AgentSettingsUpdate, AppState, DeliveryState, Framing, Message } from "./types";
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const response = await fetch(path, {
+    method,
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const value = await response.json();
+  if (!response.ok) {
+    throw new Error(value ?? `Request failed (${response.status})`);
+  }
+  return value as T;
+}
+
+const enc = encodeURIComponent;
+
+export const api = {
+  state: () => call<AppState>("GET", "/api/state"),
+  engine: (engineId: string, groupChAItBaseUrl?: string) =>
+    call<AppState>("POST", "/api/engine", { engineId, groupChAItBaseUrl }),
+  send: (agentId: string, text: string) =>
+    call<Message>("POST", "/api/messages", { agentId, text }),
+  delivery: (agentId: string, deliveryId: string) =>
+    call<DeliveryState>("GET", `/api/deliveries/${enc(agentId)}/${enc(deliveryId)}`),
+  framing: (agentId: string, framing: Framing) =>
+    call<Framing>("PUT", `/api/framing/${enc(agentId)}`, framing),
+  leadFraming: (framing: Framing) =>
+    call<Framing>("PUT", "/api/framing/lead", framing),
+  updateSettings: (agentId: string, settings: AgentSettingsUpdate) =>
+    call<unknown>("PUT", `/api/settings/${enc(agentId)}`, settings),
+  prompt: (agentId: string, requestId: string, answers: Record<string, string[]>) =>
+    call("POST", `/api/prompts/${enc(agentId)}/${enc(requestId)}`, { answers }),
+  approval: (agentId: string, requestId: string, accept: boolean) =>
+    call("POST", `/api/approvals/${enc(agentId)}/${enc(requestId)}`, { accept }),
+  clear: (agentId: string) => call("POST", `/api/context/${enc(agentId)}`),
+};
