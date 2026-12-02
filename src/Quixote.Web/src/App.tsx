@@ -21,9 +21,9 @@ const TAB_ICONS: Record<Tab, typeof MessageSquare> = {
 
 function statusDotClass(status: string | undefined): string {
   const s = (status || "").toLowerCase();
-  if (s === "ready" || s === "online" || s === "connected" || s === "active") return "ok";
+  if (s === "ready" || s === "online" || s === "connected" || s === "active" || s === "running") return "ok";
   if (s === "working" || s === "busy" || s === "queued" || s === "thinking" || s === "starting") return "warn";
-  if (s === "error" || s === "failed" || s === "disconnected") return "danger";
+  if (s === "error" || s === "failed" || s === "disconnected" || s === "offline" || s === "stopped") return "danger";
   return "idle";
 }
 
@@ -255,6 +255,7 @@ export default function App() {
                 draft={draft}
                 setDraft={setDraft}
                 busy={busy}
+                available={state.isAvailable}
                 hasCapability={hasCapability}
                 send={() => void sendMessage(chatAgent.id)}
                 clear={() => void run(() => api.clear(chatAgent.id))}
@@ -339,7 +340,7 @@ function RoomView(props: {
         return <div className="roster-item" style={{ "--accent": accent(agent.id) } as CSSProperties} key={agent.id}>
           <Avatar agent={agent} size={36} />
           <div className="roster-main">
-            <div className="roster-name"><b>@{agent.name}</b><StatusPill ready={props.state.isAvailable} /></div>
+            <div className="roster-name"><b>@{agent.name}</b><StatusPill agent={agent} available={props.state.isAvailable} /></div>
             <div className="small muted">{agent.runtimeState ?? "ready"} · {pendingCount(agent)} pending</div>
             {active && props.hasCapability("RoomControl") && <button className="btn small danger" onClick={() => void props.run(() => api.cancelTurn(agent.id, active.id))}>Cancel turn</button>}
           </div>
@@ -369,6 +370,7 @@ function RoomView(props: {
           <button className="btn primary" disabled={!props.noteKey.trim() || !props.noteText.trim()}>Save</button>
         </form>
       </section>}
+      {!props.state.isAvailable && <div className="engine-notice" role="status"><b>Room offline.</b> Reconnect the active engine to send or receive messages.</div>}
       <div className="timeline" ref={list}>
         {!props.messages.length && <div className="empty">Quiet in here. Say hi to your agents below.</div>}
         {props.messages.map((message) => <RoomMessage key={message.id} message={message} agents={props.state.agents} states={props.states} />)}
@@ -379,7 +381,7 @@ function RoomView(props: {
           {props.state.agents.map((agent) => <option key={agent.id} value={agent.id}>@{agent.name}</option>)}
         </select>
         <textarea className="input grow" rows={2} value={props.draft} onChange={(event) => props.setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); props.send(); } }} placeholder="Message the room… Enter to send, Shift+Enter for a new line" />
-        <button className="btn primary" disabled={props.busy || !props.draft.trim() || !props.state.agents.length} onClick={props.send}>Send</button>
+        <button className="btn primary" disabled={props.busy || !props.draft.trim() || !props.state.agents.length || !props.state.isAvailable} onClick={props.send}>Send</button>
       </footer>
     </section>
   </div>;
@@ -392,6 +394,7 @@ function DirectChat(props: {
   draft: string;
   setDraft: (value: string) => void;
   busy: boolean;
+  available: boolean;
   hasCapability: (name: string) => boolean;
   send: () => void;
   clear: () => void;
@@ -401,15 +404,16 @@ function DirectChat(props: {
   const active = activeDeliveryFor(props.agent.id, props.messages, props.states);
   return <div className="agent-chat" style={{ "--accent": accent(props.agent.id) } as CSSProperties}>
     <header className="topbar chat-head">
-      <div className="row chat-id"><Avatar agent={props.agent} size={38} /><div><h1>@{props.agent.name}</h1><span className="state-pill idle"><i className="dot" />Ready</span></div></div>
+      <div className="row chat-id"><Avatar agent={props.agent} size={38} /><div><h1>@{props.agent.name}</h1><StatusPill agent={props.agent} available={props.available} /></div></div>
       <div className="row">
         {active && props.hasCapability("RoomControl") && <button className="btn" onClick={() => void props.run(() => api.cancelTurn(props.agent.id, active.id))}>Cancel turn</button>}
         {props.hasCapability("ClearContext") && <button className="btn danger" onClick={props.clear}>Clear context</button>}
       </div>
     </header>
+    {!props.available && <div className="engine-notice" role="status"><b>Agent offline.</b> Reconnect the active engine to continue this conversation.</div>}
     <div className="chat-thread">
       {!props.messages.length && <div className="empty">Session ready. Say hello below.</div>}
-      {props.messages.map((message) => <RoomMessage key={message.id} message={message} agents={[props.agent]} states={props.states} direct />)}
+      {props.messages.map((message) => <RoomMessage key={message.id} message={message} agents={[props.agent]} states={props.states} />)}
       {props.agent.pending.prompts.map((prompt) => <section className="perm-card" key={prompt.requestId}>
         <div className="perm-head"><span className="pill soft">Question</span><b>{prompt.requiresEngineUi ? "Engine UI required" : prompt.questions.map((item) => item.question).join(" · ")}</b></div>
         {!prompt.requiresEngineUi && <button className="btn primary" onClick={() => void props.answerPrompt(props.agent, prompt)}>Answer</button>}
@@ -422,7 +426,7 @@ function DirectChat(props: {
     </div>
     <footer className="composer">
       <textarea className="input grow" rows={2} value={props.draft} onChange={(event) => props.setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); props.send(); } }} placeholder={`Message @${props.agent.name}…`} />
-      <button className="btn primary" disabled={props.busy || !props.draft.trim()} onClick={props.send}>Send</button>
+      <button className="btn primary" disabled={props.busy || !props.draft.trim() || !props.available} onClick={props.send}>Send</button>
     </footer>
   </div>;
 }
@@ -615,7 +619,7 @@ function MarketplaceTab(props: {
         {servers.map((server) => <article className="server-card" key={server.id}>
           <div className="row between">
             <div><b>{server.name}</b><div className="muted small">{server.transport} · {server.connectionState}</div></div>
-            <StatusPill ready={server.enabled} />
+            <ConnectionPill enabled={server.enabled} />
           </div>
           {server.lastTestResult && <p className="muted small">{server.lastTestResult}</p>}
           <div className="row wrap">
@@ -737,7 +741,7 @@ function McpManager(props: {
                 <h2>{server.name}</h2>
                 <div className="muted small">{server.transport.toUpperCase()} · {server.connectionState}</div>
               </div>
-              <StatusPill ready={server.enabled} />
+              <ConnectionPill enabled={server.enabled} />
             </div>
             <p className="mcp-description">{server.description || "No description."}</p>
             <div className="mcp-endpoint mono small" title={server.endpoint}>
@@ -853,13 +857,24 @@ function Card({ title, children, tone }: { title: string; children: React.ReactN
   return <section className={`card health-card ${tone ?? ""}`}><div className="label">{title}</div>{children}</section>;
 }
 
-function RoomMessage({ message, agents, states, direct = false }: { message: Message; agents: Agent[]; states: Map<string, DeliveryState>; direct?: boolean }) {
+function RoomMessage({ message, agents, states }: { message: Message; agents: Agent[]; states: Map<string, DeliveryState> }) {
   const agent = agents.find((item) => item.id === message.agentId);
   const deliveries = message.deliveries.map((receipt) => states.get(receipt.id) ?? receipt);
   const answers = deliveries.flatMap((delivery) => "answer" in delivery && delivery.answer ? [delivery.answer] : []);
+  const time = new Date(message.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   return <>
-    <article className={`bubble user ${direct ? "" : "room-message"}`}><div className="bubble-text">{message.text}</div><div className="muted small bubble-time">{new Date(message.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · @{agent?.name ?? message.agentId}</div></article>
-    {answers.map((answer, index) => <article className="bubble agent room-message" key={`${message.id}-${index}`} style={{ "--accent": accent(message.agentId) } as CSSProperties}><Avatar agent={agent} size={30} /><div className="bubble-main"><div className="bubble-text">{answer}</div><div className="muted small bubble-time">@{agent?.name ?? message.agentId} · completed</div></div></article>)}
+    <article className="bubble user" aria-label={`Message to ${agent?.name ?? message.agentId}`}>
+      <div className="bubble-text">{message.text}</div>
+      <div className="bubble-time">You · {time}</div>
+    </article>
+    {answers.map((answer, index) => <article className="bubble agent room-message" key={`${message.id}-${index}`} style={{ "--accent": accent(message.agentId) } as CSSProperties} aria-label={`Reply from ${agent?.name ?? message.agentId}`}>
+      <Avatar agent={agent} size={32} />
+      <div className="bubble-main">
+        <div className="message-author">{agent?.name ?? message.agentId}<span>Completed</span></div>
+        <div className="bubble-text">{answer}</div>
+        <div className="bubble-time">{time}</div>
+      </div>
+    </article>)}
     {deliveries.map((delivery) => "error" in delivery && delivery.error
       ? <div className="banner error" key={delivery.id}>{delivery.error}</div>
       : null)}
@@ -870,8 +885,20 @@ function Avatar({ agent, size }: { agent?: Agent; size: number }) {
   const name = agent?.name ?? "Q";
   return <span className="avatar" style={{ "--accent": accent(agent?.id ?? "quixote"), width: size, height: size } as CSSProperties}>{name.slice(0, 2).toUpperCase()}</span>;
 }
-function StatusPill({ ready }: { ready: boolean }) {
-  return <span className={`pill status ${ready ? "ready" : "offline"}`}><i className="dot" />{ready ? "ready" : "offline"}</span>;
+function StatusPill({ agent, available }: { agent: Agent; available: boolean }) {
+  const status = agentStatus(agent, available);
+  return <span className={`pill status ${status}`}><i className="dot" />{status}</span>;
+}
+function ConnectionPill({ enabled }: { enabled: boolean }) {
+  return <span className={`pill status ${enabled ? "ready" : "offline"}`}><i className="dot" />{enabled ? "enabled" : "disabled"}</span>;
+}
+function agentStatus(agent: Agent, available = true): "ready" | "working" | "idle" | "offline" {
+  if (!available) return "offline";
+  const state = agent.runtimeState?.toLowerCase() ?? "idle";
+  if (["ready", "online", "connected", "active", "running"].includes(state)) return "ready";
+  if (["working", "busy", "queued", "thinking", "starting"].includes(state)) return "working";
+  if (["failed", "error", "disconnected", "offline", "stopped"].includes(state)) return "offline";
+  return "idle";
 }
 function pendingCount(agent: Agent) {
   return agent.pending.prompts.length + agent.pending.approvals.length + agent.pending.handoffs.length;

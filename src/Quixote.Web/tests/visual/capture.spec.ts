@@ -79,8 +79,27 @@ const MOCK_STATE = {
     reason: null,
   },
   deliveryStates: [
-    { id: "delivery-1", status: "Completed", turnId: null, error: null, answer: null },
-    { id: "delivery-2", status: "Completed", turnId: null, error: null, answer: null },
+    {
+      id: "delivery-1",
+      status: "Completed",
+      turnId: "turn-1",
+      error: null,
+      answer: "I’ll keep the shell centered and quiet. The warm ivory canvas, paper cards, and sage hierarchy are now the shared visual language; future decorative and avatar work stays outside this pass.",
+    },
+    {
+      id: "delivery-2",
+      status: "Completed",
+      turnId: "turn-2",
+      error: null,
+      answer: "The font pairing is locked: Source Serif 4 for editorial headings and responses, Inter for controls and metadata, with JetBrains Mono reserved for technical values.",
+    },
+    {
+      id: "delivery-3",
+      status: "Completed",
+      turnId: "turn-3",
+      error: null,
+      answer: "Ready for the next visual pass. I’ll verify the message alignment, reading width, composer, and every status state in the deterministic capture suite.",
+    },
   ],
   messages: [
     {
@@ -230,15 +249,27 @@ test("captures desktop and compact views with no console errors or horizontal ov
   await page.goto("/");
   await expect(page.getByText("Quixote").first()).toBeVisible();
   await waitForFonts(page);
+  await page.waitForTimeout(250);
   expect(await page.locator(".nav").evaluate((element) => element.getBoundingClientRect().width)).toBe(240);
   expect(await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(243, 239, 230)");
+  await expect(page.locator(".bubble.user")).toHaveCount(3);
+  await expect(page.locator(".bubble.agent")).toHaveCount(3);
+  await expect(page.locator(".roster-item .pill.status")).toHaveText(["ready", "working", "idle"]);
+  expect(await page.locator(".bubble.user").first().evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(217, 221, 210)");
+  expect(await page.locator(".bubble.agent").first().evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(248, 245, 238)");
+  expect(await page.locator(".bubble.agent").first().evaluate((element) => element.getBoundingClientRect().width)).toBeLessThanOrEqual(820);
 
   // 03-room.png
   await capture(page, "03-room.png");
+  await page.getByRole("button", { name: /Shared Notes/ }).click();
+  await expect(page.locator(".notes")).toBeVisible();
+  await page.getByRole("button", { name: /Shared Notes/ }).click();
 
   // 01-conversation.png (Direct chat with Quixote)
   await page.locator(".direct .nav-item").first().click();
   await page.waitForTimeout(150);
+  await expect(page.locator(".bubble.user")).toHaveCount(2);
+  await expect(page.locator(".bubble.agent")).toHaveCount(2);
   await capture(page, "01-conversation.png");
 
   // 02-agents.png
