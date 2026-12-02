@@ -126,6 +126,14 @@ const MOCK_STATE = {
   ],
 };
 
+const MOCK_OPENBOT_STATE = {
+  ...MOCK_STATE,
+  engineId: "openbot",
+  capabilityNames: ["PromptOverrides", "Marketplace", "LiveEvents"],
+  groupChAItBaseUrl: MOCK_STATE.groupChAItBaseUrl,
+  agents: MOCK_STATE.agents.map((agent) => ({ ...agent, runtimeState: undefined })),
+};
+
 const MOCK_MCP_SERVERS = [
   {
     id: "filesystem",
@@ -193,14 +201,29 @@ const MOCK_MARKETPLACE_CATALOG = {
   nextCursor: null,
 };
 
-const MOCK_MARKETPLACE_SERVERS = { items: [] };
+const MOCK_MARKETPLACE_SERVERS = {
+  items: [
+    {
+      id: "ob-github",
+      name: "GitHub",
+      enabled: true,
+      transport: "http",
+      endpoint: "https://api.githubcopilot.com/mcp/",
+    },
+  ],
+};
 
 async function installApiMocks(page: Page) {
+  let currentState: typeof MOCK_STATE = MOCK_STATE;
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
     const pathname = url.pathname;
     if (pathname === "/api/state") {
-      return route.fulfill({ json: MOCK_STATE });
+      return route.fulfill({ json: currentState });
+    }
+    if (pathname === "/api/engine" && route.request().postDataJSON()?.engineId === "openbot") {
+      currentState = MOCK_OPENBOT_STATE;
+      return route.fulfill({ json: currentState });
     }
     if (pathname === "/api/mcp/servers") {
       return route.fulfill({ json: { items: MOCK_MCP_SERVERS } });
@@ -282,16 +305,43 @@ test("captures desktop and compact views with no console errors or horizontal ov
   expect(await page.locator(".agent-list-item.active").count()).toBe(1);
   await capture(page, "02-agents.png");
 
-  // 04-mcp-manager.png
+  // 04-mcp.png
   await page.getByRole("tab", { name: "MCP Manager" }).click();
   await page.waitForTimeout(200);
-  await capture(page, "04-mcp-manager.png");
+  await expect(page.locator(".mcp-card")).toHaveCount(3);
+  await expect(page.locator(".mcp-card .pill.status")).toHaveText(["configured", "configured", "disabled"]);
+  await expect(page.locator(".mcp-card").getByRole("button", { name: "Test" })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Marketplace" })).toHaveCount(0);
+  await page.getByRole("button", { name: "+ Add server" }).click();
+  await expect(page.locator(".mcp-editor")).toBeVisible();
+  await page.getByRole("button", { name: "Close form" }).click();
+  await capture(page, "04-mcp.png");
+
+  // 05-health.png
+  await page.getByRole("tab", { name: "Health" }).click();
+  await page.waitForTimeout(200);
+  await expect(page.locator(".health-summary")).toBeVisible();
+  await expect(page.locator(".diagnostics-feed")).toBeVisible();
+  await expect(page.locator(".agent-health-row")).toHaveCount(3);
+  await expect(page.locator(".health-summary")).toContainText("2 / 3");
+  await capture(page, "05-health.png");
+
+  // OpenBot capability gate + truthful OpenBot health counts
+  await page.getByLabel("Engine").selectOption("openbot");
+  await expect(page.getByText("OpenBot · Connected")).toBeVisible();
+  await page.getByRole("tab", { name: "Health" }).click();
+  await expect(page.locator(".health-summary")).toContainText("3 / 3");
+  await expect(page.locator(".health-stat-grid")).toContainText("MCP servers1");
+  await page.getByRole("tab", { name: "MCP Manager" }).click();
+  await expect(page.getByRole("tab", { name: "Marketplace" })).toBeVisible();
+  await page.getByRole("tab", { name: "Marketplace" }).click();
+  await expect(page.getByText("PostgreSQL")).toBeVisible();
 
   // Compact viewport matching the reference render ratio (1024x1536)
   await page.setViewportSize({ width: 1024, height: 1536 });
   await page.getByRole("tab", { name: "Room" }).click();
   await page.waitForTimeout(150);
-  await capture(page, "05-compact.png");
+  await capture(page, "06-compact.png");
 
   expect(errors).toEqual([]);
 });

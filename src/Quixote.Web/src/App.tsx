@@ -340,7 +340,7 @@ function RoomView(props: {
         return <div className="roster-item" style={{ "--accent": accent(agent.id) } as CSSProperties} key={agent.id}>
           <Avatar agent={agent} size={36} />
           <div className="roster-main">
-            <div className="roster-name"><b>@{agent.name}</b><StatusPill agent={agent} available={props.state.isAvailable} /></div>
+            <div className="roster-name"><b>@{agent.name}</b><StatusPill agent={agent} available={props.state.isAvailable} hasLifecycle={props.hasCapability("AgentLifecycle")} /></div>
             <div className="small muted">{agent.runtimeState ?? "ready"} · {pendingCount(agent)} pending</div>
             {active && props.hasCapability("RoomControl") && <button className="btn small danger" onClick={() => void props.run(() => api.cancelTurn(agent.id, active.id))}>Cancel turn</button>}
           </div>
@@ -350,7 +350,7 @@ function RoomView(props: {
     </aside>
     <section className="room-main">
       <header className="topbar">
-        <div><h1>Room</h1><div className="muted small">{props.state.agents.filter((agent) => agentStatus(agent, props.state.isAvailable) !== "offline").length} agents available through {props.state.engineId}</div></div>
+        <div><h1>Room</h1><div className="muted small">{props.state.agents.filter((agent) => agentStatus(agent, props.state.isAvailable, props.hasCapability("AgentLifecycle")) !== "offline").length} agents available through {props.state.engineId}</div></div>
         <div className="row">
           {props.hasCapability("RoomControl") && props.state.roomControl && <button className={`pill action ${props.state.roomControl.isPaused ? "warn" : ""}`} onClick={() => void props.run(() => api.setRoomPaused(!props.state.roomControl!.isPaused))}>{props.state.roomControl.isPaused ? "▶ Resume Room" : "⏸ Pause Room"}</button>}
           <button className={`pill action ${props.notesOpen ? "on" : ""}`} onClick={() => props.setNotesOpen(!props.notesOpen)}>📌 Shared Notes <span className="count">{props.state.notes.length}</span></button>
@@ -404,7 +404,7 @@ function DirectChat(props: {
   const active = activeDeliveryFor(props.agent.id, props.messages, props.states);
   return <div className="agent-chat" style={{ "--accent": accent(props.agent.id) } as CSSProperties}>
     <header className="topbar chat-head">
-      <div className="row chat-id"><Avatar agent={props.agent} size={38} /><div><h1>@{props.agent.name}</h1><StatusPill agent={props.agent} available={props.available} /></div></div>
+      <div className="row chat-id"><Avatar agent={props.agent} size={38} /><div><h1>@{props.agent.name}</h1><StatusPill agent={props.agent} available={props.available} hasLifecycle={props.hasCapability("AgentLifecycle")} /></div></div>
       <div className="row">
         {active && props.hasCapability("RoomControl") && <button className="btn" onClick={() => void props.run(() => api.cancelTurn(props.agent.id, active.id))}>Cancel turn</button>}
         {props.hasCapability("ClearContext") && <button className="btn danger" onClick={props.clear}>Clear context</button>}
@@ -521,7 +521,7 @@ function AgentsView(props: {
             <b>{agent.name}</b>
             <span className="agent-role-pill">{agent.role || props.state.lead.role}</span>
           </span>
-          <StatusPill agent={agent} available={props.state.isAvailable} />
+          <StatusPill agent={agent} available={props.state.isAvailable} hasLifecycle={lifecycle} />
         </button>)}
         {!props.state.agents.length && <div className="agent-list-empty">No agents are available from the active engine.</div>}
       </div>
@@ -533,7 +533,7 @@ function AgentsView(props: {
     <section className="agents-workspace">
       <header className="agents-heading">
         <div><h1>Agents</h1><p>Profiles, runtime, and Quixote-owned prompt framing.</p></div>
-        {!creating && selected && <StatusPill agent={selected} available={props.state.isAvailable} />}
+        {!creating && selected && <StatusPill agent={selected} available={props.state.isAvailable} hasLifecycle={lifecycle} />}
       </header>
       {!creating && !selected && <div className="card agent-empty">No engine agents are available to edit.</div>}
       {(creating || selected) && <article className="card agent-profile-card">
@@ -697,6 +697,10 @@ function McpManager(props: {
   const [editing, setEditing] = useState<McpServerConfig | null>(null);
   const [query, setQuery] = useState("");
 
+  useEffect(() => {
+    if (!marketplaceSupported && subTab === "marketplace") setSubTab("servers");
+  }, [marketplaceSupported, subTab]);
+
   async function reload() {
     if (!supported) return;
     setLoading(true);
@@ -752,9 +756,9 @@ function McpManager(props: {
       .includes(query.toLowerCase()));
 
   return <div className="marketplace enter">
-    <header className="topbar">
-      <div><h1>MCP Manager</h1><div className="muted small">MCP integrations for {props.state.engineId} · credentials stay in the active engine</div></div>
-      <div className="row">
+    <header className="topbar mcp-topbar">
+      <div><h1>MCP Manager</h1><div className="muted small">Configure local tools and agent assignments without exposing credentials.</div></div>
+      <div className="mcp-toolbar">
         <input
           className="input marketplace-search"
           placeholder={subTab === "marketplace" ? "Search marketplace…" : "Search MCP servers…"}
@@ -762,12 +766,15 @@ function McpManager(props: {
           onChange={(event) => setQuery(event.target.value)}
           disabled={subTab === "marketplace" ? !marketplaceSupported : !supported}
         />
-        {subTab === "servers" && <button className="btn primary" disabled={!supported} onClick={startNew}>+ Add MCP</button>}
+        {subTab === "servers" && <button className="btn primary" aria-expanded={Boolean(editing)} disabled={!supported} onClick={() => editing ? setEditing(null) : startNew()}>
+          {editing ? "Close form" : "+ Add server"}
+        </button>}
       </div>
     </header>
     <div className="mcp-subtabs" role="tablist" aria-label="MCP Manager views">
       <button role="tab" aria-selected={subTab === "servers"} className={`subtab ${subTab === "servers" ? "active" : ""}`} onClick={() => setSubTab("servers")}>MCP Servers</button>
-      <button role="tab" aria-selected={subTab === "marketplace"} className={`subtab ${subTab === "marketplace" ? "active" : ""}`} onClick={() => setSubTab("marketplace")}>Marketplace</button>
+      {marketplaceSupported && <button role="tab" aria-selected={subTab === "marketplace"} className={`subtab ${subTab === "marketplace" ? "active" : ""}`} onClick={() => setSubTab("marketplace")}>Marketplace</button>}
+      {!marketplaceSupported && <span className="subtab-note">Marketplace requires the OpenBot engine.</span>}
     </div>
     {subTab === "marketplace" ? (
       <MarketplaceTab state={props.state} hasCapability={props.hasCapability} run={props.run} query={query} />
@@ -777,28 +784,29 @@ function McpManager(props: {
         <h2>MCP management is not advertised by {props.state.engineId} yet</h2>
         <p>The UI is ready for cataloging MCP servers, descriptions, logos, assignments, enable/disable, and connection tests. The active engine must expose `McpManagement` next.</p>
       </div>
-    ) : <div className="mcp-layout">
+    ) : <div className={`mcp-layout ${editing ? "editing" : ""}`}>
       <section className="mcp-list">
         {loading && <p className="muted">Loading MCP servers…</p>}
         {!loading && filtered.length === 0 && <div className="empty compact">No MCP servers match.</div>}
+        <div className="mcp-list-heading"><span>{filtered.length} configured server{filtered.length === 1 ? "" : "s"}</span><span className="muted">Status reflects saved engine configuration.</span></div>
         <div className="mcp-card-grid">
           {filtered.map((server) => <article className="mcp-card" key={server.id}>
             <div className="mcp-card-head">
               <McpLogo server={server} size={52} />
               <div className="grow">
                 <h2>{server.name}</h2>
-                <div className="muted small">{server.transport.toUpperCase()} · {server.connectionState}</div>
+                <div className="muted small">{server.transport.toUpperCase()} · {server.agentIds.length} assigned</div>
               </div>
-              <ConnectionPill enabled={server.enabled} />
+              <McpStatusPill server={server} />
             </div>
             <p className="mcp-description">{server.description || "No description."}</p>
             <div className="mcp-endpoint mono small" title={server.endpoint}>
               {server.endpoint}{server.transport === "stdio" && server.argumentCount > 0 ? ` (${server.argumentCount} arg${server.argumentCount === 1 ? "" : "s"})` : ""}
             </div>
             <div className="row wrap">
-              <button className="btn small" onClick={() => {
+              {props.hasCapability("McpTest") && <button className="btn small" onClick={() => {
                 void props.run(async () => { await api.testMcpServer(server.id); await reload(); });
-              }}>Test</button>
+              }}>Test</button>}
               <button className="btn small" onClick={() => setEditing(server)}>Edit</button>
               <button className="btn small" onClick={() => {
                 void props.run(async () => {
@@ -813,9 +821,8 @@ function McpManager(props: {
           </article>)}
         </div>
       </section>
-      <aside className="mcp-editor card">
+      {editing && <aside className="mcp-editor card">
         <h2>{editing?.id ? "Edit MCP server" : "Add MCP server"}</h2>
-        {!editing ? <p className="muted small">Choose a server to edit or add a new one.</p> : <>
           <div className="mcp-editor-logo"><McpLogo server={{ ...editing, id: editing.id ?? "new", argumentCount: 0, connectionState: "", lastTestResult: null }} size={64} /></div>
           <label className="field"><span className="label">Name</span><input className="input" value={editing.name} onChange={(event) => setEditing({ ...editing, name: event.target.value })} /></label>
           <label className="field"><span className="label">Description</span><textarea className="input" rows={3} value={editing.description} onChange={(event) => setEditing({ ...editing, description: event.target.value })} /></label>
@@ -858,8 +865,7 @@ function McpManager(props: {
           </div>
           <p className="muted small">Do not enter tokens, keys, passwords, headers, or environment secrets here. Credential setup stays in {props.state.engineId}&apos;s secure MCP setup flow.</p>
           <div className="row wrap"><button className="btn primary" disabled={!editing.name.trim() || !editing.endpoint.trim()} onClick={save}>{editing.id ? "Save" : "Add server"}</button><button className="btn" onClick={() => setEditing(null)}>Cancel</button></div>
-        </>}
-      </aside>
+      </aside>}
     </div>}
   </div>;
 }
@@ -869,9 +875,7 @@ function McpLogo({ server, size }: { server: McpServer; size: number }) {
   if (server.logoUrl && !failed) {
     return <img className="mcp-logo" width={size} height={size} src={server.logoUrl} alt={`${server.name} logo`} onError={() => setFailed(true)} />;
   }
-  const mark = server.name.toLowerCase().includes("notion")
-    ? "N"
-    : server.name.toLowerCase().includes("github")
+  const mark = server.name.toLowerCase().includes("github")
       ? "GH"
       : server.name.toLowerCase().includes("postgres")
         ? "PG"
@@ -882,27 +886,82 @@ function McpLogo({ server, size }: { server: McpServer; size: number }) {
 
 
 function HealthView({ state }: { state: AppState }) {
+  const [serverCount, setServerCount] = useState<number | null>(null);
+  const [serverError, setServerError] = useState("");
+  const mcpSupported = state.capabilityNames.includes("McpManagement") || state.capabilityNames.includes("McpManager");
+  const marketplaceSupported = state.capabilityNames.includes("Marketplace") || state.capabilityNames.includes("McpMarketplace");
+  const hasLifecycle = state.capabilityNames.includes("AgentLifecycle");
+  const canCountServers = mcpSupported || marketplaceSupported;
+  useEffect(() => {
+    if (!canCountServers || !state.isAvailable) {
+      setServerCount(null);
+      setServerError("");
+      return;
+    }
+    let current = true;
+    setServerCount(null);
+    setServerError("");
+    const request = mcpSupported ? api.mcpServers() : api.marketplaceServers();
+    request
+      .then((result) => current && setServerCount(result.items.length))
+      .catch((cause) => {
+        if (!current) return;
+        setServerCount(null);
+        setServerError(cause instanceof Error ? cause.message : String(cause));
+      });
+    return () => { current = false; };
+  }, [canCountServers, mcpSupported, state.isAvailable, state.engineId]);
+  const availableAgents = state.agents.filter((agent) => agentStatus(agent, state.isAvailable, hasLifecycle) !== "offline").length;
+  const diagnostics = [
+    state.error ? { tone: "danger", title: "Engine error", detail: state.error } : null,
+    serverError ? { tone: "danger", title: "MCP diagnostics", detail: serverError } : null,
+    ...state.deliveryStates.slice().reverse().slice(0, 8).map((delivery) => ({
+      tone: delivery.error ? "danger" : delivery.status === "Completed" ? "ready" : "working",
+      title: delivery.error ? "Delivery failed" : `Delivery ${delivery.status.toLowerCase()}`,
+      detail: delivery.error || delivery.turnId || delivery.id,
+    })),
+  ].filter((item): item is { tone: string; title: string; detail: string } => Boolean(item));
   return <div className="health enter">
-    <header className="topbar"><div><h1>Health</h1><div className="muted small">Live status of the Quixote local host</div></div></header>
-    <div className="cards">
-      <Card title="Host" tone={state.isAvailable ? "ok" : "bad"}><div className="value">{state.isAvailable ? "Ready" : "Unavailable"}</div><p className="muted small">{state.error ?? "Listening to the active engine."}</p></Card>
-      <Card title="Active engine"><div className="value">{state.engineId}</div><code className="mono small muted breakable">{state.groupChAItBaseUrl}</code></Card>
-      <Card title="Connected agents"><div className="value">{state.agents.length}</div></Card>
-      <Card title="Pending attention"><div className="value">{state.agents.reduce((sum, agent) => sum + pendingCount(agent), 0)}</div></Card>
-      <Card title="Advertised capabilities"><div className="capability-list">{state.capabilityNames.map((name) => <span className="pill soft" key={name}>{name}</span>)}</div></Card>
-      <Card title="Quixote-owned state"><div className="muted small">{state.notes.length} shared notes · {state.messages.length} retained messages</div></Card>
-    </div>
-    <section className="card table-card">
-      <div className="label">Agents</div>
-      <table><thead><tr><th>Agent</th><th>Pending</th><th>Framing</th><th>Engine</th></tr></thead><tbody>
-        {state.agents.map((agent) => <tr key={agent.id}><td><span className="row tight"><Avatar agent={agent} size={24} /><b>@{agent.name}</b></span></td><td>{pendingCount(agent)}</td><td>{agent.framing.role ?? "—"}</td><td>{state.engineId}</td></tr>)}
-      </tbody></table>
-    </section>
+    <header className="topbar"><div><h1>Health</h1><div className="muted small">Local host, engine capabilities, and current diagnostics.</div></div><span className={`pill status ${state.isAvailable ? "ready" : "offline"}`}><i className="dot" />{state.isAvailable ? "available" : "offline"}</span></header>
+    <main className="health-content">
+      <section className="card health-summary">
+        <div className="health-engine">
+          <span className="label">Active engine</span>
+          <h2>{state.engineId === "openbot" ? "OpenBot" : "GroupChAIt"}</h2>
+          <code className="mono breakable">{state.engineId === "groupchait" ? state.groupChAItBaseUrl : "Local bridge discovery"}</code>
+        </div>
+        <div className="health-stat-grid">
+          <div><span>Agents</span><b>{availableAgents}<small> / {state.agents.length}</small></b></div>
+          <div><span>MCP servers</span><b>{canCountServers ? (serverError ? "—" : serverCount ?? "…") : "—"}</b></div>
+          <div><span>Pending</span><b>{state.agents.reduce((sum, agent) => sum + pendingCount(agent), 0)}</b></div>
+          <div><span>Retained messages</span><b>{state.messages.length}</b></div>
+        </div>
+        <div className="health-capabilities">
+          <span className="label">Capabilities</span>
+          <div className="capability-list">{state.capabilityNames.length ? state.capabilityNames.map((name) => <span className="pill soft" key={name}>{name}</span>) : <span className="muted small">None reported</span>}</div>
+        </div>
+      </section>
+      <section className="card diagnostics-card">
+        <div className="section-heading"><div><span className="label">Live events</span><h2>Diagnostics feed</h2></div><span className="muted small">{diagnostics.length} recent</span></div>
+        <div className="diagnostics-feed">
+          {diagnostics.map((item, index) => <article className="diagnostic-item" key={`${item.title}-${index}`}>
+            <i className={`diagnostic-dot ${item.tone}`} />
+            <div><b>{item.title}</b><span className="mono breakable">{item.detail}</span></div>
+          </article>)}
+          {!diagnostics.length && <div className="diagnostics-empty"><i className="diagnostic-dot ready" /><div><b>No diagnostics to report</b><span>The local host and active engine have not reported an error or delivery event.</span></div></div>}
+        </div>
+      </section>
+      <section className="card agent-health-card">
+        <div className="section-heading"><div><span className="label">Roster</span><h2>Agent lifecycle</h2></div><span className="muted small">{availableAgents} available</span></div>
+        <div className="agent-health-list">
+          {state.agents.map((agent) => <div className="agent-health-row" key={agent.id}>
+            <Avatar agent={agent} size={30} /><div className="grow"><b>{agent.name}</b><span>{agent.role || "No role reported"}</span></div><StatusPill agent={agent} available={state.isAvailable} hasLifecycle={hasLifecycle} />
+          </div>)}
+          {!state.agents.length && <div className="empty compact">No agents are available from the active engine.</div>}
+        </div>
+      </section>
+    </main>
   </div>;
-}
-
-function Card({ title, children, tone }: { title: string; children: React.ReactNode; tone?: "ok" | "bad" }) {
-  return <section className={`card health-card ${tone ?? ""}`}><div className="label">{title}</div>{children}</section>;
 }
 
 function RoomMessage({ message, agents, states }: { message: Message; agents: Agent[]; states: Map<string, DeliveryState> }) {
@@ -933,16 +992,21 @@ function Avatar({ agent, size }: { agent?: Agent; size: number }) {
   const name = agent?.name ?? "Q";
   return <span className="avatar" style={{ "--accent": accent(agent?.id ?? "quixote"), width: size, height: size } as CSSProperties}>{name.slice(0, 2).toUpperCase()}</span>;
 }
-function StatusPill({ agent, available }: { agent: Agent; available: boolean }) {
-  const status = agentStatus(agent, available);
+function StatusPill({ agent, available, hasLifecycle = true }: { agent: Agent; available: boolean; hasLifecycle?: boolean }) {
+  const status = agentStatus(agent, available, hasLifecycle);
   return <span className={`pill status ${status}`}><i className="dot" />{status}</span>;
 }
 function ConnectionPill({ enabled }: { enabled: boolean }) {
   return <span className={`pill status ${enabled ? "ready" : "offline"}`}><i className="dot" />{enabled ? "enabled" : "disabled"}</span>;
 }
-function agentStatus(agent: Agent, available = true): "ready" | "working" | "idle" | "offline" {
+function McpStatusPill({ server }: { server: McpServer }) {
+  const state = server.connectionState?.toLowerCase() || (server.enabled ? "configured" : "disabled");
+  return <span className={`pill status ${state === "disabled" ? "offline" : state === "configured" ? "ready" : "idle"}`}><i className="dot" />{state}</span>;
+}
+function agentStatus(agent: Agent, available = true, hasLifecycle = true): "ready" | "working" | "idle" | "offline" {
   if (!available) return "offline";
-  const state = agent.runtimeState?.toLowerCase() ?? "unknown";
+  if (!agent.runtimeState) return hasLifecycle ? "offline" : "ready";
+  const state = agent.runtimeState.toLowerCase();
   if (["ready", "online", "connected", "active", "running"].includes(state)) return "ready";
   if (["working", "busy", "queued", "thinking", "starting"].includes(state)) return "working";
   if (["failed", "error", "disconnected", "offline", "stopped", "unknown"].includes(state)) return "offline";
