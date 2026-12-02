@@ -131,6 +131,7 @@ const MOCK_OPENBOT_STATE = {
   engineId: "openbot",
   capabilityNames: ["PromptOverrides", "Marketplace", "LiveEvents"],
   groupChAItBaseUrl: MOCK_STATE.groupChAItBaseUrl,
+  agents: MOCK_STATE.agents.map((agent) => ({ ...agent, runtimeState: undefined })),
 };
 
 const MOCK_MCP_SERVERS = [
@@ -200,7 +201,17 @@ const MOCK_MARKETPLACE_CATALOG = {
   nextCursor: null,
 };
 
-const MOCK_MARKETPLACE_SERVERS = { items: [] };
+const MOCK_MARKETPLACE_SERVERS = {
+  items: [
+    {
+      id: "ob-github",
+      name: "GitHub",
+      enabled: true,
+      transport: "http",
+      endpoint: "https://api.githubcopilot.com/mcp/",
+    },
+  ],
+};
 
 async function installApiMocks(page: Page) {
   let currentState: typeof MOCK_STATE = MOCK_STATE;
@@ -299,6 +310,7 @@ test("captures desktop and compact views with no console errors or horizontal ov
   await page.waitForTimeout(200);
   await expect(page.locator(".mcp-card")).toHaveCount(3);
   await expect(page.locator(".mcp-card .pill.status")).toHaveText(["configured", "configured", "disabled"]);
+  await expect(page.locator(".mcp-card").getByRole("button", { name: "Test" })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Marketplace" })).toHaveCount(0);
   await page.getByRole("button", { name: "+ Add server" }).click();
   await expect(page.locator(".mcp-editor")).toBeVisible();
@@ -314,9 +326,12 @@ test("captures desktop and compact views with no console errors or horizontal ov
   await expect(page.locator(".health-summary")).toContainText("2 / 3");
   await capture(page, "05-health.png");
 
-  // OpenBot capability gate
+  // OpenBot capability gate + truthful OpenBot health counts
   await page.getByLabel("Engine").selectOption("openbot");
   await expect(page.getByText("OpenBot · Connected")).toBeVisible();
+  await page.getByRole("tab", { name: "Health" }).click();
+  await expect(page.locator(".health-summary")).toContainText("3 / 3");
+  await expect(page.locator(".health-stat-grid")).toContainText("MCP servers1");
   await page.getByRole("tab", { name: "MCP Manager" }).click();
   await expect(page.getByRole("tab", { name: "Marketplace" })).toBeVisible();
   await page.getByRole("tab", { name: "Marketplace" }).click();
