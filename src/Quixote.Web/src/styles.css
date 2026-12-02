@@ -555,7 +555,9 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
 
 .btn.small { height: 28px; padding: 0 10px; font-size: 12px; }
 .btn.primary { border-color: var(--sage-dark); color: #fff; background: var(--sage-dark); }
+.btn.primary:hover:not(:disabled) { border-color: var(--sage); background: var(--sage); }
 .btn.danger { border-color: var(--danger); color: #fff; background: var(--danger); }
+.btn.danger:hover:not(:disabled) { border-color: color-mix(in srgb, var(--danger) 84%, #000); background: color-mix(in srgb, var(--danger) 84%, #000); }
 .btn:disabled { cursor: not-allowed; opacity: 0.45; }
 
 .icon-btn {

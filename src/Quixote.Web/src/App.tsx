@@ -446,6 +446,7 @@ function AgentsView(props: {
 }) {
   const selected = props.state.agents.find((agent) => agent.id === props.selectedId) ?? props.state.agents[0];
   const lifecycle = props.hasCapability("AgentLifecycle");
+  const modelSettings = props.hasCapability("ModelSettings");
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [workingDirectory, setWorkingDirectory] = useState("");
@@ -463,8 +464,8 @@ function AgentsView(props: {
   const request = () => ({
     name: name.trim(),
     workingDirectory: workingDirectory.trim() || null,
-    provider: provider.trim() || null,
-    model: model.trim() || null,
+    provider: modelSettings ? provider.trim() || null : null,
+    model: modelSettings ? model.trim() || null : null,
     framing: props.framing,
   });
 
@@ -555,8 +556,10 @@ function AgentsView(props: {
           {lifecycle && <div className="lifecycle-grid">
             <label className="field"><span className="label">Name</span><input className="input" value={name} onChange={(event) => setName(event.target.value)} /></label>
             <label className="field"><span className="label">Working directory</span><input className="input mono" placeholder="Not required" value={workingDirectory} onChange={(event) => setWorkingDirectory(event.target.value)} /></label>
-            <label className="field"><span className="label">Provider</span><input className="input" placeholder="Engine managed" value={provider} onChange={(event) => setProvider(event.target.value)} /></label>
-            <label className="field"><span className="label">Model</span><input className="input" placeholder="Engine default" value={model} onChange={(event) => setModel(event.target.value)} /></label>
+            {modelSettings && <>
+              <label className="field"><span className="label">Provider</span><input className="input" placeholder="Engine managed" value={provider} onChange={(event) => setProvider(event.target.value)} /></label>
+              <label className="field"><span className="label">Model</span><input className="input" placeholder="Engine default" value={model} onChange={(event) => setModel(event.target.value)} /></label>
+            </>}
           </div>}
           <div className="framing-divider"><span>Quixote prompt framing</span></div>
           <label className="field"><span className="label">Role</span><input className="input" placeholder="worker" value={props.framing.role ?? ""} onChange={(event) => props.setFraming({ ...props.framing, role: event.target.value })} /></label>
@@ -939,10 +942,10 @@ function ConnectionPill({ enabled }: { enabled: boolean }) {
 }
 function agentStatus(agent: Agent, available = true): "ready" | "working" | "idle" | "offline" {
   if (!available) return "offline";
-  const state = agent.runtimeState?.toLowerCase() ?? "idle";
+  const state = agent.runtimeState?.toLowerCase() ?? "unknown";
   if (["ready", "online", "connected", "active", "running"].includes(state)) return "ready";
   if (["working", "busy", "queued", "thinking", "starting"].includes(state)) return "working";
-  if (["failed", "error", "disconnected", "offline", "stopped"].includes(state)) return "offline";
+  if (["failed", "error", "disconnected", "offline", "stopped", "unknown"].includes(state)) return "offline";
   return "idle";
 }
 function pendingCount(agent: Agent) {
