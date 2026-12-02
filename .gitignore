@@ -27,3 +27,5 @@ automation/
 # Web frontend
 node_modules/
 dist/
+test-results/
+playwright-report/

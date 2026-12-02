@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { Activity, MessageSquare, Plug, Users } from "lucide-react";
 import { api } from "./api";
 import type { Agent, AppState, DeliveryState, Framing, MarketplaceListing, MarketplaceServer, McpServer, McpServerConfig, Message, PendingPrompt } from "./types";
 
@@ -10,6 +11,21 @@ const TAB_LABELS: Record<Tab, string> = {
   mcp: "MCP Manager",
   health: "Health",
 };
+
+const TAB_ICONS: Record<Tab, typeof MessageSquare> = {
+  room: MessageSquare,
+  agents: Users,
+  mcp: Plug,
+  health: Activity,
+};
+
+function statusDotClass(status: string | undefined): string {
+  const s = (status || "").toLowerCase();
+  if (s === "ready" || s === "online" || s === "connected" || s === "active") return "ok";
+  if (s === "working" || s === "busy" || s === "queued" || s === "thinking" || s === "starting") return "warn";
+  if (s === "error" || s === "failed" || s === "disconnected") return "danger";
+  return "idle";
+}
 
 const EMPTY: AppState = {
   engineId: "openbot",
@@ -167,47 +183,63 @@ export default function App() {
 
   return (
     <div className="shell">
-      <nav className="nav">
-        <div className="brand"><span className="logo" />Quixote<span className="brand-role">Lead owl</span></div>
-        <div className="tabs" role="tablist">
-          {(["room", "agents", "mcp", "health"] as Tab[]).map((item) => (
-            <button
-              key={item}
-              className={`tab ${tab === item && !chatId ? "active" : ""}`}
-              onClick={() => { setTab(item); setChatId(""); }}
-            >
-              {TAB_LABELS[item]}
-            </button>
-          ))}
+      <nav className="nav" aria-label="Primary">
+        <div className="brand">
+          <div className="brand-title">Quixote</div>
+          <div className="brand-sub">{state.lead.role || "Lead"}</div>
+        </div>
+        <div className="tabs" role="tablist" aria-label="Workspace views">
+          {(["room", "agents", "mcp", "health"] as Tab[]).map((item) => {
+            const Icon = TAB_ICONS[item];
+            const isActive = tab === item && !chatId;
+            return (
+              <button
+                key={item}
+                role="tab"
+                aria-selected={isActive}
+                className={`tab ${isActive ? "active" : ""}`}
+                onClick={() => { setTab(item); setChatId(""); }}
+              >
+                <Icon className="tab-icon" size={16} strokeWidth={1.75} aria-hidden="true" />
+                <span>{TAB_LABELS[item]}</span>
+              </button>
+            );
+          })}
         </div>
         <div className="direct">
           <div className="rail-title">Direct chats</div>
-          {state.agents.map((agent) => (
-            <button
-              className={`nav-item ${chatId === agent.id ? "active" : ""}`}
-              style={{ "--accent": accent(agent.id) } as CSSProperties}
-              key={agent.id}
-              onClick={() => { setChatId(agent.id); setProfileId(agent.id); setTab("room"); }}
-            >
-              <Avatar agent={agent} size={24} />
-              <span className="ellipsis grow">@{agent.name}</span>
-              {pendingCount(agent) > 0 && <span className="perm-badge">!{pendingCount(agent)}</span>}
-              <i className="status-dot idle" />
-            </button>
-          ))}
+          {state.agents.length === 0
+            ? <div className="rail-empty">No agents connected</div>
+            : state.agents.map((agent) => (
+              <button
+                className={`nav-item ${chatId === agent.id ? "active" : ""}`}
+                style={{ "--accent": accent(agent.id) } as CSSProperties}
+                key={agent.id}
+                onClick={() => { setChatId(agent.id); setProfileId(agent.id); setTab("room"); }}
+              >
+                <Avatar agent={agent} size={22} />
+                <span className="ellipsis grow">{agent.name}</span>
+                {pendingCount(agent) > 0 && <span className="perm-badge">!{pendingCount(agent)}</span>}
+                <i className={`status-dot ${statusDotClass(agent.runtimeState ?? undefined)}`} title={agent.runtimeState || "Idle"} />
+              </button>
+            ))}
         </div>
         <div className="engine-control">
-          <label>Engine
-            <select value={state.engineId} disabled={busy} onChange={(event) => void switchEngine(event.target.value)}>
+          <label className="engine-label">
+            <span className="field-micro">Engine</span>
+            <select className="engine-select" value={state.engineId} disabled={busy} onChange={(event) => void switchEngine(event.target.value)}>
               <option value="openbot">OpenBot</option>
               <option value="groupchait">GroupChAIt</option>
             </select>
           </label>
           {state.engineId === "groupchait" && <div className="engine-url">
-            <input className="input mono" value={baseUrl} onChange={(event) => { setBaseUrl(event.target.value); baseUrlDirty.current = true; }} />
+            <input className="input mono" aria-label="GroupChAIt base URL" value={baseUrl} onChange={(event) => { setBaseUrl(event.target.value); baseUrlDirty.current = true; }} />
             <button className="btn small" onClick={() => void switchEngine("groupchait")}>Apply</button>
           </div>}
-          <span className={`live ${state.isAvailable ? "on" : ""}`}><i className="dot" />{state.isAvailable ? `${state.engineId} connected` : "Offline"}</span>
+          <span className={`live ${state.isAvailable ? "on" : ""}`}>
+            <i className="dot" />
+            <span>{state.isAvailable ? `${state.engineId === "openbot" ? "OpenBot" : "GroupChAIt"} · Connected` : "Offline"}</span>
+          </span>
           {state.error && <p className="error-text small">{state.error}</p>}
         </div>
       </nav>
@@ -857,6 +889,6 @@ function isTerminal(status: string) {
   return ["Completed", "Failed", "Interrupted", "Cancelled"].includes(status);
 }
 function accent(seed: string) {
-  const colors = ["#6366f1", "#10b981", "#ec4899", "#f59e0b", "#06b6d4", "#8b5cf6"];
+  const colors = ["#6b7566", "#8d7865", "#9b624c", "#777f75", "#9a8c7b", "#6f7a7a"];
   return colors[Array.from(seed).reduce((sum, char) => sum + char.charCodeAt(0), 0) % colors.length] ?? colors[0]!;
 }
