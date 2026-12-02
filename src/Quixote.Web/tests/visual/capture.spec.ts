@@ -221,8 +221,10 @@ async function installApiMocks(page: Page) {
     if (pathname === "/api/state") {
       return route.fulfill({ json: currentState });
     }
-    if (pathname === "/api/engine" && route.request().postDataJSON()?.engineId === "openbot") {
-      currentState = MOCK_OPENBOT_STATE;
+    if (pathname === "/api/engine") {
+      currentState = route.request().postDataJSON()?.engineId === "openbot"
+        ? MOCK_OPENBOT_STATE
+        : MOCK_STATE;
       return route.fulfill({ json: currentState });
     }
     if (pathname === "/api/mcp/servers") {
@@ -251,6 +253,10 @@ async function waitForFonts(page: Page) {
 
 async function capture(page: Page, filename: string) {
   await page.screenshot({ path: path.join(OUT_DIR, filename) });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+}
+
+async function expectNoHorizontalOverflow(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 }
 
@@ -339,9 +345,39 @@ test("captures desktop and compact views with no console errors or horizontal ov
 
   // Compact viewport matching the reference render ratio (1024x1536)
   await page.setViewportSize({ width: 1024, height: 1536 });
+  await page.getByLabel("Engine").selectOption("groupchait");
+  await expect(page.getByText("GroupChAIt · Connected")).toBeVisible();
+
   await page.getByRole("tab", { name: "Room" }).click();
   await page.waitForTimeout(150);
-  await capture(page, "06-compact.png");
+  await expect(page.locator(".room")).toBeVisible();
+  await capture(page, "03-compact-room.png");
+
+  await page.getByRole("tab", { name: "Agents" }).click();
+  await page.waitForTimeout(150);
+  await expect(page.locator(".agents-roster")).toBeVisible();
+  await expect(page.locator(".agent-profile-card")).toBeVisible();
+  await capture(page, "06-compact-agents.png");
+
+  await page.getByRole("tab", { name: "MCP Manager" }).click();
+  await page.waitForTimeout(150);
+  await expect(page.locator(".mcp-card")).toHaveCount(3);
+  await expect(page.getByRole("tab", { name: "Marketplace" })).toHaveCount(0);
+  await capture(page, "07-compact-mcp.png");
+
+  await page.getByRole("tab", { name: "Health" }).click();
+  await page.waitForTimeout(150);
+  await expect(page.locator(".health-summary")).toBeVisible();
+  await expect(page.locator(".diagnostics-feed")).toBeVisible();
+  await capture(page, "08-compact-health.png");
+
+  // Narrow desktop sweep for the same four views.
+  await page.setViewportSize({ width: 900, height: 1200 });
+  for (const name of ["Room", "Agents", "MCP Manager", "Health"]) {
+    await page.getByRole("tab", { name, exact: true }).click();
+    await page.waitForTimeout(100);
+    await expectNoHorizontalOverflow(page);
+  }
 
   expect(errors).toEqual([]);
 });

@@ -1391,18 +1391,37 @@ select.input { width: auto; cursor: pointer; }
 
 @media (max-width: 1100px) {
   .shell { grid-template-columns: 224px minmax(0, 1fr); }
-  .room, .agents { grid-template-columns: 236px minmax(0, 1fr); }
-  .agents-roster { padding-inline: 14px; }
-  .agents-workspace { padding-inline: 24px; }
+  .engine-url { flex-direction: column; }
+  .engine-url .input, .engine-url .btn { width: 100%; }
+  .room, .agents { grid-template-columns: 210px minmax(0, 1fr); }
+  .roster { padding: 16px 10px; }
+  .roster-item { padding: 10px; }
+  .roster-item .avatar { width: 32px !important; height: 32px !important; }
+  .roster-name { align-items: flex-start; flex-direction: column; }
+  .agents-roster { padding-inline: 12px; }
+  .agents-workspace { padding: 24px 20px 42px; }
   .agent-list-item { grid-template-columns: auto minmax(0, 1fr); }
+  .agent-list-item .pill.status { grid-column: 1 / -1; margin-left: 48px; }
   .agent-metadata { grid-template-columns: 1fr; }
   .editor { padding-inline: 24px; }
+  .timeline, .chat-thread { padding-inline: 24px; }
+  .bubble.agent { padding-inline: 15px; }
+  .composer { padding-inline: 20px; }
+  .composer .target { max-width: 128px; }
+  .mcp-topbar { align-items: stretch; flex-direction: column; gap: 12px; }
+  .mcp-toolbar { width: 100%; flex-wrap: nowrap; }
+  .mcp-toolbar .marketplace-search { min-width: 0; flex: 1; }
+  .mcp-toolbar .btn { flex: none; }
   .mcp-layout.editing { grid-template-columns: 1fr; }
   .mcp-editor { border-width: 1px 0 0; }
+  .mcp-list { padding-inline: 20px; }
+  .mcp-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .marketplace-grid { grid-template-columns: 1fr; }
-  .health-content { grid-template-columns: 1fr; }
+  .marketplace-search { width: min(300px, 100%); }
+  .health-content { grid-template-columns: 1fr; padding-inline: 20px; }
   .health-summary { flex-direction: column; }
   .health-stat-grid { width: 100%; min-width: 0; }
+  .diagnostics-card, .agent-health-card { padding: 20px; }
 }
 
 @media (max-width: 760px) {
@@ -1420,6 +1439,7 @@ select.input { width: auto; cursor: pointer; }
   .cards, .mcp-list, .marketplace-grid { padding: 18px; }
   .mcp-topbar { align-items: stretch; flex-direction: column; }
   .mcp-toolbar { width: 100%; }
+  .mcp-card-grid { grid-template-columns: 1fr; }
   .marketplace-search { width: 100%; }
   .health-content { padding: 18px; }
   .health-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
