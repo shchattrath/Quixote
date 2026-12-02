@@ -6,7 +6,7 @@ const OUT_DIR = path.resolve(process.cwd(), "test-results", "visual");
 
 const MOCK_STATE = {
   engineId: "groupchait",
-  capabilityNames: ["PromptOverrides", "Marketplace", "McpManagement", "LiveEvents", "RoomControl", "AgentLifecycle"],
+  capabilityNames: ["PromptOverrides", "McpManagement", "LiveEvents", "RoomControl", "AgentLifecycle"],
   groupChAItBaseUrl: "http://127.0.0.1:5178",
   isAvailable: true,
   error: null,
@@ -24,15 +24,15 @@ const MOCK_STATE = {
     {
       id: "agent-quixote",
       name: "Quixote",
-      role: "Lead",
-      runtimeState: "Ready",
-      provider: "Copilot",
-      model: "claude-sonnet-4",
+      role: "lead",
+      runtimeState: "Running",
+      provider: null,
+      model: null,
       workingDirectory: "C:\\Projects\\Quixote",
       detail: "Architecture and coordination",
       framing: {
         systemPrompt: "Lead coordinator focused on architecture, PR hygiene, and clear team communication.",
-        role: "Lead",
+        role: "lead",
         instructions: "Keep scope tight and verify builds before handoff.",
       },
       pending: { prompts: [], approvals: [], handoffs: [] },
@@ -40,15 +40,15 @@ const MOCK_STATE = {
     {
       id: "agent-coder",
       name: "Coder",
-      role: "Frontend & Host",
-      runtimeState: "Working",
-      provider: "Copilot",
-      model: "claude-sonnet-4",
+      role: "worker",
+      runtimeState: "Starting",
+      provider: null,
+      model: null,
       workingDirectory: "C:\\Projects\\Quixote\\src\\Quixote.Web",
       detail: "Frontend and desktop host",
       framing: {
         systemPrompt: "Build clean, accessible React and WinUI interfaces using the warm paper design system.",
-        role: "Frontend & Host",
+        role: "worker",
         instructions: "Prefer semantic HTML, CSS custom properties, and minimal dependencies.",
       },
       pending: { prompts: [], approvals: [], handoffs: [] },
@@ -56,15 +56,15 @@ const MOCK_STATE = {
     {
       id: "agent-reviewer",
       name: "Reviewer",
-      role: "QA & Review",
-      runtimeState: "Idle",
-      provider: "Copilot",
-      model: "gpt-5",
+      role: "worker",
+      runtimeState: "Stopped",
+      provider: null,
+      model: null,
       workingDirectory: "C:\\Projects\\Quixote\\tests",
       detail: "Quality assurance and review",
       framing: {
         systemPrompt: "Review diffs for correctness, regressions, edge cases, and visual fidelity.",
-        role: "QA & Review",
+        role: "worker",
         instructions: "Flag real defects only. Verify every reproduction.",
       },
       pending: { prompts: [], approvals: [], handoffs: [] },
@@ -138,7 +138,7 @@ const MOCK_MCP_SERVERS = [
     argumentCount: 3,
     enabled: true,
     agentIds: ["agent-quixote", "agent-coder"],
-    connectionState: "Connected",
+    connectionState: "configured",
     lastTestResult: null,
   },
   {
@@ -152,7 +152,7 @@ const MOCK_MCP_SERVERS = [
     argumentCount: 0,
     enabled: true,
     agentIds: ["agent-quixote", "agent-reviewer"],
-    connectionState: "Connected",
+    connectionState: "configured",
     lastTestResult: null,
   },
   {
@@ -166,7 +166,7 @@ const MOCK_MCP_SERVERS = [
     argumentCount: 2,
     enabled: false,
     agentIds: ["agent-coder"],
-    connectionState: "Disabled",
+    connectionState: "disabled",
     lastTestResult: null,
   },
 ];
@@ -254,7 +254,7 @@ test("captures desktop and compact views with no console errors or horizontal ov
   expect(await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(243, 239, 230)");
   await expect(page.locator(".bubble.user")).toHaveCount(3);
   await expect(page.locator(".bubble.agent")).toHaveCount(3);
-  await expect(page.locator(".roster-item .pill.status")).toHaveText(["ready", "working", "idle"]);
+  await expect(page.locator(".roster-item .pill.status")).toHaveText(["ready", "working", "offline"]);
   expect(await page.locator(".bubble.user").first().evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(217, 221, 210)");
   expect(await page.locator(".bubble.agent").first().evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(248, 245, 238)");
   expect(await page.locator(".bubble.agent").first().evaluate((element) => element.getBoundingClientRect().width)).toBeLessThanOrEqual(820);
@@ -275,6 +275,11 @@ test("captures desktop and compact views with no console errors or horizontal ov
   // 02-agents.png
   await page.getByRole("tab", { name: "Agents" }).click();
   await page.waitForTimeout(150);
+  await expect(page.locator(".agents-roster")).toBeVisible();
+  await expect(page.locator(".agent-profile-card")).toBeVisible();
+  await expect(page.locator(".agent-list-item .pill.status")).toHaveText(["ready", "working", "offline"]);
+  await expect(page.locator(".agent-metadata")).toContainText("Managed by active engine");
+  expect(await page.locator(".agent-list-item.active").count()).toBe(1);
   await capture(page, "02-agents.png");
 
   // 04-mcp-manager.png
