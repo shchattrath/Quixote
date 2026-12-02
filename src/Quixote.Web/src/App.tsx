@@ -350,7 +350,7 @@ function RoomView(props: {
     </aside>
     <section className="room-main">
       <header className="topbar">
-        <div><h1>Room</h1><div className="muted small">{props.state.agents.length} connected through {props.state.engineId}</div></div>
+        <div><h1>Room</h1><div className="muted small">{props.state.agents.filter((agent) => agentStatus(agent, props.state.isAvailable) !== "offline").length} agents available through {props.state.engineId}</div></div>
         <div className="row">
           {props.hasCapability("RoomControl") && props.state.roomControl && <button className={`pill action ${props.state.roomControl.isPaused ? "warn" : ""}`} onClick={() => void props.run(() => api.setRoomPaused(!props.state.roomControl!.isPaused))}>{props.state.roomControl.isPaused ? "▶ Resume Room" : "⏸ Pause Room"}</button>}
           <button className={`pill action ${props.notesOpen ? "on" : ""}`} onClick={() => props.setNotesOpen(!props.notesOpen)}>📌 Shared Notes <span className="count">{props.state.notes.length}</span></button>
@@ -492,46 +492,91 @@ function AgentsView(props: {
   };
 
   return <div className="agents">
-    <aside className="roster">
-      <div className="rail-title">Profiles</div>
-      {props.state.agents.map((agent) => <button className={`nav-item ${!creating && selected?.id === agent.id ? "active" : ""}`} style={{ "--accent": accent(agent.id) } as CSSProperties} key={agent.id} onClick={() => { setCreating(false); props.onSelect(agent.id); }}><Avatar agent={agent} size={30} /><span className="grow"><b>@{agent.name}</b><span className="small muted">{agent.runtimeState ?? "ready"}</span></span><i className="dot accent" /></button>)}
-      {lifecycle && <button className={`nav-item new ${creating ? "active" : ""}`} onClick={() => {
-        setCreating(true);
-        setName("");
-        setWorkingDirectory("");
-        setProvider("");
-        setModel("");
-        props.setFraming({
-          systemPrompt: "You are a focused worker agent coordinated by Quixote, the lead owl.",
-          role: "Worker",
-          instructions: "Deliver concrete work, surface risks, and ask only when needed.",
-        });
-      }}>+ New agent</button>}
+    <aside className="agents-roster">
+      <div className="agents-roster-head">
+        <div><span className="label">Profiles</span><h2>{props.state.agents.length} agents</h2></div>
+        {lifecycle && <button className="btn small" onClick={() => {
+          setCreating(true);
+          setName("");
+          setWorkingDirectory("");
+          setProvider("");
+          setModel("");
+          props.setFraming({
+            systemPrompt: "You are a focused worker agent coordinated by Quixote, the lead.",
+            role: "worker",
+            instructions: "Deliver concrete work, surface risks, and ask only when needed.",
+          });
+        }}>+ New</button>}
+      </div>
+      <div className="agent-list">
+        {props.state.agents.map((agent) => <button
+          className={`agent-list-item ${!creating && selected?.id === agent.id ? "active" : ""}`}
+          style={{ "--accent": accent(agent.id) } as CSSProperties}
+          key={agent.id}
+          onClick={() => { setCreating(false); props.onSelect(agent.id); }}
+        >
+          <Avatar agent={agent} size={38} />
+          <span className="agent-list-copy">
+            <b>{agent.name}</b>
+            <span className="agent-role-pill">{agent.role || props.state.lead.role}</span>
+          </span>
+          <StatusPill agent={agent} available={props.state.isAvailable} />
+        </button>)}
+        {!props.state.agents.length && <div className="agent-list-empty">No agents are available from the active engine.</div>}
+      </div>
+      <div className="agent-engine-note">
+        <span className={`live ${props.state.isAvailable ? "on" : ""}`}><i className="dot" />{props.state.isAvailable ? "Engine connected" : "Engine offline"}</span>
+        <span>Runtime lifecycle is owned by {props.state.engineId}.</span>
+      </div>
     </aside>
-    <section className="editor enter">
-      <header className="editor-head"><Avatar agent={creating ? undefined : selected} size={48} /><div><h1>{creating ? "New agent" : selected ? `@${selected.name}` : "Agents"}</h1><div className="muted small">{lifecycle ? "Profile, runtime, and Quixote-owned framing" : "Quixote-owned framing"}</div></div></header>
-      {!creating && !selected && <div className="empty">No engine agents are available to edit.</div>}
-      {(creating || selected) && <>
-        {lifecycle && <div className="lifecycle-grid">
-          <label className="field"><span className="label">Name</span><input className="input" value={name} onChange={(event) => setName(event.target.value)} /></label>
-          <label className="field"><span className="label">Working directory</span><input className="input mono" value={workingDirectory} onChange={(event) => setWorkingDirectory(event.target.value)} /></label>
-          <label className="field"><span className="label">Provider</span><input className="input" value={provider} onChange={(event) => setProvider(event.target.value)} /></label>
-          <label className="field"><span className="label">Model</span><input className="input" value={model} onChange={(event) => setModel(event.target.value)} /></label>
+    <section className="agents-workspace">
+      <header className="agents-heading">
+        <div><h1>Agents</h1><p>Profiles, runtime, and Quixote-owned prompt framing.</p></div>
+        {!creating && selected && <StatusPill agent={selected} available={props.state.isAvailable} />}
+      </header>
+      {!creating && !selected && <div className="card agent-empty">No engine agents are available to edit.</div>}
+      {(creating || selected) && <article className="card agent-profile-card">
+        <header className="agent-profile-head">
+          <Avatar agent={creating ? undefined : selected} size={52} />
+          <div className="grow">
+            <span className="label">{creating ? "New profile" : "Selected profile"}</span>
+            <h2>{creating ? "Create agent" : selected?.name}</h2>
+            <p>{creating ? "Quixote will own this agent's framing after creation." : selected?.detail || "No profile description reported by the engine."}</p>
+          </div>
+        </header>
+        {!creating && selected && <div className="agent-metadata">
+          <div><span>Role</span><b>{selected.role || "Not reported"}</b></div>
+          <div><span>Runtime</span><b>{selected.runtimeState || "Unknown"}</b></div>
+          <div><span>Provider / model</span><b>{[selected.provider, selected.model].filter(Boolean).join(" · ") || "Managed by active engine"}</b></div>
+          <div><span>Working directory</span><b className="mono breakable">{selected.workingDirectory || "Not reported"}</b></div>
         </div>}
-        <label className="field"><span className="label">Role</span><input className="input" value={props.framing.role ?? ""} onChange={(event) => props.setFraming({ ...props.framing, role: event.target.value })} /></label>
-        <label className="field"><span className="label">System prompt</span><textarea className="input" rows={7} value={props.framing.systemPrompt} onChange={(event) => props.setFraming({ ...props.framing, systemPrompt: event.target.value })} /></label>
-        <label className="field"><span className="label">Instructions</span><textarea className="input" rows={5} value={props.framing.instructions ?? ""} onChange={(event) => props.setFraming({ ...props.framing, instructions: event.target.value })} /></label>
-        <div className="row wrap">
-          {lifecycle
-            ? <button className="btn primary" disabled={props.busy || !name.trim() || !props.framing.systemPrompt.trim()} onClick={() => void saveLifecycle()}>{creating ? "Create agent" : "Save agent"}</button>
-            : selected && <button className="btn primary" disabled={props.busy || !props.framing.systemPrompt.trim()} onClick={() => void props.run(() => api.framing(selected.id, props.framing))}>Save framing</button>}
-          {!creating && selected && lifecycle && <><button className="btn" disabled={props.busy} onClick={start}>Start</button><button className="btn" disabled={props.busy} onClick={stop}>Stop</button><button className="btn danger" disabled={props.busy} onClick={remove}>Delete</button></>}
-          {!creating && selected && props.hasCapability("ClearContext") && <button className="btn" onClick={() => void props.run(() => api.clear(selected.id))}>Clear context</button>}
+        <div className="agent-form-section">
+          <div className="section-heading"><div><h3>{creating ? "Agent profile" : "Profile & runtime"}</h3><p>Runtime fields are sent through the engine lifecycle contract.</p></div></div>
+          {lifecycle && <div className="lifecycle-grid">
+            <label className="field"><span className="label">Name</span><input className="input" value={name} onChange={(event) => setName(event.target.value)} /></label>
+            <label className="field"><span className="label">Working directory</span><input className="input mono" placeholder="Not required" value={workingDirectory} onChange={(event) => setWorkingDirectory(event.target.value)} /></label>
+            <label className="field"><span className="label">Provider</span><input className="input" placeholder="Engine managed" value={provider} onChange={(event) => setProvider(event.target.value)} /></label>
+            <label className="field"><span className="label">Model</span><input className="input" placeholder="Engine default" value={model} onChange={(event) => setModel(event.target.value)} /></label>
+          </div>}
+          <div className="framing-divider"><span>Quixote prompt framing</span></div>
+          <label className="field"><span className="label">Role</span><input className="input" placeholder="worker" value={props.framing.role ?? ""} onChange={(event) => props.setFraming({ ...props.framing, role: event.target.value })} /></label>
+          <label className="field"><span className="label">System prompt</span><textarea className="input framing-system" rows={7} value={props.framing.systemPrompt} onChange={(event) => props.setFraming({ ...props.framing, systemPrompt: event.target.value })} /></label>
+          <label className="field"><span className="label">Instructions</span><textarea className="input" rows={5} value={props.framing.instructions ?? ""} onChange={(event) => props.setFraming({ ...props.framing, instructions: event.target.value })} /></label>
+          <div className="agent-actions">
+            <div className="row wrap">
+              {lifecycle
+                ? <button className="btn primary" disabled={props.busy || !name.trim() || !props.framing.systemPrompt.trim()} onClick={() => void saveLifecycle()}>{creating ? "Create agent" : "Save agent"}</button>
+                : selected && <button className="btn primary" disabled={props.busy || !props.framing.systemPrompt.trim()} onClick={() => void props.run(() => api.framing(selected.id, props.framing))}>Save framing</button>}
+              {!creating && selected && lifecycle && <><button className="btn" disabled={props.busy} onClick={start}>Start</button><button className="btn" disabled={props.busy} onClick={stop}>Stop</button></>}
+              {!creating && selected && props.hasCapability("ClearContext") && <button className="btn" onClick={() => void props.run(() => api.clear(selected.id))}>Clear context</button>}
+            </div>
+            {!creating && selected && lifecycle && <button className="btn danger" disabled={props.busy} onClick={remove}>Delete</button>}
+          </div>
         </div>
-      </>}
-      <section className="card connection">
-        <h2>Quixote lead framing</h2>
-        <label className="field"><span className="label">System prompt</span><textarea className="input" rows={6} value={props.leadFraming.systemPrompt} onChange={(event) => { props.setLeadFraming({ ...props.leadFraming, systemPrompt: event.target.value }); props.leadDirty.current = true; }} /></label>
+      </article>}
+      <section className="card lead-framing-card">
+        <div className="section-heading"><div><span className="label">Quixote</span><h2>Lead framing</h2></div><span className="pill soft">Local UI ownership</span></div>
+        <label className="field"><span className="label">System prompt</span><textarea className="input framing-system" rows={6} value={props.leadFraming.systemPrompt} onChange={(event) => { props.setLeadFraming({ ...props.leadFraming, systemPrompt: event.target.value }); props.leadDirty.current = true; }} /></label>
         <label className="field"><span className="label">Instructions</span><textarea className="input" rows={4} value={props.leadFraming.instructions ?? ""} onChange={(event) => { props.setLeadFraming({ ...props.leadFraming, instructions: event.target.value }); props.leadDirty.current = true; }} /></label>
         <button className="btn primary" onClick={() => void props.run(async () => { props.setLeadFraming(await api.leadFraming(props.leadFraming)); props.leadDirty.current = false; })}>Save lead framing</button>
       </section>

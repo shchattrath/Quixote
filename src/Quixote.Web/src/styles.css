@@ -701,6 +701,257 @@ select.input { width: auto; cursor: pointer; }
 .lifecycle-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; }
 .nav-item .small { display: block; }
 
+.agents {
+  grid-template-columns: 300px minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.agents-roster {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding: 24px 18px;
+  overflow: hidden;
+  border-right: 1px solid var(--line);
+  background: color-mix(in srgb, var(--rail) 52%, var(--canvas));
+}
+
+.agents-roster-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 4px 18px;
+}
+
+.agents-roster-head h2 {
+  margin-top: 3px;
+  font-size: 21px;
+}
+
+.agent-list {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+}
+
+.agent-list-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px 12px;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  text-align: left;
+  transition: border-color 150ms ease, background-color 150ms ease, transform 150ms ease;
+}
+
+.agent-list-item:hover {
+  border-color: color-mix(in srgb, var(--sage) 45%, var(--line));
+  background: var(--surface);
+  transform: translateY(-1px);
+}
+
+.agent-list-item.active {
+  border-color: #bfc7b7;
+  background: var(--nav-active);
+  box-shadow: inset 3px 0 0 var(--sage);
+}
+
+.agent-list-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+.agent-list-copy b {
+  max-width: 100%;
+  overflow: hidden;
+  font-family: var(--serif);
+  font-size: 16px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-list-item .pill.status {
+  grid-column: 2;
+  width: fit-content;
+}
+
+.agent-role-pill {
+  max-width: 100%;
+  padding: 2px 7px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--line-strong) 80%, transparent);
+  border-radius: 999px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--surface-strong) 78%, transparent);
+  font-size: 10px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-list-empty {
+  padding: 20px 8px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.agent-engine-note {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 16px;
+  padding: 15px 4px 0;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.agents-workspace {
+  min-width: 0;
+  padding: 28px 34px 48px;
+  overflow-y: auto;
+}
+
+.agents-heading {
+  display: flex;
+  max-width: 900px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  margin: 0 auto 20px;
+}
+
+.agents-heading p,
+.agent-profile-head p,
+.section-heading p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.agent-profile-card,
+.lead-framing-card,
+.agent-empty {
+  width: 100%;
+  max-width: 900px;
+  margin: 0 auto;
+}
+
+.agent-profile-card {
+  padding: 24px;
+  border-color: var(--message-line);
+  box-shadow: var(--shadow);
+}
+
+.agent-profile-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.agent-profile-head h2 {
+  margin-top: 3px;
+  font-size: 27px;
+}
+
+.agent-metadata {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  margin: 20px 0 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--line);
+}
+
+.agent-metadata > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  background: var(--surface-strong);
+}
+
+.agent-metadata span {
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.agent-metadata b {
+  min-width: 0;
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.agent-form-section { padding-top: 24px; }
+.agent-form-section > .section-heading { margin-bottom: 18px; }
+.agent-form-section h3 { font-size: 18px; }
+
+.framing-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 4px 0 18px;
+  color: var(--sage-dark);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.framing-divider::after {
+  height: 1px;
+  flex: 1;
+  background: var(--line);
+  content: "";
+}
+
+.framing-system {
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.agent-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 4px;
+}
+
+.lead-framing-card {
+  margin-top: 18px;
+  padding: 24px;
+  background: color-mix(in srgb, var(--rail) 42%, var(--surface));
+}
+
+.lead-framing-card .section-heading {
+  margin-bottom: 18px;
+}
+
 .code {
   margin: 0;
   padding: 10px 12px;
@@ -946,6 +1197,10 @@ tr:last-child td { border-bottom: 0; }
 @media (max-width: 1100px) {
   .shell { grid-template-columns: 224px minmax(0, 1fr); }
   .room, .agents { grid-template-columns: 236px minmax(0, 1fr); }
+  .agents-roster { padding-inline: 14px; }
+  .agents-workspace { padding-inline: 24px; }
+  .agent-list-item { grid-template-columns: auto minmax(0, 1fr); }
+  .agent-metadata { grid-template-columns: 1fr; }
   .editor { padding-inline: 24px; }
   .mcp-layout { grid-template-columns: 1fr; }
   .mcp-editor { border-width: 1px 0 0; }
@@ -957,6 +1212,11 @@ tr:last-child td { border-bottom: 0; }
   .nav { padding-inline: 10px; }
   .room, .agents { grid-template-columns: 1fr; }
   .roster { display: none; }
+  .agents-roster { display: none; }
+  .agents-workspace { padding: 20px; }
+  .agent-actions, .agents-heading { align-items: stretch; flex-direction: column; }
+  .agent-profile-card, .lead-framing-card { padding: 18px; }
+  .lifecycle-grid { grid-template-columns: 1fr; }
   .topbar, .notes, .composer { padding-inline: 18px; }
   .timeline, .chat-thread { padding-inline: 20px; }
   .cards, .mcp-list, .marketplace-grid { padding: 18px; }
