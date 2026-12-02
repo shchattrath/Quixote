@@ -1,0 +1,261 @@
+import { expect, test, type Page } from "@playwright/test";
+import fs from "node:fs";
+import path from "node:path";
+
+const OUT_DIR = path.resolve(process.cwd(), "test-results", "visual");
+
+const MOCK_STATE = {
+  engineId: "groupchait",
+  capabilityNames: ["PromptOverrides", "Marketplace", "McpManagement", "LiveEvents", "RoomControl", "AgentLifecycle"],
+  groupChAItBaseUrl: "http://127.0.0.1:5178",
+  isAvailable: true,
+  error: null,
+  lead: {
+    name: "Quixote",
+    role: "Lead",
+    identity: "Lead",
+    framing: {
+      systemPrompt: "Coordinate the team calmly. Keep edits minimal, verify every claim, and report progress clearly.",
+      role: "Lead",
+      instructions: "Delegate only when another specialist is needed. Keep shared notes concise.",
+    },
+  },
+  agents: [
+    {
+      id: "agent-quixote",
+      name: "Quixote",
+      role: "Lead",
+      runtimeState: "Ready",
+      provider: "Copilot",
+      model: "claude-sonnet-4",
+      workingDirectory: "C:\\Projects\\Quixote",
+      detail: "Architecture and coordination",
+      framing: {
+        systemPrompt: "Lead coordinator focused on architecture, PR hygiene, and clear team communication.",
+        role: "Lead",
+        instructions: "Keep scope tight and verify builds before handoff.",
+      },
+      pending: { prompts: [], approvals: [], handoffs: [] },
+    },
+    {
+      id: "agent-coder",
+      name: "Coder",
+      role: "Frontend & Host",
+      runtimeState: "Working",
+      provider: "Copilot",
+      model: "claude-sonnet-4",
+      workingDirectory: "C:\\Projects\\Quixote\\src\\Quixote.Web",
+      detail: "Frontend and desktop host",
+      framing: {
+        systemPrompt: "Build clean, accessible React and WinUI interfaces using the warm paper design system.",
+        role: "Frontend & Host",
+        instructions: "Prefer semantic HTML, CSS custom properties, and minimal dependencies.",
+      },
+      pending: { prompts: [], approvals: [], handoffs: [] },
+    },
+    {
+      id: "agent-reviewer",
+      name: "Reviewer",
+      role: "QA & Review",
+      runtimeState: "Idle",
+      provider: "Copilot",
+      model: "gpt-5",
+      workingDirectory: "C:\\Projects\\Quixote\\tests",
+      detail: "Quality assurance and review",
+      framing: {
+        systemPrompt: "Review diffs for correctness, regressions, edge cases, and visual fidelity.",
+        role: "QA & Review",
+        instructions: "Flag real defects only. Verify every reproduction.",
+      },
+      pending: { prompts: [], approvals: [], handoffs: [] },
+    },
+  ],
+  notes: [
+    { key: "design-tokens", content: "Warm ivory canvas #F3EFE6, sage primary #6B7566, serif headings + sans UI.", authorName: "Quixote", updatedAt: "2026-04-12T10:15:00Z" },
+    { key: "release-gate", content: "Run npm run build, Release dotnet build, and Quixote.Tests before opening PRs.", authorName: "Quixote", updatedAt: "2026-04-12T10:22:00Z" },
+  ],
+  roomControl: {
+    isPaused: false,
+    reason: null,
+  },
+  deliveryStates: [
+    { id: "delivery-1", status: "Completed", turnId: null, error: null, answer: null },
+    { id: "delivery-2", status: "Completed", turnId: null, error: null, answer: null },
+  ],
+  messages: [
+    {
+      id: "msg-1",
+      agentId: "agent-quixote",
+      text: "Let's finalize the warm paper layout tokens and make sure the sidebar stays calm and legible.",
+      createdAt: "2026-04-12T10:02:00Z",
+      deliveries: [{ id: "delivery-1", recipientAgentId: "agent-quixote", status: "Completed", position: null }],
+    },
+    {
+      id: "msg-2",
+      agentId: "agent-quixote",
+      text: "I've locked the ivory canvas (#F3EFE6), sidebar tint (#EBE6DB), and Source Serif 4 + Inter typography. Next I'll verify the room, agents, and MCP views against the reference renders.",
+      createdAt: "2026-04-12T10:03:00Z",
+      deliveries: [{ id: "delivery-2", recipientAgentId: "agent-quixote", status: "Completed", position: null }],
+    },
+    {
+      id: "msg-3",
+      agentId: "agent-coder",
+      text: "Self-hosted font packages are bundled cleanly and zero external CDN calls are made. Ready for visual inspection.",
+      createdAt: "2026-04-12T10:05:00Z",
+      deliveries: [{ id: "delivery-3", recipientAgentId: "agent-coder", status: "Completed", position: null }],
+    },
+  ],
+};
+
+const MOCK_MCP_SERVERS = [
+  {
+    id: "filesystem",
+    name: "Filesystem",
+    description: "Read and write files inside approved local workspace directories.",
+    logoUrl: null,
+    transport: "stdio",
+    endpoint: "npx",
+    args: ["-y", "@modelcontextprotocol/server-filesystem", "C:\\Projects\\Quixote"],
+    argumentCount: 3,
+    enabled: true,
+    agentIds: ["agent-quixote", "agent-coder"],
+    connectionState: "Connected",
+    lastTestResult: null,
+  },
+  {
+    id: "github",
+    name: "GitHub",
+    description: "Inspect pull requests, issues, and repository files across authorized repos.",
+    logoUrl: null,
+    transport: "http",
+    endpoint: "https://api.githubcopilot.com/mcp/",
+    args: [],
+    argumentCount: 0,
+    enabled: true,
+    agentIds: ["agent-quixote", "agent-reviewer"],
+    connectionState: "Connected",
+    lastTestResult: null,
+  },
+  {
+    id: "playwright",
+    name: "Playwright",
+    description: "Drive headless browser snapshots and layout assertions for UI verification.",
+    logoUrl: null,
+    transport: "stdio",
+    endpoint: "npx",
+    args: ["-y", "@playwright/mcp@latest"],
+    argumentCount: 2,
+    enabled: false,
+    agentIds: ["agent-coder"],
+    connectionState: "Disabled",
+    lastTestResult: null,
+  },
+];
+
+const MOCK_MARKETPLACE_CATALOG = {
+  items: [
+    {
+      listingId: "mp-postgres",
+      name: "PostgreSQL",
+      description: "Read-only schema inspection and parameterized SQL queries.",
+      transport: "stdio",
+      requiredFields: [],
+      installedServerId: null,
+    },
+    {
+      listingId: "mp-linear",
+      name: "Linear",
+      description: "Track project issues, cycles, and triage queues.",
+      transport: "http",
+      requiredFields: ["url"],
+      installedServerId: null,
+    },
+  ],
+  nextCursor: null,
+};
+
+const MOCK_MARKETPLACE_SERVERS = { items: [] };
+
+async function installApiMocks(page: Page) {
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    const pathname = url.pathname;
+    if (pathname === "/api/state") {
+      return route.fulfill({ json: MOCK_STATE });
+    }
+    if (pathname === "/api/mcp/servers") {
+      return route.fulfill({ json: { items: MOCK_MCP_SERVERS } });
+    }
+    if (pathname === "/api/marketplace/catalog") {
+      return route.fulfill({ json: MOCK_MARKETPLACE_CATALOG });
+    }
+    if (pathname === "/api/marketplace/servers") {
+      return route.fulfill({ json: MOCK_MARKETPLACE_SERVERS });
+    }
+    if (pathname === "/api/events") {
+      return route.fulfill({
+        status: 200,
+        headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" },
+        body: ": connected\n\n",
+      });
+    }
+    return route.fulfill({ json: { ok: true } });
+  });
+}
+
+async function waitForFonts(page: Page) {
+  await page.evaluate(() => document.fonts.ready);
+}
+
+async function capture(page: Page, filename: string) {
+  await page.screenshot({ path: path.join(OUT_DIR, filename) });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+}
+
+test.beforeAll(() => {
+  fs.mkdirSync(OUT_DIR, { recursive: true });
+});
+
+test("captures desktop and compact views with no console errors or horizontal overflow", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(msg.text());
+  });
+
+  await installApiMocks(page);
+
+  // Desktop viewport matching reference renders (1536x1024)
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto("/");
+  await expect(page.getByText("Quixote").first()).toBeVisible();
+  await waitForFonts(page);
+  expect(await page.locator(".nav").evaluate((element) => element.getBoundingClientRect().width)).toBe(240);
+  expect(await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(243, 239, 230)");
+
+  // 03-room.png
+  await capture(page, "03-room.png");
+
+  // 01-conversation.png (Direct chat with Quixote)
+  await page.locator(".direct .nav-item").first().click();
+  await page.waitForTimeout(150);
+  await capture(page, "01-conversation.png");
+
+  // 02-agents.png
+  await page.getByRole("tab", { name: "Agents" }).click();
+  await page.waitForTimeout(150);
+  await capture(page, "02-agents.png");
+
+  // 04-mcp-manager.png
+  await page.getByRole("tab", { name: "MCP Manager" }).click();
+  await page.waitForTimeout(200);
+  await capture(page, "04-mcp-manager.png");
+
+  // Compact viewport matching the reference render ratio (1024x1536)
+  await page.setViewportSize({ width: 1024, height: 1536 });
+  await page.getByRole("tab", { name: "Room" }).click();
+  await page.waitForTimeout(150);
+  await capture(page, "05-compact.png");
+
+  expect(errors).toEqual([]);
+});
