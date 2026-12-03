@@ -71,6 +71,28 @@ public sealed class GroupChAItEngineTests
   }
 
   [Fact]
+  public async Task SendRoomMessage_PostsOneEventForAllRecipients()
+  {
+    _handler.Respond(HttpStatusCode.OK, """{ "eventId": "room-event", "cursor": 9, "duplicate": false }""");
+    var engine = CreateEngine();
+
+    var receipt = await ((IRoomControlEngine)engine).SendRoomMessageAsync(
+      ["worker-1", "worker-2"],
+      new AgentMessage(
+        "Review the plan",
+        "room-retry",
+        new AgentFraming("Coordinate from Quixote.", "Lead", "Keep the room concise.")));
+
+    var request = Assert.Single(_handler.Requests);
+    Assert.Equal("/api/room/send", request.Uri.AbsolutePath);
+    using var body = JsonDocument.Parse(request.Body!);
+    Assert.Equal(["worker-1", "worker-2"],
+      body.RootElement.GetProperty("targetProfileIds").EnumerateArray().Select(item => item.GetString()));
+    Assert.Equal(2, receipt.Deliveries.Count);
+    Assert.All(receipt.Deliveries, delivery => Assert.Equal("room-event", delivery.Id.Split("::", 2)[0]));
+  }
+
+  [Fact]
   public async Task SetAgentFraming_UsesPersistentEndpoint()
   {
     _handler.Respond(HttpStatusCode.OK, """{ "framing": { "systemPrompt": "policy" } }""");

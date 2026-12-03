@@ -1,4 +1,4 @@
-import type { AgentLifecycleInfo, AgentLifecycleRequest, AgentSettingsUpdate, AppState, DeliveryState, Framing, MarketplaceListing, MarketplaceServer, McpServer, McpServerConfig, Message } from "./types";
+import type { AgentLifecycleInfo, AgentLifecycleRequest, AgentSettingsUpdate, AppState, DeliveryState, Framing, McpServer, McpServerConfig, Message } from "./types";
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(path, {
@@ -17,10 +17,10 @@ const enc = encodeURIComponent;
 
 export const api = {
   state: () => call<AppState>("GET", "/api/state"),
-  engine: (engineId: string, groupChAItBaseUrl?: string) =>
-    call<AppState>("POST", "/api/engine", { engineId, groupChAItBaseUrl }),
   send: (agentId: string, text: string) =>
     call<Message>("POST", "/api/messages", { agentId, text }),
+  roomSend: (agentIds: string[], text: string) =>
+    call<Message>("POST", "/api/room/messages", { agentIds, text }),
   delivery: (agentId: string, deliveryId: string) =>
     call<DeliveryState>("GET", `/api/deliveries/${enc(agentId)}/${enc(deliveryId)}`),
   framing: (agentId: string, framing: Framing) =>
@@ -52,25 +52,6 @@ export const api = {
   approval: (agentId: string, requestId: string, accept: boolean) =>
     call("POST", `/api/approvals/${enc(agentId)}/${enc(requestId)}`, { accept }),
   clear: (agentId: string) => call("POST", `/api/context/${enc(agentId)}`),
-  marketplaceCatalog: (query = "") =>
-    call<{ items: MarketplaceListing[]; nextCursor: string | null }>(
-      "GET",
-      `/api/marketplace/catalog?query=${enc(query)}`),
-  marketplaceServers: () =>
-    call<{ items: MarketplaceServer[] }>("GET", "/api/marketplace/servers"),
-  installMarketplaceItem: (listingId: string, agentIds: string[]) =>
-    call("POST", `/api/marketplace/catalog/${enc(listingId)}/install`, {
-      clientOperationId: crypto.randomUUID(),
-      agentIds,
-    }),
-  updateMarketplaceAssignment: (serverId: string, enabled: boolean, agentIds: string[]) =>
-    call("PUT", `/api/marketplace/servers/${enc(serverId)}/assignment`, { enabled, agentIds }),
-  testMarketplaceServer: (serverId: string) =>
-    call("POST", `/api/marketplace/servers/${enc(serverId)}/test`, {
-      clientOperationId: crypto.randomUUID(),
-    }),
-  disableMarketplaceServer: (serverId: string) =>
-    call("POST", `/api/marketplace/servers/${enc(serverId)}/disable`),
   mcpServers: () =>
     call<{ items: McpServer[] }>("GET", "/api/mcp/servers"),
   createMcpServer: (config: McpServerConfig) =>

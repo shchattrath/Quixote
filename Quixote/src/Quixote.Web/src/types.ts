@@ -131,25 +131,6 @@ export interface AgentSettingsUpdate {
   providerAccountId?: string | null;
 }
 
-export interface MarketplaceListing {
-  listingId: string;
-  name: string;
-  description: string;
-  transport: string;
-  requiredFields: string[];
-  installedServerId: string | null;
-}
-
-export interface MarketplaceServer {
-  id: string;
-  name: string;
-  transport: string;
-  enabled: boolean;
-  agentIds: string[];
-  connectionState: string;
-  lastTestResult: string | null;
-}
-
 export interface McpServerConfig {
   id?: string;
   name: string;

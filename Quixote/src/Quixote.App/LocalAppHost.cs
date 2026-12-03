@@ -167,37 +167,19 @@ internal sealed class LocalAppHost : IAsyncDisposable
         token);
       return;
     }
-    else if (method == "GET" && path == "/api/marketplace/catalog")
-    {
-      result = await _ui.GetMarketplaceCatalogAsync(token);
-    }
-    else if (method == "GET" && path == "/api/marketplace/servers")
-    {
-      result = await _ui.GetMarketplaceServersAsync(token);
-    }
-    else if (path.StartsWith("/api/marketplace/", StringComparison.Ordinal))
-    {
-      await WriteJsonAsync(
-        context.Response,
-        "The embedded AgentEngine does not advertise Marketplace.",
-        HttpStatusCode.NotImplemented,
-        token);
-      return;
-    }
     else if (method == "GET" && path == "/api/state")
     {
-      result = await _ui.GetStateAsync(token);
-    }
-    else if (method == "POST" && path == "/api/engine")
-    {
-      var request = await ReadJsonAsync<EngineRequest>(context.Request, token);
-      await _ui.SwitchEngineAsync(request.EngineId, request.GroupChAItBaseUrl, token);
       result = await _ui.GetStateAsync(token);
     }
     else if (method == "POST" && path == "/api/messages")
     {
       var request = await ReadJsonAsync<SendMessageRequest>(context.Request, token);
       result = await _ui.SendAsync(request.AgentId, request.Text, token);
+    }
+    else if (method == "POST" && path == "/api/room/messages")
+    {
+      var request = await ReadJsonAsync<SendRoomMessageRequest>(context.Request, token);
+      result = await _ui.SendRoomAsync(request.AgentIds, request.Text, token);
     }
     else if (method == "GET" && path == "/api/room-control")
     {
@@ -455,9 +437,9 @@ internal sealed class LocalAppHost : IAsyncDisposable
 }
 
 internal sealed record SendMessageRequest(string AgentId, string Text);
+internal sealed record SendRoomMessageRequest(IReadOnlyList<string> AgentIds, string Text);
 internal sealed record AnswersRequest(IReadOnlyDictionary<string, IReadOnlyList<string>> Answers);
 internal sealed record ApprovalRequest(bool Accept);
-internal sealed record EngineRequest(string EngineId, string? GroupChAItBaseUrl);
 internal sealed record NoteRequest(string Key, string Content);
 internal sealed record RoomControlRequest(bool Paused);
 internal sealed record CancelTurnRequest(string? DeliveryId);
