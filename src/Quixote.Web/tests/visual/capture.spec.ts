@@ -126,6 +126,14 @@ const MOCK_STATE = {
   ],
 };
 
+const MOCK_ACTIVE_STATE = {
+  ...MOCK_STATE,
+  deliveryStates: MOCK_STATE.deliveryStates.map((delivery) =>
+    delivery.id === "delivery-2"
+      ? { ...delivery, status: "Running", answer: null }
+      : delivery),
+};
+
 const MOCK_OPENBOT_STATE = {
   ...MOCK_STATE,
   engineId: "openbot",
@@ -245,6 +253,11 @@ async function installApiMocks(page: Page) {
     }
     return route.fulfill({ json: { ok: true } });
   });
+  return {
+    setState(state: typeof MOCK_STATE) {
+      currentState = state;
+    },
+  };
 }
 
 async function waitForFonts(page: Page) {
@@ -271,7 +284,7 @@ test("captures desktop and compact views with no console errors or horizontal ov
     if (msg.type() === "error") errors.push(msg.text());
   });
 
-  await installApiMocks(page);
+  const mocks = await installApiMocks(page);
 
   // Desktop viewport matching reference renders (1536x1024)
   await page.setViewportSize({ width: 1536, height: 1024 });
@@ -299,7 +312,30 @@ test("captures desktop and compact views with no console errors or horizontal ov
   await page.waitForTimeout(150);
   await expect(page.locator(".bubble.user")).toHaveCount(2);
   await expect(page.locator(".bubble.agent")).toHaveCount(2);
+  await expect(page.locator(".typing-indicator")).toHaveCount(0);
   await capture(page, "01-conversation.png");
+
+  // 09-animations-active.png: real in-progress delivery drives the indicator.
+  mocks.setState(MOCK_ACTIVE_STATE);
+  await page.reload();
+  await page.locator(".direct .nav-item").first().click();
+  await expect(page.locator(".typing-indicator")).toBeVisible();
+  await expect(page.locator(".typing-indicator")).toContainText("Quixote is working");
+  await page.waitForTimeout(300);
+  const motionBox = await page.locator(".typing-indicator").boundingBox();
+  await capture(page, "09-animations-active.png");
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.waitForTimeout(50);
+  expect(await page.locator(".typing-dots i").first().evaluate((element) => getComputedStyle(element).animationName)).toBe("none");
+  expect(await page.locator(".btn").first().evaluate((element) => getComputedStyle(element).transitionDuration)).toBe("0s");
+  const reducedMotionBox = await page.locator(".typing-indicator").boundingBox();
+  expect(reducedMotionBox?.width).toBe(motionBox?.width);
+  expect(reducedMotionBox?.height).toBe(motionBox?.height);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+
+  mocks.setState(MOCK_STATE);
+  await page.reload();
 
   // 02-agents.png
   await page.getByRole("tab", { name: "Agents" }).click();
