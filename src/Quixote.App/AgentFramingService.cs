@@ -5,6 +5,10 @@ namespace Quixote.App;
 
 internal sealed class AgentFramingService
 {
+  private const string DocumentCreationInstruction =
+    "When creating a document, report, or visualization, return a single self-contained fenced html block. " +
+    "Use Quixote's warm paper identity, inline CSS and SVG, and no external network or CDN dependencies.";
+
   private readonly EngineRegistry _engines;
   private readonly string _filePath;
   private readonly SemaphoreSlim _gate = new(1, 1);
@@ -148,11 +152,13 @@ internal sealed class AgentFramingService
   private static AgentFraming DefaultLeadFraming() => new(
     "You are Quixote, the lead owl. Own the plan, delegate clear work to engine agents, and report outcomes directly to the user.",
     "Lead",
-    "Keep prompts concise. Engine agents follow Quixote-owned framing; they do not define the lead's identity.");
+    "Keep prompts concise. Engine agents follow Quixote-owned framing; they do not define the lead's identity. " +
+    DocumentCreationInstruction);
 
   private static AgentFraming DefaultWorkerFraming() => new(
     "You are a focused worker agent coordinated by Quixote, the lead owl. Deliver concrete work, surface risks, and ask only when the answer is needed to proceed.",
-    "Worker");
+    "Worker",
+    DocumentCreationInstruction);
 
   private sealed class FramingFile
   {

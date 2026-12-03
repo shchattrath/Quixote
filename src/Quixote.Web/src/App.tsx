@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { Activity, MessageSquare, Moon, Plug, Sun, Users } from "lucide-react";
 import { api } from "./api";
+import { HtmlMessageContent } from "./HtmlDocumentPreview";
 import type { Agent, AppState, DeliveryState, Framing, MarketplaceListing, MarketplaceServer, McpServer, McpServerConfig, Message, PendingPrompt } from "./types";
 
 type Tab = "room" | "agents" | "mcp" | "health";
@@ -1042,7 +1043,7 @@ function RoomMessage({ message, agents, states }: { message: Message; agents: Ag
       <Avatar agent={agent} size={32} />
       <div className="bubble-main">
         <div className="message-author">{agent?.name ?? message.agentId}<span>Completed</span></div>
-        <div className="bubble-text">{answer}</div>
+        <div className="bubble-text"><HtmlMessageContent text={answer} /></div>
         <div className="bubble-time">{time}</div>
       </div>
     </article>)}

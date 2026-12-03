@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -454,3 +454,47 @@ test("captures desktop and compact views with no console errors or horizontal ov
 
   expect(errors).toEqual([]);
 });
+
+test("opens fenced HTML as a sandboxed Quixote document preview", async ({ page }) => {
+  const documentState = structuredClone(MOCK_STATE);
+  documentState.deliveryStates[0].answer = [
+    "Here is the review document.",
+    "",
+    "```html",
+    "<!doctype html><html><head><meta charset=\"utf-8\"><title>Quarterly Review</title>",
+    "<style>body{margin:0;padding:42px;color:#2d2a25;background:#f3efe6;font-family:Georgia,serif}",
+    "h1{margin:0 0 18px;font-size:40px}.stat{font:36px Inter,sans-serif}</style></head>",
+    "<body><h1>Quarterly Review</h1><p>Revenue</p><strong class=\"stat\">42%</strong></body></html>",
+    "```",
+  ].join("\n");
+  const mocks = await installApiMocks(page);
+  mocks.setState(documentState);
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/");
+  await expect(page.getByText("HTML Document", { exact: true })).toBeVisible();
+  await expect(page.getByText("Quarterly Review", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Open preview" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  const frame = page.locator(".html-preview-frame");
+  await expect(frame).toHaveAttribute("sandbox", "");
+  await expect(frameLocatorText(frame, "h1", "Quarterly Review")).toBeVisible();
+  await expect(frameLocatorText(frame, ".stat", "42%")).toBeVisible();
+
+  await dialog.getByRole("button", { name: "Source" }).click();
+  await expect(dialog.locator(".html-preview-source")).toContainText("<h1>Quarterly Review</h1>");
+  await dialog.getByRole("button", { name: "Preview", exact: true }).click();
+  await dialog.getByRole("button", { name: "Close HTML preview" }).click();
+
+  await page.getByRole("button", { name: "Switch to dark theme" }).click();
+  await page.getByRole("button", { name: "Open preview" }).click();
+  await expect(dialog).toBeVisible();
+  expect(await dialog.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(37, 31, 27)");
+  await page.screenshot({ path: path.join(OUT_DIR, "13-html-document-preview.png") });
+});
+
+function frameLocatorText(frame: Locator, selector: string, text: string) {
+  return frame.contentFrame().locator(selector, { hasText: text });
+}
