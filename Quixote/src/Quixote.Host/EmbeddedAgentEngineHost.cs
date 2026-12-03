@@ -16,7 +16,8 @@ internal sealed record EmbeddedAgentEngineOptions(
   string McpBridgePath,
   bool InstallExternalIntegrations,
   string? DoorbellExtensionPath = null,
-  Action<Exception>? OnPipeError = null)
+  Action<Exception>? OnPipeError = null,
+  IAcpSessionRunnerFactory? AcpSessionRunnerFactory = null)
 {
   public string DatabasePath => Path.Combine(DataDirectory, "room.db");
   public string ConfigDirectory => Path.Combine(DataDirectory, "configs");
@@ -38,6 +39,7 @@ internal sealed class EmbeddedAgentEngineHost : IAsyncDisposable
   private LocalWebApiServer? _webServer;
   private AcpSessionManager? _acp;
   private RoomWakeCoordinator? _wake;
+  private readonly ExternalIntegrationBootstrapper _externalBootstrapper;
 
   public EmbeddedAgentEngineHost(EmbeddedAgentEngineOptions options)
   {
@@ -46,6 +48,8 @@ internal sealed class EmbeddedAgentEngineHost : IAsyncDisposable
     ArgumentException.ThrowIfNullOrWhiteSpace(options.PipeName);
 
     _options = options;
+    _externalBootstrapper =
+      new ExternalIntegrationBootstrapper(options.InstallExternalIntegrations);
     _profiles = new SqliteProfileRepository(options.DatabasePath);
     _rooms = new SqliteRoomRepository(options.DatabasePath);
     _signals = new RoomSignalWriter(options.SignalDirectory);
@@ -105,18 +109,17 @@ internal sealed class EmbeddedAgentEngineHost : IAsyncDisposable
       await _rooms.GetHeadCursorAsync(cancellationToken).ConfigureAwait(false));
 
     string doorbellPath;
+    try
+    {
+      _externalBootstrapper.Install();
+    }
+    catch (Exception error) when (
+      error is IOException or UnauthorizedAccessException)
+    {
+      Console.Error.WriteLine(error);
+    }
     if (_options.InstallExternalIntegrations)
     {
-      try
-      {
-        CopilotDoorbellExtensionInstaller.Install();
-      }
-      catch (Exception error) when (
-        error is IOException or UnauthorizedAccessException)
-      {
-        Console.Error.WriteLine(error);
-      }
-
       doorbellPath = _options.DoorbellExtensionPath
         ?? CopilotDoorbellExtensionInstaller.GetExtensionPath();
     }
@@ -169,7 +172,10 @@ internal sealed class EmbeddedAgentEngineHost : IAsyncDisposable
         cancellationToken).ConfigureAwait(false);
     }
 
-    _acp = new AcpSessionManager(_profiles, configWriter);
+    _acp = new AcpSessionManager(
+      _profiles,
+      configWriter,
+      runnerFactory: _options.AcpSessionRunnerFactory);
     _wake = new RoomWakeCoordinator(_signals, Connections, _acp);
     _webServer = new LocalWebApiServer(new LocalWebApiOptions(
       _options.AgentEngineWwwRootPath,

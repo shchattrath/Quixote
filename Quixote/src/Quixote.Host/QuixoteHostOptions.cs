@@ -1,3 +1,4 @@
+using GroupChAIt.Core.Acp;
 using GroupChAIt.Core.Transport;
 
 namespace Quixote.Host;
@@ -24,6 +25,7 @@ public sealed record QuixoteHostOptions
   public bool RequireWebUi { get; init; } = true;
   public bool InstallExternalIntegrations { get; init; } = true;
   public string? DoorbellExtensionPath { get; init; }
+  public IAcpSessionRunnerFactory? AcpSessionRunnerFactory { get; init; }
   public TimeSpan StartupTimeout { get; init; } = TimeSpan.FromSeconds(30);
   public TimeSpan ShutdownTimeout { get; init; } = TimeSpan.FromSeconds(10);
   public string? OwnedTempRoot { get; init; }

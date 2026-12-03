@@ -85,7 +85,8 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       options.McpBridgePath,
       options.InstallExternalIntegrations,
       options.DoorbellExtensionPath,
-      error => lifecycleErrors.Enqueue(error)));
+      error => lifecycleErrors.Enqueue(error),
+      options.AcpSessionRunnerFactory));
 
     var session = new QuixoteHostSession(options, agentEngine, lifecycleErrors);
 
