@@ -6,13 +6,17 @@ namespace Quixote.App;
 internal sealed class AgentFramingService
 {
   private readonly EngineRegistry _engines;
+  private readonly GitHubIdentityService _githubIdentity;
   private readonly string _filePath;
   private readonly SemaphoreSlim _gate = new(1, 1);
   private FramingFile _data = new(DefaultLeadFraming(), new(StringComparer.Ordinal));
 
-  public AgentFramingService(EngineRegistry engines)
+  public AgentFramingService(
+    EngineRegistry engines,
+    GitHubIdentityService githubIdentity)
   {
     _engines = engines;
+    _githubIdentity = githubIdentity;
     _filePath = Path.Combine(
       Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
       "Quixote",
@@ -44,13 +48,15 @@ internal sealed class AgentFramingService
     }
   }
 
-  public AgentFraming Lead => _data.Lead;
+  public AgentFraming Lead => _githubIdentity.ApplyToFraming(_data.Lead);
 
   public AgentFraming Get(string engineId, string agentId) =>
-    _data.Agents.GetValueOrDefault(Key(engineId, agentId)) ?? DefaultWorkerFraming();
+    _githubIdentity.ApplyToFraming(
+      _data.Agents.GetValueOrDefault(Key(engineId, agentId)) ?? DefaultWorkerFraming());
 
   public Task SetLeadAsync(AgentFraming framing, CancellationToken token)
   {
+    framing = _githubIdentity.RemoveFromFraming(framing);
     Validate(framing);
     return UpdateAsync(data => data.Lead = framing, token);
   }
@@ -63,6 +69,7 @@ internal sealed class AgentFramingService
     bool applyToEngine = true)
   {
     ArgumentException.ThrowIfNullOrWhiteSpace(agentId);
+    framing = _githubIdentity.RemoveFromFraming(framing);
     Validate(framing);
     await UpdateAsync(data => data.Agents[Key(engineId, agentId)] = framing, token);
 
@@ -88,7 +95,11 @@ internal sealed class AgentFramingService
 
     foreach (var pair in _data.Agents.Where(pair => pair.Key.StartsWith(engine.EngineId + ":", StringComparison.Ordinal)))
     {
-      await framingEngine.SetAgentFramingAsync(pair.Key[(engine.EngineId.Length + 1)..], pair.Value, token);
+      var agentId = pair.Key[(engine.EngineId.Length + 1)..];
+      await framingEngine.SetAgentFramingAsync(
+        agentId,
+        Get(engine.EngineId, agentId),
+        token);
     }
   }
 

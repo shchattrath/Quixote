@@ -41,4 +41,5 @@ If no new tests were added, explain why under `# Testing` and list the exact che
 
 - **Licensing:** Never copy OpenBot code, schemas, or assets into Quixote. Talk to the OpenBot fork only over its local API.
 - **Framing & Secrets:** Quixote owns agent framing and system prompts. Secrets, OAuth, API keys, and credentials stay owned by the engine.
+- **GitHub identity:** Quixote's configurable `Quixote-Bot` Git/PR identity is opt-in and stores no tokens. See `docs/github-agent-identity.md`.
 - **Keep changes minimal:** Make the smallest complete change; avoid unrequested abstractions, demo/mock code, or bloat.
