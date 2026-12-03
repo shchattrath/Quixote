@@ -329,6 +329,8 @@ function RoomView(props: {
   run: (action: () => Promise<unknown>) => Promise<void>;
 }) {
   const list = useRef<HTMLDivElement>(null);
+  const activeAgents = props.state.agents.filter((agent) =>
+    isDeliveryActive(activeDeliveryFor(agent.id, props.messages, props.states)));
   useEffect(() => {
     list.current?.scrollTo({ top: list.current.scrollHeight, behavior: "smooth" });
   }, [props.messages.length, props.states.size]);
@@ -374,6 +376,7 @@ function RoomView(props: {
       <div className="timeline" ref={list}>
         {!props.messages.length && <div className="empty">Quiet in here. Say hi to your agents below.</div>}
         {props.messages.map((message) => <RoomMessage key={message.id} message={message} agents={props.state.agents} states={props.states} />)}
+        {activeAgents.map((agent) => <TypingIndicator key={agent.id} agent={agent} />)}
       </div>
       <footer className="composer">
         <select className="input target" aria-label="Send to" value={props.target} onChange={(event) => props.setTarget(event.target.value)}>
@@ -414,6 +417,7 @@ function DirectChat(props: {
     <div className="chat-thread">
       {!props.messages.length && <div className="empty">Session ready. Say hello below.</div>}
       {props.messages.map((message) => <RoomMessage key={message.id} message={message} agents={[props.agent]} states={props.states} />)}
+      {isDeliveryActive(active) && <TypingIndicator agent={props.agent} />}
       {props.agent.pending.prompts.map((prompt) => <section className="perm-card" key={prompt.requestId}>
         <div className="perm-head"><span className="pill soft">Question</span><b>{prompt.requiresEngineUi ? "Engine UI required" : prompt.questions.map((item) => item.question).join(" · ")}</b></div>
         {!prompt.requiresEngineUi && <button className="btn primary" onClick={() => void props.answerPrompt(props.agent, prompt)}>Answer</button>}
@@ -1024,8 +1028,18 @@ function activeDeliveryFor(agentId: string, messages: Message[], states: Map<str
   }
   return null;
 }
+function isDeliveryActive(delivery: DeliveryState | null): delivery is DeliveryState {
+  return delivery !== null && ["Queued", "Starting", "Running"].includes(delivery.status);
+}
 function isTerminal(status: string) {
   return ["Completed", "Failed", "Interrupted", "Cancelled"].includes(status);
+}
+function TypingIndicator({ agent }: { agent: Agent }) {
+  return <div className="typing-indicator" aria-live="polite" aria-label={`${agent.name} is working`}>
+    <Avatar agent={agent} size={28} />
+    <span>{agent.name} is working</span>
+    <span className="typing-dots" aria-hidden="true"><i /><i /><i /></span>
+  </div>;
 }
 function accent(seed: string) {
   const colors = ["#6b7566", "#8d7865", "#9b624c", "#777f75", "#9a8c7b", "#6f7a7a"];
