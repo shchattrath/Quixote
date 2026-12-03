@@ -415,5 +415,42 @@ test("captures desktop and compact views with no console errors or horizontal ov
     await expectNoHorizontalOverflow(page);
   }
 
+  // Dark brown theme: toggle persistence across reload + desktop screenshots
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.getByRole("tab", { name: "Room", exact: true }).click();
+  await page.getByRole("button", { name: "Switch to dark theme" }).click();
+  await page.waitForTimeout(150);
+  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("dark");
+  expect(await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(28, 23, 20)");
+  expect(await page.locator(".bubble.agent").first().evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(37, 31, 27)");
+  await capture(page, "12-dark-room.png");
+
+  // Reload to verify theme persistence from localStorage without reverting to light
+  await page.reload();
+  await waitForFonts(page);
+  await page.waitForTimeout(150);
+  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("dark");
+  expect(await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(28, 23, 20)");
+
+  await page.locator(".direct .nav-item").first().click();
+  await page.waitForTimeout(150);
+  await capture(page, "10-dark-conversation.png");
+
+  await page.getByRole("tab", { name: "Agents", exact: true }).click();
+  await page.waitForTimeout(150);
+  await capture(page, "11-dark-agents.png");
+
+  // Verify prefers-color-scheme: dark activates dark theme when no stored preference exists
+  await page.evaluate(() => {
+    localStorage.removeItem("quixote-theme");
+    delete document.documentElement.dataset.theme;
+  });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.reload();
+  await page.waitForTimeout(150);
+  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("dark");
+  expect(await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(28, 23, 20)");
+  await page.emulateMedia({ colorScheme: "light" });
+
   expect(errors).toEqual([]);
 });

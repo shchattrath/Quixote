@@ -1,9 +1,24 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
-import { Activity, MessageSquare, Plug, Users } from "lucide-react";
+import { Activity, MessageSquare, Moon, Plug, Sun, Users } from "lucide-react";
 import { api } from "./api";
 import type { Agent, AppState, DeliveryState, Framing, MarketplaceListing, MarketplaceServer, McpServer, McpServerConfig, Message, PendingPrompt } from "./types";
 
 type Tab = "room" | "agents" | "mcp" | "health";
+type Theme = "light" | "dark";
+
+const THEME_STORAGE_KEY = "quixote-theme";
+
+function readInitialTheme(): Theme {
+  if (typeof window === "undefined") return "light";
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === "light" || saved === "dark") return saved;
+  } catch {
+    // Ignore storage access errors in restricted contexts.
+  }
+  if (document.documentElement.dataset.theme === "dark") return "dark";
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
 
 const TAB_LABELS: Record<Tab, string> = {
   room: "Room",
@@ -44,6 +59,15 @@ const EMPTY: AppState = {
 export default function App() {
   const [state, setState] = useState(EMPTY);
   const [tab, setTab] = useState<Tab>("room");
+  const [theme, setTheme] = useState<Theme>(readInitialTheme);
+  const [hasStoredTheme, setHasStoredTheme] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+      return saved === "light" || saved === "dark";
+    } catch {
+      return false;
+    }
+  });
   const [chatId, setChatId] = useState("");
   const [profileId, setProfileId] = useState("");
   const [eventStreamLive, setEventStreamLive] = useState(false);
@@ -83,6 +107,29 @@ export default function App() {
       setError("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  useEffect(() => {
+    if (hasStoredTheme || !window.matchMedia) return;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (event: MediaQueryListEvent) => setTheme(event.matches ? "dark" : "light");
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, [hasStoredTheme]);
+
+  function toggleTheme() {
+    const next: Theme = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    setHasStoredTheme(true);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage access errors in restricted contexts.
     }
   }
 
@@ -185,8 +232,21 @@ export default function App() {
     <div className="shell">
       <nav className="nav" aria-label="Primary">
         <div className="brand">
-          <div className="brand-title">Quixote</div>
-          <div className="brand-sub">{state.lead.role || "Lead"}</div>
+          <div>
+            <div className="brand-title">Quixote</div>
+            <div className="brand-sub">{state.lead.role || "Lead"}</div>
+          </div>
+          <button
+            type="button"
+            className="theme-toggle"
+            aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+            title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+            onClick={toggleTheme}
+          >
+            {theme === "dark"
+              ? <Sun size={15} strokeWidth={1.75} aria-hidden="true" />
+              : <Moon size={15} strokeWidth={1.75} aria-hidden="true" />}
+          </button>
         </div>
         <div className="tabs" role="tablist" aria-label="Workspace views">
           {(["room", "agents", "mcp", "health"] as Tab[]).map((item) => {
