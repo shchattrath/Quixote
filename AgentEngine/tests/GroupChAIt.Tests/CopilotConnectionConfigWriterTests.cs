@@ -1,0 +1,202 @@
+using System.Text.Json;
+using GroupChAIt.Core.Connections;
+
+namespace GroupChAIt.Tests;
+
+public sealed class CopilotConnectionConfigWriterTests
+{
+  [Fact]
+  public async Task Managed_servers_are_added_removed_and_secrets_are_persisted()
+  {
+    var directory = CreateTempDirectory();
+    try
+    {
+      var writer = new CopilotConnectionConfigWriter(directory);
+      var profileId = Guid.NewGuid().ToString("N");
+      await writer.WriteAsync(profileId, "bridge.exe", "runtime-token");
+      var manager = new McpServerManager(Path.Combine(directory, "mcp.json"), writer);
+      await manager.UpsertAsync(new McpServerInput(
+        "files",
+        "Files",
+        "Local files",
+        null,
+        "local",
+        true,
+        [profileId],
+        Command: "npx",
+        Args: ["-y", "@modelcontextprotocol/server-filesystem"],
+        Environment: new Dictionary<string, string> { ["ROOT"] = @"C:\work" }));
+
+      using var withServer = JsonDocument.Parse(
+        await File.ReadAllTextAsync(writer.GetPath(profileId)));
+      Assert.True(withServer.RootElement.GetProperty("mcpServers").TryGetProperty("files", out var files));
+      Assert.Equal(@"C:\work", files.GetProperty("env").GetProperty("ROOT").GetString());
+
+      var listed = Assert.Single(await manager.ListAsync());
+      Assert.Equal(["ROOT"], listed.EnvironmentVariableNames);
+      Assert.DoesNotContain("C:\\work", JsonSerializer.Serialize(listed));
+
+      await manager.DeleteAsync("files");
+      using var withoutServer = JsonDocument.Parse(
+        await File.ReadAllTextAsync(writer.GetPath(profileId)));
+      Assert.False(withoutServer.RootElement.GetProperty("mcpServers").TryGetProperty("files", out _));
+    }
+    finally
+    {
+      Directory.Delete(directory, true);
+    }
+  }
+
+  [Fact]
+  public async Task Config_contains_only_the_copilot_room_bridge_settings()
+  {
+    var directory = CreateTempDirectory();
+    try
+    {
+      var writer = new CopilotConnectionConfigWriter(directory);
+      var profileId = Guid.NewGuid().ToString("N");
+
+      var result = await writer.WriteAsync(
+        profileId,
+        @"C:\GroupChAIt\GroupChAIt.McpBridge.exe",
+        "runtime-secret");
+      using var document = JsonDocument.Parse(
+        await File.ReadAllTextAsync(result.ConfigPath));
+      var server = document.RootElement
+        .GetProperty("mcpServers")
+        .GetProperty("groupchait");
+
+      Assert.Equal(
+        @"C:\GroupChAIt\GroupChAIt.McpBridge.exe",
+        server.GetProperty("command").GetString());
+      Assert.Equal(
+        "copilot-cli",
+        server.GetProperty("env").GetProperty("GROUPCHAIT_CLI_KIND").GetString());
+      Assert.Equal(
+        "runtime-secret",
+        server.GetProperty("env").GetProperty("GROUPCHAIT_PROFILE_TOKEN").GetString());
+      Assert.Contains(
+        $"@{result.ConfigPath}",
+        result.Command,
+        StringComparison.Ordinal);
+    }
+    finally
+    {
+      Directory.Delete(directory, true);
+    }
+  }
+
+  [Fact]
+  public async Task Rotating_a_config_replaces_the_previous_token_atomically()
+  {
+    var directory = CreateTempDirectory();
+    try
+    {
+      var writer = new CopilotConnectionConfigWriter(directory);
+      var profileId = Guid.NewGuid().ToString("N");
+      await writer.WriteAsync(profileId, "bridge.exe", "first-token");
+
+      var result = await writer.WriteAsync(
+        profileId,
+        "bridge.exe",
+        "second-token");
+      var json = await File.ReadAllTextAsync(result.ConfigPath);
+
+      Assert.DoesNotContain("first-token", json, StringComparison.Ordinal);
+      Assert.Contains("second-token", json, StringComparison.Ordinal);
+      Assert.Empty(Directory.GetFiles(directory, "*.tmp"));
+    }
+    finally
+    {
+      Directory.Delete(directory, true);
+    }
+  }
+
+  [Fact]
+  public async Task Deleting_a_profile_config_removes_the_local_secret()
+  {
+    var directory = CreateTempDirectory();
+    try
+    {
+      var writer = new CopilotConnectionConfigWriter(directory);
+      var profileId = Guid.NewGuid().ToString("N");
+      var result = await writer.WriteAsync(profileId, "bridge.exe", "secret");
+
+      writer.Delete(profileId);
+
+      Assert.False(File.Exists(result.ConfigPath));
+    }
+    finally
+    {
+      Directory.Delete(directory, true);
+    }
+  }
+
+  [Fact]
+  public async Task Arbitrary_profile_ids_are_rejected()
+  {
+    var directory = CreateTempDirectory();
+    try
+    {
+      var writer = new CopilotConnectionConfigWriter(directory);
+
+      await Assert.ThrowsAsync<ArgumentException>(() =>
+        writer.WriteAsync("../other", "bridge.exe", "secret"));
+    }
+    finally
+    {
+      Directory.Delete(directory, true);
+    }
+  }
+
+  [Fact]
+  public async Task McpServerManager_preserves_existing_args_when_omitted_on_update()
+  {
+    var directory = CreateTempDirectory();
+    try
+    {
+      var writer = new CopilotConnectionConfigWriter(directory);
+      var manager = new McpServerManager(Path.Combine(directory, "mcp-servers.json"), writer);
+
+      var created = await manager.UpsertAsync(new McpServerInput(
+        "fs",
+        "Filesystem",
+        "Local files",
+        null,
+        "local",
+        true,
+        ["host"],
+        Command: "npx",
+        Args: ["-y", "@modelcontextprotocol/server-filesystem"]));
+
+      var updated = await manager.UpsertAsync(new McpServerInput(
+        "fs",
+        "Filesystem",
+        "Local files",
+        null,
+        "local",
+        false,
+        ["host"],
+        Command: "npx",
+        Args: null));
+
+      Assert.Equal(2, created.ArgumentCount);
+      Assert.Equal(2, updated.ArgumentCount);
+      Assert.False(updated.Enabled);
+    }
+    finally
+    {
+      Directory.Delete(directory, true);
+    }
+  }
+
+  private static string CreateTempDirectory()
+  {
+    var directory = Path.Combine(
+      Path.GetTempPath(),
+      "GroupChAIt.ConfigTests",
+      Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(directory);
+    return directory;
+  }
+}
