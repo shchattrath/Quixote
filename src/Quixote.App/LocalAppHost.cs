@@ -13,6 +13,7 @@ internal sealed class LocalAppHost : IAsyncDisposable
   private readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(30) };
   private readonly QuixoteUiService _ui;
   private readonly AgentFramingService _framing;
+  private readonly GitHubIdentityService _githubIdentity;
   private readonly RoomNotesService _notes;
   private HttpListener? _listener;
   private CancellationTokenSource? _stop;
@@ -22,15 +23,17 @@ internal sealed class LocalAppHost : IAsyncDisposable
   public LocalAppHost()
   {
     var engines = new EngineRegistry(_httpClient);
-    _framing = new AgentFramingService(engines);
+    _githubIdentity = new GitHubIdentityService();
+    _framing = new AgentFramingService(engines, _githubIdentity);
     _notes = new RoomNotesService();
-    _ui = new QuixoteUiService(engines, _framing, _notes);
+    _ui = new QuixoteUiService(engines, _framing, _githubIdentity, _notes);
   }
 
   public string? WebUiUrl { get; private set; }
 
   public async Task StartAsync(CancellationToken cancellationToken = default)
   {
+    await _githubIdentity.LoadAsync(cancellationToken);
     await _framing.LoadAsync(cancellationToken);
     await _notes.LoadAsync(cancellationToken);
     _wwwroot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "wwwroot"));
@@ -137,6 +140,16 @@ internal sealed class LocalAppHost : IAsyncDisposable
     {
       await StreamEventsAsync(context, token);
       return;
+    }
+    else if (method == "GET" && path == "/api/github-identity")
+    {
+      result = _ui.GetGitHubIdentity();
+    }
+    else if (method == "PUT" && path == "/api/github-identity")
+    {
+      result = await _ui.SetGitHubIdentityAsync(
+        await ReadJsonAsync<GitHubAgentIdentity>(context.Request, token),
+        token);
     }
     else if (method == "GET" && path == "/api/mcp/servers")
     {

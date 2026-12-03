@@ -10,6 +10,7 @@ internal sealed class QuixoteUiService
 {
   private readonly EngineRegistry _engines;
   private readonly AgentFramingService _framing;
+  private readonly GitHubIdentityService _githubIdentity;
   private readonly RoomNotesService _notes;
   private readonly ConcurrentDictionary<string, MessageRecord> _messages = new();
   private readonly ConcurrentDictionary<string, DeliveryState> _deliveryStates = new();
@@ -18,10 +19,12 @@ internal sealed class QuixoteUiService
   public QuixoteUiService(
     EngineRegistry engines,
     AgentFramingService framing,
+    GitHubIdentityService githubIdentity,
     RoomNotesService notes)
   {
     _engines = engines;
     _framing = framing;
+    _githubIdentity = githubIdentity;
     _notes = notes;
   }
 
@@ -156,6 +159,13 @@ internal sealed class QuixoteUiService
       .ToArray();
     return new ItemsDto<MarketplaceServerDto>(items);
   }
+
+  public GitHubAgentIdentity GetGitHubIdentity() => _githubIdentity.Identity;
+
+  public Task<GitHubAgentIdentity> SetGitHubIdentityAsync(
+    GitHubAgentIdentity identity,
+    CancellationToken token) =>
+    _githubIdentity.SetAsync(identity, token);
 
   private static async Task<McpServerDto> UpsertMcpServerAsync(
     GroupChAItEngine engine,
