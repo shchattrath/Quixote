@@ -1,15 +1,18 @@
 using System.Text.Json;
 
-namespace Quixote.App;
+namespace Quixote.Host;
 
 internal sealed class RoomNotesService
 {
-  private readonly string _filePath = Path.Combine(
-    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-    "Quixote",
-    "notes.json");
+  private readonly string _filePath;
   private readonly SemaphoreSlim _gate = new(1, 1);
   private Dictionary<string, NoteDto> _notes = new(StringComparer.Ordinal);
+
+  public RoomNotesService(string dataDirectory)
+  {
+    ArgumentException.ThrowIfNullOrWhiteSpace(dataDirectory);
+    _filePath = Path.Combine(dataDirectory, "notes.json");
+  }
 
   public async Task LoadAsync(CancellationToken token)
   {

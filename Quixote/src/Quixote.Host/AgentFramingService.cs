@@ -1,7 +1,7 @@
 using System.Text.Json;
 using Quixote.Engine;
 
-namespace Quixote.App;
+namespace Quixote.Host;
 
 internal sealed class AgentFramingService
 {
@@ -10,13 +10,11 @@ internal sealed class AgentFramingService
   private readonly SemaphoreSlim _gate = new(1, 1);
   private FramingFile _data = new(DefaultLeadFraming(), new(StringComparer.Ordinal));
 
-  public AgentFramingService(EngineRegistry engines)
+  public AgentFramingService(EngineRegistry engines, string dataDirectory)
   {
+    ArgumentException.ThrowIfNullOrWhiteSpace(dataDirectory);
     _engines = engines;
-    _filePath = Path.Combine(
-      Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-      "Quixote",
-      "framing.json");
+    _filePath = Path.Combine(dataDirectory, "framing.json");
   }
 
   public async Task LoadAsync(CancellationToken token)

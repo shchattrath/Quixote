@@ -19,6 +19,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Quixote.Engine\Quixote.Engine.csproj" />
     <ProjectReference Include="..\..\src\Quixote.Engines.GroupChAIt\Quixote.Engines.GroupChAIt.csproj" />
+    <ProjectReference Include="..\..\src\Quixote.Host\Quixote.Host.csproj" />
   </ItemGroup>
 
 </Project>
