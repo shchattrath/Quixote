@@ -18,7 +18,7 @@ publish/
 *.log
 *.binlog
 
-# Secrets and local engine state (never commit OpenBot automation tokens)
+# Secrets and local engine state
 .env
 .env.*
 !.env.example

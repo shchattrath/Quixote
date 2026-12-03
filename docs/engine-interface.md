@@ -50,7 +50,7 @@ Everything that the engine refuses becomes `EngineException` with an `EngineErro
 
 ## Adding an engine
 
-1. Create `src/Quixote.Engines.<Name>` referencing `Quixote.Engine`.
+1. Create the adapter under `Quixote/src`, referencing `Quixote.Engine`.
 2. Implement `IAgentEngine`, returning only the capability flags you really support.
 3. Map engine errors to `EngineErrorKind`; never leak tokens into messages.
-4. Add tests with a fake transport, as `OpenBotEngineTests` does.
+4. Add tests with a fake transport, as the GroupChAIt adapter tests do.
