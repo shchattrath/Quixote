@@ -347,6 +347,16 @@ test("captures desktop and compact views with no console errors or horizontal ov
   expect(await page.locator(".agent-list-item.active").count()).toBe(1);
   await capture(page, "02-agents.png");
 
+  // Scrollbar proof in light theme with visible vertical overflow.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const lightScroller = page.locator(".agents-workspace");
+  await expect(lightScroller).toBeVisible();
+  expect(await lightScroller.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
+  expect(await lightScroller.evaluate((element) => getComputedStyle(element).scrollbarWidth)).toBe("thin");
+  await lightScroller.evaluate((element) => { element.scrollTop = 160; });
+  await capture(page, "13-scrollbar-light.png");
+  await page.setViewportSize({ width: 1536, height: 1024 });
+
   // 04-mcp.png
   await page.getByRole("tab", { name: "MCP Manager" }).click();
   await page.waitForTimeout(200);
@@ -439,6 +449,12 @@ test("captures desktop and compact views with no console errors or horizontal ov
   await page.getByRole("tab", { name: "Agents", exact: true }).click();
   await page.waitForTimeout(150);
   await capture(page, "11-dark-agents.png");
+
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const darkScroller = page.locator(".agents-workspace");
+  expect(await darkScroller.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
+  await darkScroller.evaluate((element) => { element.scrollTop = 160; });
+  await capture(page, "14-scrollbar-dark.png");
 
   // Verify prefers-color-scheme: dark activates dark theme when no stored preference exists
   await page.evaluate(() => {
