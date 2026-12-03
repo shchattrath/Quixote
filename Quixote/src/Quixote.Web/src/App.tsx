@@ -229,6 +229,8 @@ export default function App() {
           <button
             type="button"
             className="theme-toggle"
+            data-testid="theme-toggle"
+            aria-pressed={theme === "dark"}
             aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
             title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
             onClick={toggleTheme}
@@ -263,20 +265,27 @@ export default function App() {
             : state.agents.map((agent) => (
               <button
                 className={`nav-item ${chatId === agent.id ? "active" : ""}`}
+                data-testid={`agent-row:${agent.id}`}
                 style={{ "--accent": accent(agent.id) } as CSSProperties}
                 key={agent.id}
+                aria-label={`Open chat with ${agent.name}, ${agent.runtimeState || "Idle"}`}
                 onClick={() => { setChatId(agent.id); setProfileId(agent.id); setTab("room"); }}
               >
                 <Avatar agent={agent} size={22} />
                 <span className="ellipsis grow">{agent.name}</span>
                 {pendingCount(agent) > 0 && <span className="perm-badge">!{pendingCount(agent)}</span>}
-                <i className={`status-dot ${statusDotClass(agent.runtimeState ?? undefined)}`} title={agent.runtimeState || "Idle"} />
+                <i
+                  className={`status-dot ${statusDotClass(agent.runtimeState ?? undefined)}`}
+                  data-testid={`agent-status:${agent.id}`}
+                  title={agent.runtimeState || "Idle"}
+                  aria-label={`${agent.name}: ${agent.runtimeState || "Idle"}`}
+                />
               </button>
             ))}
         </div>
         <div className="engine-control">
           <span className="field-micro">Agent engine</span>
-          <span className={`live ${state.isAvailable ? "on" : ""}`}>
+          <span className={`live ${state.isAvailable ? "on" : ""}`} data-testid="engine-status" data-state={state.isAvailable ? "available" : "unavailable"}>
             <i className="dot" />
             <span>{state.isAvailable ? "Embedded · Connected" : state.error ? "Unavailable" : "Starting"}</span>
           </span>
@@ -285,7 +294,7 @@ export default function App() {
       </nav>
 
       <main className="view-col">
-        {error && <div className="global-error" role="alert">{error}<button onClick={() => setError("")}>Dismiss</button></div>}
+        {error && <div className="global-error" data-testid="global-error" role="alert">{error}<button onClick={() => setError("")}>Dismiss</button></div>}
         <div className="view" key={chatId || tab}>
           {chatId && chatAgent
             ? <DirectChat
@@ -379,7 +388,7 @@ function RoomView(props: {
       <div className="rail-title">Agents</div>
       {props.state.agents.map((agent) => {
         const active = activeDeliveryFor(agent.id, props.messages, props.states);
-        return <div className="roster-item" style={{ "--accent": accent(agent.id) } as CSSProperties} key={agent.id}>
+        return <div className="roster-item" data-testid={`room-agent-row:${agent.id}`} style={{ "--accent": accent(agent.id) } as CSSProperties} key={agent.id}>
           <Avatar agent={agent} size={36} />
           <div className="roster-main">
             <div className="roster-name"><b>@{agent.name}</b><StatusPill agent={agent} available={props.state.isAvailable} hasLifecycle={props.hasCapability("AgentLifecycle")} /></div>
@@ -413,18 +422,18 @@ function RoomView(props: {
         </form>
       </section>}
       {!props.state.isAvailable && <div className="engine-notice" role="status"><b>Room offline.</b> Reconnect the active engine to send or receive messages.</div>}
-      <div className="timeline" ref={list}>
+      <div className="timeline" data-testid="message-list" ref={list}>
         {!props.messages.length && <div className="empty">Quiet in here. Say hi to your agents below.</div>}
         {props.messages.map((message) => <RoomMessage key={message.id} message={message} agents={props.state.agents} states={props.states} />)}
         {activeAgents.map((agent) => <TypingIndicator key={agent.id} agent={agent} />)}
       </div>
-      <footer className="composer">
-        <select className="input target" aria-label="Send to" value={props.target} onChange={(event) => props.setTarget(event.target.value)}>
+      <footer className="composer" data-testid="room-composer">
+        <select className="input target" data-testid="room-target" aria-label="Send to" value={props.target} onChange={(event) => props.setTarget(event.target.value)}>
           <option value="everyone">Everyone</option>
           {props.state.agents.map((agent) => <option key={agent.id} value={agent.id} disabled={agentStatus(agent, props.state.isAvailable, props.hasCapability("AgentLifecycle")) === "offline"}>@{agent.name}{agentStatus(agent, props.state.isAvailable, props.hasCapability("AgentLifecycle")) === "offline" ? " (offline)" : ""}</option>)}
         </select>
-        <textarea className="input grow" rows={2} value={props.draft} onChange={(event) => props.setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); props.send(); } }} placeholder="Message the room… Enter to send, Shift+Enter for a new line" />
-        <button className="btn primary" disabled={props.busy || !props.draft.trim() || !props.state.agents.some((agent) => agentStatus(agent, props.state.isAvailable, props.hasCapability("AgentLifecycle")) !== "offline")} onClick={props.send}>Send</button>
+        <textarea className="input grow" data-testid="room-message-input" aria-label="Room message" rows={2} value={props.draft} onChange={(event) => props.setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); props.send(); } }} placeholder="Message the room… Enter to send, Shift+Enter for a new line" />
+        <button className="btn primary" data-testid="room-send" disabled={props.busy || !props.draft.trim() || !props.state.agents.some((agent) => agentStatus(agent, props.state.isAvailable, props.hasCapability("AgentLifecycle")) !== "offline")} onClick={props.send}>Send</button>
       </footer>
     </section>
   </div>;
@@ -454,7 +463,7 @@ function DirectChat(props: {
       </div>
     </header>
     {!props.available && <div className="engine-notice" role="status"><b>Agent offline.</b> Reconnect the active engine to continue this conversation.</div>}
-    <div className="chat-thread">
+    <div className="chat-thread" data-testid={`agent-chat:${props.agent.id}`}>
       {!props.messages.length && <div className="empty">Session ready. Say hello below.</div>}
       {props.messages.map((message) => <RoomMessage key={message.id} message={message} agents={[props.agent]} states={props.states} />)}
       {isDeliveryActive(active) && <TypingIndicator agent={props.agent} />}
@@ -469,7 +478,7 @@ function DirectChat(props: {
       </section>)}
     </div>
     <footer className="composer">
-      <textarea className="input grow" rows={2} value={props.draft} onChange={(event) => props.setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); props.send(); } }} placeholder={`Message @${props.agent.name}…`} />
+      <textarea className="input grow" aria-label={`Message ${props.agent.name}`} rows={2} value={props.draft} onChange={(event) => props.setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); props.send(); } }} placeholder={`Message @${props.agent.name}…`} />
       <button className="btn primary" disabled={props.busy || !props.draft.trim() || !props.available} onClick={props.send}>Send</button>
     </footer>
   </div>;
@@ -907,11 +916,28 @@ function RoomMessage({ message, agents, states }: { message: Message; agents: Ag
       : [];
   });
   return <>
-    <article className="bubble user" aria-label={`Message to ${message.agentId === "room" ? "the room" : agent?.name ?? message.agentId}`}>
+    <article
+      className="bubble user"
+      data-testid={`message:user:${message.id}`}
+      data-message-id={message.id}
+      data-message-kind="user"
+      data-delivery-state={message.deliveries.map((receipt) => states.get(receipt.id)?.status ?? receipt.status).join(",")}
+      aria-label={`Message to ${message.agentId === "room" ? "the room" : agent?.name ?? message.agentId}`}
+    >
       <div className="bubble-text">{message.text}</div>
       <div className="bubble-time">You{message.agentId === "room" ? " · Everyone" : ""} · {time}</div>
     </article>
-    {replies.map((reply, index) => <article className="bubble agent room-message" key={`${message.id}-${index}`} style={{ "--accent": accent(reply.agent?.id ?? message.agentId) } as CSSProperties} aria-label={`Reply from ${reply.agent?.name ?? "agent"}`}>
+    {replies.map((reply, index) => <article
+      className="bubble agent room-message"
+      key={`${message.id}-${index}`}
+      data-testid={`message:agent:${message.id}:${reply.agent?.id ?? index}`}
+      data-message-id={message.id}
+      data-message-kind="agent"
+      data-agent-id={reply.agent?.id ?? ""}
+      data-delivery-state="Completed"
+      style={{ "--accent": accent(reply.agent?.id ?? message.agentId) } as CSSProperties}
+      aria-label={`Reply from ${reply.agent?.name ?? "agent"}`}
+    >
       <Avatar agent={reply.agent} size={32} />
       <div className="bubble-main">
         <div className="message-author">{reply.agent?.name ?? "Agent"}<span>Completed</span></div>
@@ -920,7 +946,7 @@ function RoomMessage({ message, agents, states }: { message: Message; agents: Ag
       </div>
     </article>)}
     {deliveries.map((delivery) => "error" in delivery && delivery.error
-      ? <div className="banner error" key={delivery.id}>{delivery.error}</div>
+      ? <div className="banner error" data-testid={`delivery-error:${delivery.id}`} role="alert" key={delivery.id}>{delivery.error}</div>
       : null)}
   </>;
 }
@@ -931,7 +957,7 @@ function Avatar({ agent, size }: { agent?: Agent; size: number }) {
 }
 function StatusPill({ agent, available, hasLifecycle = true }: { agent: Agent; available: boolean; hasLifecycle?: boolean }) {
   const status = agentStatus(agent, available, hasLifecycle);
-  return <span className={`pill status ${status}`}><i className="dot" />{status}</span>;
+  return <span className={`pill status ${status}`} data-testid={`agent-status-pill:${agent.id}`}><i className="dot" />{status}</span>;
 }
 function McpStatusPill({ server }: { server: McpServer }) {
   const state = server.connectionState?.toLowerCase() || (server.enabled ? "configured" : "disabled");
@@ -967,7 +993,7 @@ function isTerminal(status: string) {
   return ["Completed", "Failed", "Interrupted", "Cancelled"].includes(status);
 }
 function TypingIndicator({ agent }: { agent: Agent }) {
-  return <div className="typing-indicator" aria-live="polite" aria-label={`${agent.name} is working`}>
+  return <div className="typing-indicator" data-testid={`typing-indicator:${agent.id}`} data-agent-id={agent.id} data-delivery-state="active" aria-live="polite" aria-label={`${agent.name} is working`}>
     <Avatar agent={agent} size={28} />
     <span>{agent.name} is working</span>
     <span className="typing-dots" aria-hidden="true"><i /><i /><i /></span>
