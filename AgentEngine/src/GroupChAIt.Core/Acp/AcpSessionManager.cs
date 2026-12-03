@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text;
 using System.Threading.Channels;
 using GroupChAIt.Core.Connections;
@@ -23,20 +22,21 @@ public sealed class AcpSessionException(string message, AcpErrorKind kind = AcpE
 public sealed class AcpSessionManager(
   IProfileRepository profiles,
   CopilotConnectionConfigWriter configWriter,
-  string? copilotPath = null) : IAsyncDisposable, IAcpWakeTarget
+  string? copilotPath = null,
+  IAcpSessionRunnerFactory? runnerFactory = null) : IAsyncDisposable, IAcpWakeTarget
 {
   public const int MaxPromptBytes = 16 * 1024;
   public const int MaxMessages = 200;
   private const int MaxMessageChars = 100_000;
   private const int MaxQueuedPrompts = 20;
-  private const int MaxStderrChars = 2000;
   private static readonly TimeSpan ChangeThrottle = TimeSpan.FromMilliseconds(100);
   private static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(60);
   private static readonly TimeSpan ExitGrace = TimeSpan.FromSeconds(2);
 
   private readonly object _gate = new();
   private readonly Dictionary<string, AcpSession> _sessions = new(StringComparer.Ordinal);
-  private readonly ChildProcessJob _job = new();
+  private readonly IAcpSessionRunnerFactory _runnerFactory =
+    runnerFactory ?? new CopilotAcpSessionRunnerFactory(configWriter, copilotPath);
   private volatile bool _disposed;
 
   // Raised with the profile id whose session changed.
@@ -85,8 +85,6 @@ public sealed class AcpSessionManager(
         "The MCP config for this profile is missing. Regenerate the connection config and try again.");
     }
 
-    var executable = copilotPath ?? ResolveCopilot() ??
-      throw new AcpSessionException("The copilot CLI was not found on PATH.");
     var session = new AcpSession(
       profileId,
       Path.GetFullPath(cwd),
@@ -117,17 +115,11 @@ public sealed class AcpSessionManager(
         cancellationToken,
         session.Stop.Token);
       timeout.CancelAfter(StartTimeout);
-      await LaunchAsync(session, executable, configPath, permissionMode, timeout.Token)
+      await LaunchAsync(session, configPath, permissionMode, timeout.Token)
         .ConfigureAwait(false);
     }
     catch (Exception error) when (error is not OutOfMemoryException)
     {
-      string stderr;
-      lock (session)
-      {
-        stderr = session.StderrTail.ToString().Trim();
-      }
-
       var stopRequested = session.Stop.IsCancellationRequested;
       await TerminateAsync(session).ConfigureAwait(false);
       if (stopRequested)
@@ -139,8 +131,7 @@ public sealed class AcpSessionManager(
       lock (session)
       {
         session.Status = "error";
-        session.Error = $"Failed to start Copilot ACP: {error.Message}" +
-          (stderr.Length > 0 ? $" ({stderr})" : "");
+        session.Error = $"Failed to start Copilot ACP: {error.Message}";
         session.UpdatedAt = DateTimeOffset.UtcNow;
       }
 
@@ -245,7 +236,7 @@ public sealed class AcpSessionManager(
 
     lock (session)
     {
-      if (session.Status != "ready" || session.Client is null || session.SessionId is null ||
+      if (session.Status != "ready" || session.Runner is null || session.SessionId is null ||
         session.PendingWake || !session.Prompts.Writer.TryWrite(new QueuedPrompt(prompt, true)))
       {
         return false;
@@ -334,7 +325,8 @@ public sealed class AcpSessionManager(
 
     try
     {
-      await session.Client!.CancelAsync(session.SessionId!).ConfigureAwait(false);
+      await session.Runner!.CancelAsync(cancellationToken: CancellationToken.None)
+        .ConfigureAwait(false);
     }
     catch (Exception error) when (error is IOException or ObjectDisposedException)
     {
@@ -441,81 +433,35 @@ public sealed class AcpSessionManager(
       session.Dispose();
     }
 
-    _job.Dispose();
   }
 
   private async Task LaunchAsync(
     AcpSession session,
-    string executable,
     string configPath,
     AgentPermissionMode permissionMode,
     CancellationToken ct)
   {
-    var info = new ProcessStartInfo(executable)
-    {
-      RedirectStandardInput = true,
-      RedirectStandardOutput = true,
-      RedirectStandardError = true,
-      UseShellExecute = false,
-      CreateNoWindow = true,
-      WorkingDirectory = session.Cwd,
-      StandardInputEncoding = new UTF8Encoding(false),
-      StandardOutputEncoding = Encoding.UTF8,
-      StandardErrorEncoding = Encoding.UTF8
-    };
-    foreach (var arg in new[] { "--acp", "--stdio", "--additional-mcp-config", "@" + configPath })
-    {
-      info.ArgumentList.Add(arg);
-    }
-
-    foreach (var arg in configWriter.GetPermissionArgs(permissionMode))
-    {
-      info.ArgumentList.Add(arg);
-    }
-
-    Process process;
+    var runner = _runnerFactory.Create(new AcpSessionLaunch(
+      session.ProfileId,
+      session.Cwd,
+      configPath,
+      permissionMode,
+      text => OnChunk(session, text),
+      tool => OnTool(session, tool),
+      type => OnSessionEvent(session, type),
+      (request, token) => OnPermissionAsync(session, request, token),
+      _ => OnClosed(session)));
+    session.Runner = runner;
     try
     {
-      process = Process.Start(info) ??
-        throw new InvalidOperationException("The copilot process did not start.");
+      session.SessionId = await runner.StartAsync(ct).ConfigureAwait(false);
     }
-    catch (System.ComponentModel.Win32Exception error)
+    catch
     {
-      throw new InvalidOperationException($"Could not launch copilot: {error.Message}", error);
+      session.Runner = null;
+      await runner.DisposeAsync().ConfigureAwait(false);
+      throw;
     }
-
-    session.Process = process;
-    _job.TryAssign(process);
-    process.ErrorDataReceived += (_, args) =>
-    {
-      if (args.Data is null)
-      {
-        return;
-      }
-
-      lock (session)
-      {
-        session.StderrTail.AppendLine(args.Data);
-        if (session.StderrTail.Length > MaxStderrChars)
-        {
-          session.StderrTail.Remove(0, session.StderrTail.Length - MaxStderrChars);
-        }
-      }
-    };
-    process.BeginErrorReadLine();
-
-    var client = new AcpClient(process.StandardOutput, process.StandardInput)
-    {
-      MessageChunk = text => OnChunk(session, text),
-      ToolCall = tool => OnTool(session, tool),
-      SessionEvent = type => OnSessionEvent(session, type),
-      PermissionRequested = (request, token) => OnPermissionAsync(session, request, token),
-      Closed = _ => OnClosed(session)
-    };
-    session.Client = client;
-    client.Start();
-    await client.InitializeAsync(cancellationToken: ct).ConfigureAwait(false);
-    session.SessionId = await client.NewSessionAsync(session.Cwd, ct).ConfigureAwait(false);
   }
 
   private async Task RunPromptsAsync(AcpSession session)
@@ -534,11 +480,19 @@ public sealed class AcpSessionManager(
         RaiseChanged(session);
         try
         {
-          await session.Client!.PromptAsync(session.SessionId!, prompt.Text, ct).ConfigureAwait(false);
+          await session.Runner!.PromptAsync(prompt.Text, ct).ConfigureAwait(false);
         }
-        catch (AcpRpcException error)
+        catch (Exception error) when (error is AcpRpcException or AcpReplayException)
         {
           AddMessage(session, "system", $"Error: {error.Message}");
+          if (error is AcpReplayException)
+          {
+            lock (session)
+            {
+              session.Status = "error";
+              session.Error = error.Message;
+            }
+          }
         }
         finally
         {
@@ -703,11 +657,8 @@ public sealed class AcpSessionManager(
         return;
       }
 
-      var tail = session.StderrTail.ToString().Trim();
       session.Status = "stopped";
-      session.Error = tail.Length > 0
-        ? $"Copilot ACP process exited. {tail}"
-        : "Copilot ACP process exited.";
+      session.Error = "Copilot ACP process exited.";
       session.PromptActive = false;
       session.EventWorking = false;
       session.UpdatedAt = DateTimeOffset.UtcNow;
@@ -751,40 +702,11 @@ public sealed class AcpSessionManager(
       session.EventWorking = false;
     }
 
-    var client = session.Client;
-    if (client is not null)
+    var runner = session.Runner;
+    if (runner is not null)
     {
-      await client.DisposeAsync().ConfigureAwait(false);
-    }
-
-    var process = session.Process;
-    if (process is not null)
-    {
-      try
-      {
-        if (!process.HasExited)
-        {
-          using var grace = new CancellationTokenSource(ExitGrace);
-          try
-          {
-            await process.WaitForExitAsync(grace.Token).ConfigureAwait(false);
-          }
-          catch (OperationCanceledException)
-          {
-            process.Kill(entireProcessTree: true);
-            await process.WaitForExitAsync().WaitAsync(ExitGrace).ConfigureAwait(false);
-          }
-        }
-      }
-      catch (Exception error) when (
-        error is InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception)
-      {
-      }
-      finally
-      {
-        process.Dispose();
-        session.Process = null;
-      }
+      await runner.DisposeAsync().ConfigureAwait(false);
+      session.Runner = null;
     }
 
     if (session.PromptLoop is { } loop)
@@ -809,7 +731,7 @@ public sealed class AcpSessionManager(
 
     lock (session)
     {
-      if (session.Status != "ready" || session.Client is null || session.SessionId is null)
+      if (session.Status != "ready" || session.Runner is null || session.SessionId is null)
       {
         throw new AcpSessionException("The ACP session for this profile is not running.");
       }
@@ -965,31 +887,6 @@ public sealed class AcpSessionManager(
       TaskScheduler.Default);
   }
 
-  private static string? ResolveCopilot()
-  {
-    var directories = (Environment.GetEnvironmentVariable("PATH") ?? "")
-      .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-    foreach (var name in new[] { "copilot.exe", "copilot.cmd", "copilot.bat", "copilot" })
-    {
-      foreach (var directory in directories)
-      {
-        try
-        {
-          var candidate = Path.Combine(directory, name);
-          if (File.Exists(candidate))
-          {
-            return candidate;
-          }
-        }
-        catch (ArgumentException)
-        {
-        }
-      }
-    }
-
-    return null;
-  }
-
   private sealed record PendingPermission(
     AcpPendingPermission Info,
     TaskCompletionSource<string?> Completion);
@@ -1022,9 +919,7 @@ public sealed class AcpSessionManager(
     public object ThrottleGate { get; } = new();
     public DateTime LastChange { get; set; } = DateTime.MinValue;
     public bool ChangePending { get; set; }
-    public StringBuilder StderrTail { get; } = new();
-    public Process? Process { get; set; }
-    public AcpClient? Client { get; set; }
+    public IAcpSessionRunner? Runner { get; set; }
     public Task? PromptLoop { get; set; }
     public CancellationTokenSource Stop { get; } = new();
 
