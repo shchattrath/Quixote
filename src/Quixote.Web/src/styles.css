@@ -133,6 +133,33 @@
 
 * {
   box-sizing: border-box;
+  scrollbar-color: var(--faint) var(--rail);
+  scrollbar-width: thin;
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-track {
+  background: var(--rail);
+}
+
+*::-webkit-scrollbar-thumb {
+  border: 2px solid var(--rail);
+  border-radius: 999px;
+  background: var(--faint);
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+*::-webkit-scrollbar-thumb:hover,
+*::-webkit-scrollbar-thumb:active {
+  background: var(--muted);
+}
+
+*::-webkit-scrollbar-corner {
+  background: var(--rail);
 }
 
 html,
