@@ -432,3 +432,59 @@ test("captures desktop and compact views with no console errors or horizontal ov
 
   expect(errors).toEqual([]);
 });
+
+test("exposes the semantic UI contract through roles, test IDs, and keyboard behavior", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+
+  const mocks = await installApiMocks(page);
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto("/");
+  await waitForFonts(page);
+
+  await expect(page.getByRole("navigation", { name: "Primary" })).toBeVisible();
+  await expect(page.getByRole("main")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open chat with Quixote, Running" })).toBeVisible();
+  await expect(page.getByTestId("agent-row:agent-quixote")).toBeVisible();
+  await expect(page.getByTestId("agent-status:agent-quixote")).toHaveAttribute("aria-label", "Quixote: Running");
+  await expect(page.getByTestId("engine-status")).toHaveAttribute("data-state", "available");
+
+  const composer = page.getByTestId("room-composer");
+  const input = page.getByRole("textbox", { name: "Room message" });
+  await expect(composer).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Send to" })).toBeVisible();
+  await expect(page.getByTestId("room-send")).toBeVisible();
+
+  await input.focus();
+  await input.press("k");
+  await input.press("Shift+Enter");
+  await input.type("keyboard path");
+  await expect(input).toHaveValue("k\nkeyboard path");
+  await input.press("Enter");
+  await expect.poll(() => mocks.roomSendRequests.length).toBe(1);
+
+  await page.getByRole("button", { name: "Open chat with Quixote, Running" }).click();
+  await expect(page.getByTestId("agent-chat:agent-quixote")).toBeVisible();
+  await expect(page.getByTestId("typing-indicator:agent-quixote")).toHaveCount(0);
+  await expect(page.getByTestId("global-error")).toHaveCount(0);
+
+  const mainSnapshot = await page.getByRole("main").ariaSnapshot();
+  fs.writeFileSync(path.join(OUT_DIR, "ui-contract-accessibility.txt"), mainSnapshot);
+
+  mocks.setState(MOCK_ACTIVE_STATE);
+  await page.reload();
+  await page.getByRole("button", { name: "Open chat with Quixote, Running" }).click();
+  await expect(page.getByTestId("typing-indicator:agent-quixote")).toBeVisible();
+  await expect(page.getByLabel("Quixote is working")).toHaveAttribute("aria-live", "polite");
+
+  const theme = page.getByTestId("theme-toggle");
+  const wasDark = await theme.getAttribute("aria-pressed") === "true";
+  await theme.focus();
+  await theme.press("Enter");
+  await expect(theme).toHaveAttribute("aria-pressed", wasDark ? "false" : "true");
+
+  expect(errors).toEqual([]);
+});
