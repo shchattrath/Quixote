@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "runId": "example-run-001",
+  "build": "example-commit",
+  "startedAt": "2026-01-01T00:00:00+00:00",
+  "completedAt": "2026-01-01T00:00:02+00:00",
+  "scenario": {
+    "id": "send-message-and-verify-reply",
+    "title": "Send message and verify reply",
+    "tier": "Headless",
+    "executionMode": "Deterministic"
+  },
+  "status": "Passed",
+  "durationMs": 2000,
+  "capabilities": {
+    "required": [
+      "Messaging",
+      "DeliveryTracking",
+      "LiveEvents"
+    ],
+    "actual": [
+      "Messaging",
+      "DeliveryTracking",
+      "LiveEvents"
+    ],
+    "skipped": []
+  },
+  "steps": [
+    {
+      "name": "send-message",
+      "status": "Passed",
+      "startedAt": "2026-01-01T00:00:00.250+00:00",
+      "durationMs": 100
+    },
+    {
+      "name": "verify-reply",
+      "status": "Passed",
+      "startedAt": "2026-01-01T00:00:00.500+00:00",
+      "durationMs": 1200
+    }
+  ],
+  "events": [
+    {
+      "sequence": 1,
+      "source": "sse",
+      "kind": "delivery.completed",
+      "occurredAt": "2026-01-01T00:00:01.700+00:00",
+      "detail": "release-gate-reply"
+    }
+  ],
+  "artifacts": [
+    {
+      "kind": "host-log",
+      "relativePath": "artifacts/host.log",
+      "contentType": "text/plain"
+    }
+  ],
+  "errors": [],
+  "teardown": {
+    "succeeded": true,
+    "localHostStopped": true,
+    "agentEngineStopped": true,
+    "namedPipeClosed": true,
+    "lockFileReleased": true,
+    "tempDirectoryRemoved": true,
+    "tempDirectoryPreserved": false,
+    "childProcessesStopped": true,
+    "terminatedChildProcessCount": 0,
+    "leakedResources": [],
+    "errors": []
+  }
+}

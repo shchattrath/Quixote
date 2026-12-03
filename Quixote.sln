@@ -33,6 +33,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Quixote.Tests", "Quixote\te
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Quixote.Engines.GroupChAIt.Tests", "Quixote\tests\Quixote.Engines.GroupChAIt.Tests\Quixote.Engines.GroupChAIt.Tests.csproj", "{464523E6-0D57-4BFA-9E67-23B7630A2A8A}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Quixote.ProductTesting", "Quixote\tests\Quixote.ProductTesting\Quixote.ProductTesting.csproj", "{2AFED08C-8BCA-4011-9788-35D0B963B0AB}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -151,6 +153,18 @@ Global
 		{464523E6-0D57-4BFA-9E67-23B7630A2A8A}.Release|x64.Build.0 = Release|Any CPU
 		{464523E6-0D57-4BFA-9E67-23B7630A2A8A}.Release|x86.ActiveCfg = Release|Any CPU
 		{464523E6-0D57-4BFA-9E67-23B7630A2A8A}.Release|x86.Build.0 = Release|Any CPU
+		{2AFED08C-8BCA-4011-9788-35D0B963B0AB}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2AFED08C-8BCA-4011-9788-35D0B963B0AB}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2AFED08C-8BCA-4011-9788-35D0B963B0AB}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{2AFED08C-8BCA-4011-9788-35D0B963B0AB}.Debug|x64.Build.0 = Debug|Any CPU
+		{2AFED08C-8BCA-4011-9788-35D0B963B0AB}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{2AFED08C-8BCA-4011-9788-35D0B963B0AB}.Debug|x86.Build.0 = Debug|Any CPU
+		{2AFED08C-8BCA-4011-9788-35D0B963B0AB}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2AFED08C-8BCA-4011-9788-35D0B963B0AB}.Release|Any CPU.Build.0 = Release|Any CPU
+		{2AFED08C-8BCA-4011-9788-35D0B963B0AB}.Release|x64.ActiveCfg = Release|Any CPU
+		{2AFED08C-8BCA-4011-9788-35D0B963B0AB}.Release|x64.Build.0 = Release|Any CPU
+		{2AFED08C-8BCA-4011-9788-35D0B963B0AB}.Release|x86.ActiveCfg = Release|Any CPU
+		{2AFED08C-8BCA-4011-9788-35D0B963B0AB}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -169,5 +183,6 @@ Global
 		{0D45EF4A-55B6-BB8A-C17F-266F6E95C398} = {DBCB756D-4482-4FCF-A182-5CD5253824F9}
 		{8B56F061-58F7-4D0A-9046-EA067AF99AAB} = {0D45EF4A-55B6-BB8A-C17F-266F6E95C398}
 		{464523E6-0D57-4BFA-9E67-23B7630A2A8A} = {0D45EF4A-55B6-BB8A-C17F-266F6E95C398}
+		{2AFED08C-8BCA-4011-9788-35D0B963B0AB} = {0D45EF4A-55B6-BB8A-C17F-266F6E95C398}
 	EndGlobalSection
 EndGlobal
