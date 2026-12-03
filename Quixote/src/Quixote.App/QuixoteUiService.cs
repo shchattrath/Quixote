@@ -40,9 +40,12 @@ internal sealed class QuixoteUiService
     foreach (var agent in await engine.ListAgentsAsync(token))
     {
       seenIds.Add(agent.Id);
-      var pending = await engine.GetPendingAsync(agent.Id, token);
+      var detail = lifecycle.GetValueOrDefault(agent.Id);
+      var pending = detail is null || detail.RuntimeState == AgentRuntimeState.Running
+        ? await engine.GetPendingAsync(agent.Id, token)
+        : PendingAttention.Empty;
       var framing = _framing.Get(engine.EngineId, agent.Id);
-      roster.Add(AgentDto(agent, lifecycle.GetValueOrDefault(agent.Id), pending, framing));
+      roster.Add(AgentDto(agent, detail, pending, framing));
     }
     foreach (var detail in lifecycle.Values)
     {
@@ -109,16 +112,6 @@ internal sealed class QuixoteUiService
     await engine.DeleteMcpServerAsync(id, token);
     return new { deleted = true };
   }
-
-  public Task<MarketplaceCatalogDto> GetMarketplaceCatalogAsync(CancellationToken token) =>
-    Task.FromException<MarketplaceCatalogDto>(
-      new UnsupportedCapabilityException(
-        $"The {_engines.Active.EngineId} engine does not support Marketplace."));
-
-  public Task<ItemsDto<MarketplaceServerDto>> GetMarketplaceServersAsync(CancellationToken token) =>
-    Task.FromException<ItemsDto<MarketplaceServerDto>>(
-      new UnsupportedCapabilityException(
-        $"The {_engines.Active.EngineId} engine does not support Marketplace."));
 
   private static async Task<McpServerDto> UpsertMcpServerAsync(
     GroupChAItEngine engine,
@@ -280,19 +273,6 @@ internal sealed class QuixoteUiService
     RequireCapability<IAgentLifecycleEngine>(EngineCapabilities.AgentLifecycle)
       .StopAgentAsync(agentId, token);
 
-  public async Task SwitchEngineAsync(
-    string engineId,
-    string? groupChAItBaseUrl,
-    CancellationToken token)
-  {
-    var engine = _engines.Switch(engineId, groupChAItBaseUrl);
-    var status = await engine.GetStatusAsync(token);
-    if (status.IsAvailable)
-    {
-      await _framing.ApplyToEngineAsync(engine, token);
-    }
-  }
-
   public async Task<MessageRecord> SendAsync(string agentId, string text, CancellationToken token)
   {
     var engine = _engines.Active;
@@ -302,6 +282,34 @@ internal sealed class QuixoteUiService
       receipt.MessageId,
       engine.EngineId,
       agentId,
+      text,
+      DateTimeOffset.UtcNow,
+      receipt.Deliveries);
+    _messages[record.Id] = record;
+    TrimMessages();
+    return record;
+  }
+
+  public async Task<MessageRecord> SendRoomAsync(
+    IReadOnlyCollection<string> agentIds,
+    string text,
+    CancellationToken token)
+  {
+    var recipients = agentIds.Distinct(StringComparer.Ordinal).ToArray();
+    if (recipients.Length == 0)
+    {
+      throw new ArgumentException("At least one recipient is required.", nameof(agentIds));
+    }
+    var activeEngine = _engines.Active;
+    var room = RequireCapability<IRoomControlEngine>(EngineCapabilities.RoomControl);
+    var receipt = await room.SendRoomMessageAsync(
+      recipients,
+      AgentMessage.Create(text, _framing.Lead),
+      token);
+    var record = new MessageRecord(
+      receipt.MessageId,
+      activeEngine.EngineId,
+      "room",
       text,
       DateTimeOffset.UtcNow,
       receipt.Deliveries);
@@ -481,7 +489,7 @@ internal sealed class QuixoteUiService
         }
         try
         {
-          var delivery = await engine.GetDeliveryAsync(message.AgentId, receipt.Id, token);
+          var delivery = await engine.GetDeliveryAsync(receipt.RecipientAgentId, receipt.Id, token);
           _deliveryStates[receipt.Id] = delivery;
         }
         catch (EngineException error)
@@ -568,27 +576,6 @@ internal sealed record McpServerDto(
   string Transport,
   string Endpoint,
   int ArgumentCount,
-  bool Enabled,
-  IReadOnlyList<string> AgentIds,
-  string ConnectionState,
-  string? LastTestResult);
-
-internal sealed record MarketplaceListingDto(
-  string ListingId,
-  string Name,
-  string Description,
-  string Transport,
-  IReadOnlyList<string> RequiredFields,
-  string? InstalledServerId);
-
-internal sealed record MarketplaceCatalogDto(
-  IReadOnlyList<MarketplaceListingDto> Items,
-  string? NextCursor);
-
-internal sealed record MarketplaceServerDto(
-  string Id,
-  string Name,
-  string Transport,
   bool Enabled,
   IReadOnlyList<string> AgentIds,
   string ConnectionState,

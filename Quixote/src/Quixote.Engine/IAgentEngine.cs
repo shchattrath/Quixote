@@ -77,6 +77,11 @@ public interface IEngineEventStream
 /// </summary>
 public interface IRoomControlEngine
 {
+  Task<MessageReceipt> SendRoomMessageAsync(
+    IReadOnlyCollection<string> agentIds,
+    AgentMessage message,
+    CancellationToken cancellationToken = default);
+
   Task<RoomControlState> GetRoomControlStateAsync(CancellationToken cancellationToken = default);
 
   Task<RoomControlState> SetRoomPausedAsync(bool paused, CancellationToken cancellationToken = default);

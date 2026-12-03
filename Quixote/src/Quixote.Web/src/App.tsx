@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { Activity, MessageSquare, Moon, Plug, Sun, Users } from "lucide-react";
 import { api } from "./api";
-import type { Agent, AppState, DeliveryState, Framing, MarketplaceListing, MarketplaceServer, McpServer, McpServerConfig, Message, PendingPrompt } from "./types";
+import type { Agent, AppState, DeliveryState, Framing, McpServer, McpServerConfig, Message, PendingPrompt } from "./types";
 
 type Tab = "room" | "agents" | "mcp" | "health";
 type Theme = "light" | "dark";
@@ -43,7 +43,7 @@ function statusDotClass(status: string | undefined): string {
 }
 
 const EMPTY: AppState = {
-  engineId: "openbot",
+  engineId: "groupchait",
   capabilityNames: [],
   groupChAItBaseUrl: "http://127.0.0.1:5178",
   isAvailable: false,
@@ -73,7 +73,6 @@ export default function App() {
   const [eventStreamLive, setEventStreamLive] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [baseUrl, setBaseUrl] = useState(EMPTY.groupChAItBaseUrl);
   const [roomTarget, setRoomTarget] = useState("everyone");
   const [draft, setDraft] = useState("");
   const [notesOpen, setNotesOpen] = useState(false);
@@ -82,7 +81,6 @@ export default function App() {
   const [framing, setFraming] = useState<Framing>(EMPTY.lead.framing);
   const [leadFraming, setLeadFraming] = useState<Framing>(EMPTY.lead.framing);
   const leadDirty = useRef(false);
-  const baseUrlDirty = useRef(false);
 
   const selected = state.agents.find((agent) => agent.id === profileId) ?? state.agents[0];
   const chatAgent = state.agents.find((agent) => agent.id === chatId);
@@ -97,7 +95,6 @@ export default function App() {
       const next = await api.state();
       setState(next);
       if (!leadDirty.current) setLeadFraming(next.lead.framing);
-      if (!baseUrlDirty.current) setBaseUrl(next.groupChAItBaseUrl);
       setChatId((current) =>
         current && next.agents.some((agent) => agent.id === current) ? current : "");
       setProfileId((current) =>
@@ -173,31 +170,24 @@ export default function App() {
     }
   }
 
-  async function switchEngine(engineId: string) {
-    await run(async () => {
-      const next = await api.engine(engineId, baseUrl);
-      setState(next);
-      setChatId("");
-      setProfileId(next.agents[0]?.id ?? "");
-      setBaseUrl(next.groupChAItBaseUrl);
-      baseUrlDirty.current = false;
-    });
-  }
-
   async function sendMessage(agentId?: string) {
     const text = draft.trim();
     if (!text) return;
-    const targets = agentId
-      ? [agentId]
-      : roomTarget === "everyone"
-        ? state.agents.map((agent) => agent.id)
-        : roomTarget
-          ? [roomTarget]
-          : [];
-    if (!targets.length) return;
     setBusy(true);
     try {
-      for (const target of targets) await api.send(target, text);
+      if (agentId) {
+        await api.send(agentId, text);
+      } else if (roomTarget === "everyone") {
+        const recipients = state.agents
+          .filter((agent) => agentStatus(agent, state.isAvailable, hasCapability("AgentLifecycle")) !== "offline")
+          .map((agent) => agent.id);
+        if (!recipients.length) return;
+        await api.roomSend(recipients, text);
+      } else if (roomTarget) {
+        await api.send(roomTarget, text);
+      } else {
+        return;
+      }
       setDraft("");
       await refresh();
     } catch (cause) {
@@ -285,20 +275,10 @@ export default function App() {
             ))}
         </div>
         <div className="engine-control">
-          <label className="engine-label">
-            <span className="field-micro">Engine</span>
-            <select className="engine-select" value={state.engineId} disabled={busy} onChange={(event) => void switchEngine(event.target.value)}>
-              <option value="openbot">OpenBot</option>
-              <option value="groupchait">GroupChAIt</option>
-            </select>
-          </label>
-          {state.engineId === "groupchait" && <div className="engine-url">
-            <input className="input mono" aria-label="GroupChAIt base URL" value={baseUrl} onChange={(event) => { setBaseUrl(event.target.value); baseUrlDirty.current = true; }} />
-            <button className="btn small" onClick={() => void switchEngine("groupchait")}>Apply</button>
-          </div>}
+          <span className="field-micro">Agent engine</span>
           <span className={`live ${state.isAvailable ? "on" : ""}`}>
             <i className="dot" />
-            <span>{state.isAvailable ? `${state.engineId === "openbot" ? "OpenBot" : "GroupChAIt"} · Connected` : "Offline"}</span>
+            <span>{state.isAvailable ? "Embedded · Connected" : state.error ? "Unavailable" : "Starting"}</span>
           </span>
           {state.error && <p className="error-text small">{state.error}</p>}
         </div>
@@ -315,7 +295,7 @@ export default function App() {
                 draft={draft}
                 setDraft={setDraft}
                 busy={busy}
-                available={state.isAvailable}
+                available={state.isAvailable && agentStatus(chatAgent, state.isAvailable, hasCapability("AgentLifecycle")) !== "offline"}
                 hasCapability={hasCapability}
                 send={() => void sendMessage(chatAgent.id)}
                 clear={() => void run(() => api.clear(chatAgent.id))}
@@ -412,7 +392,7 @@ function RoomView(props: {
     </aside>
     <section className="room-main">
       <header className="topbar">
-        <div><h1>Room</h1><div className="muted small">{props.state.agents.filter((agent) => agentStatus(agent, props.state.isAvailable, props.hasCapability("AgentLifecycle")) !== "offline").length} agents available through {props.state.engineId}</div></div>
+        <div><h1>Room</h1><div className="muted small">{props.state.agents.filter((agent) => agentStatus(agent, props.state.isAvailable, props.hasCapability("AgentLifecycle")) !== "offline").length} agents available</div></div>
         <div className="row">
           {props.hasCapability("RoomControl") && props.state.roomControl && <button className={`pill action ${props.state.roomControl.isPaused ? "warn" : ""}`} onClick={() => void props.run(() => api.setRoomPaused(!props.state.roomControl!.isPaused))}>{props.state.roomControl.isPaused ? "▶ Resume Room" : "⏸ Pause Room"}</button>}
           <button className={`pill action ${props.notesOpen ? "on" : ""}`} onClick={() => props.setNotesOpen(!props.notesOpen)}>📌 Shared Notes <span className="count">{props.state.notes.length}</span></button>
@@ -441,10 +421,10 @@ function RoomView(props: {
       <footer className="composer">
         <select className="input target" aria-label="Send to" value={props.target} onChange={(event) => props.setTarget(event.target.value)}>
           <option value="everyone">Everyone</option>
-          {props.state.agents.map((agent) => <option key={agent.id} value={agent.id}>@{agent.name}</option>)}
+          {props.state.agents.map((agent) => <option key={agent.id} value={agent.id} disabled={agentStatus(agent, props.state.isAvailable, props.hasCapability("AgentLifecycle")) === "offline"}>@{agent.name}{agentStatus(agent, props.state.isAvailable, props.hasCapability("AgentLifecycle")) === "offline" ? " (offline)" : ""}</option>)}
         </select>
         <textarea className="input grow" rows={2} value={props.draft} onChange={(event) => props.setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); props.send(); } }} placeholder="Message the room… Enter to send, Shift+Enter for a new line" />
-        <button className="btn primary" disabled={props.busy || !props.draft.trim() || !props.state.agents.length || !props.state.isAvailable} onClick={props.send}>Send</button>
+        <button className="btn primary" disabled={props.busy || !props.draft.trim() || !props.state.agents.some((agent) => agentStatus(agent, props.state.isAvailable, props.hasCapability("AgentLifecycle")) !== "offline")} onClick={props.send}>Send</button>
       </footer>
     </section>
   </div>;
@@ -591,7 +571,7 @@ function AgentsView(props: {
       </div>
       <div className="agent-engine-note">
         <span className={`live ${props.state.isAvailable ? "on" : ""}`}><i className="dot" />{props.state.isAvailable ? "Engine connected" : "Engine offline"}</span>
-        <span>Runtime lifecycle is owned by {props.state.engineId}.</span>
+        <span>Runtime lifecycle is owned by the embedded AgentEngine.</span>
       </div>
     </aside>
     <section className="agents-workspace">
@@ -651,101 +631,6 @@ function AgentsView(props: {
   </div>;
 }
 
-function MarketplaceTab(props: {
-  state: AppState;
-  hasCapability: (name: string) => boolean;
-  run: (action: () => Promise<unknown>) => Promise<void>;
-  query: string;
-}) {
-  const supported = props.hasCapability("Marketplace")
-    || props.hasCapability("McpMarketplace");
-  const [catalog, setCatalog] = useState<MarketplaceListing[]>([]);
-  const [servers, setServers] = useState<MarketplaceServer[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [selectedAgentIds, setSelectedAgentIds] = useState<string[]>([]);
-
-  useEffect(() => {
-    if (!supported) return;
-    let current = true;
-    setLoading(true);
-    Promise.all([api.marketplaceCatalog(props.query), api.marketplaceServers()])
-      .then(([catalogResult, serversResult]) => {
-        if (!current) return;
-        setCatalog(catalogResult.items);
-        setServers(serversResult.items);
-      })
-      .catch(() => {
-        if (current) {
-          setCatalog([]);
-          setServers([]);
-        }
-      })
-      .finally(() => current && setLoading(false));
-    return () => { current = false; };
-  }, [supported, props.query, props.state.engineId]);
-
-  const toggleAgent = (id: string) => setSelectedAgentIds((current) =>
-    current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
-
-  if (!supported) {
-    return <div className="marketplace-unavailable">
-      <div className="marketplace-symbol">◇</div>
-      <h2>Marketplace is not available for {props.state.engineId} yet</h2>
-      <p>Quixote will show catalog and installed-server controls only after the active engine advertises a marketplace capability and a secret-safe bridge contract.</p>
-      <div className="capability-list">
-        <span className="pill soft">Catalog</span>
-        <span className="pill soft">Installed servers</span>
-        <span className="pill soft">Agent assignment</span>
-        <span className="pill soft">Connection test</span>
-        <span className="pill soft">OAuth stays in engine UI</span>
-      </div>
-    </div>;
-  }
-
-  return <>
-    <section className="marketplace-agents">
-      <span className="label">Assign to agents</span>
-      <div className="row wrap">
-        {props.state.agents.map((agent) => <button
-          className={`pill action ${selectedAgentIds.includes(agent.id) ? "on" : ""}`}
-          key={agent.id}
-          onClick={() => toggleAgent(agent.id)}
-        >@{agent.name}</button>)}
-      </div>
-    </section>
-    <div className="marketplace-grid">
-      <section className="marketplace-section">
-        <div className="section-heading"><h2>Discover</h2><span className="muted small">{loading ? "Loading…" : `${catalog.length} integrations`}</span></div>
-        <div className="listing-grid">
-          {catalog.map((listing) => <article className="listing-card" key={listing.listingId}>
-            <div className="listing-icon">{listing.name.slice(0, 1).toUpperCase()}</div>
-            <div><h2>{listing.name}</h2><p className="muted small">{listing.description}</p></div>
-            <div className="listing-meta"><span className="pill soft">{listing.transport}</span>{listing.requiredFields.map((field) => <span className="pill soft" key={field}>{field}</span>)}</div>
-            <button className="btn primary" disabled={Boolean(listing.installedServerId)} onClick={() => void props.run(() => api.installMarketplaceItem(listing.listingId, selectedAgentIds))}>{listing.installedServerId ? "Installed" : "Install"}</button>
-          </article>)}
-          {!loading && catalog.length === 0 && <div className="empty compact">No integrations match this search.</div>}
-        </div>
-      </section>
-      <section className="marketplace-section installed">
-        <div className="section-heading"><h2>Installed</h2><span className="muted small">{servers.length} servers</span></div>
-        {servers.map((server) => <article className="server-card" key={server.id}>
-          <div className="row between">
-            <div><b>{server.name}</b><div className="muted small">{server.transport} · {server.connectionState}</div></div>
-            <ConnectionPill enabled={server.enabled} />
-          </div>
-          {server.lastTestResult && <p className="muted small">{server.lastTestResult}</p>}
-          <div className="row wrap">
-            <button className="btn small" onClick={() => void props.run(() => api.testMarketplaceServer(server.id))}>Test</button>
-            <button className="btn small" onClick={() => void props.run(() => api.updateMarketplaceAssignment(server.id, !server.enabled, selectedAgentIds))}>{server.enabled ? "Update assignment" : "Enable"}</button>
-            <button className="btn small danger" onClick={() => void props.run(() => api.disableMarketplaceServer(server.id))}>Disable</button>
-          </div>
-        </article>)}
-        {!loading && servers.length === 0 && <div className="empty compact">No MCP servers installed.</div>}
-      </section>
-    </div>
-  </>;
-}
-
 function McpManager(props: {
   state: AppState;
   hasCapability: (name: string) => boolean;
@@ -753,17 +638,10 @@ function McpManager(props: {
 }) {
   const supported = props.hasCapability("McpManagement")
     || props.hasCapability("McpManager");
-  const marketplaceSupported = props.hasCapability("Marketplace")
-    || props.hasCapability("McpMarketplace");
-  const [subTab, setSubTab] = useState<"servers" | "marketplace">("servers");
   const [servers, setServers] = useState<McpServer[]>([]);
   const [loading, setLoading] = useState(false);
   const [editing, setEditing] = useState<McpServerConfig | null>(null);
   const [query, setQuery] = useState("");
-
-  useEffect(() => {
-    if (!marketplaceSupported && subTab === "marketplace") setSubTab("servers");
-  }, [marketplaceSupported, subTab]);
 
   async function reload() {
     if (!supported) return;
@@ -825,28 +703,21 @@ function McpManager(props: {
       <div className="mcp-toolbar">
         <input
           className="input marketplace-search"
-          placeholder={subTab === "marketplace" ? "Search marketplace…" : "Search MCP servers…"}
+          placeholder="Search MCP servers…"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          disabled={subTab === "marketplace" ? !marketplaceSupported : !supported}
+          disabled={!supported}
         />
-        {subTab === "servers" && <button className="btn primary" aria-expanded={Boolean(editing)} disabled={!supported} onClick={() => editing ? setEditing(null) : startNew()}>
+        <button className="btn primary" aria-expanded={Boolean(editing)} disabled={!supported} onClick={() => editing ? setEditing(null) : startNew()}>
           {editing ? "Close form" : "+ Add server"}
-        </button>}
+        </button>
       </div>
     </header>
-    <div className="mcp-subtabs" role="tablist" aria-label="MCP Manager views">
-      <button role="tab" aria-selected={subTab === "servers"} className={`subtab ${subTab === "servers" ? "active" : ""}`} onClick={() => setSubTab("servers")}>MCP Servers</button>
-      {marketplaceSupported && <button role="tab" aria-selected={subTab === "marketplace"} className={`subtab ${subTab === "marketplace" ? "active" : ""}`} onClick={() => setSubTab("marketplace")}>Marketplace</button>}
-      {!marketplaceSupported && <span className="subtab-note">Marketplace requires the OpenBot engine.</span>}
-    </div>
-    {subTab === "marketplace" ? (
-      <MarketplaceTab state={props.state} hasCapability={props.hasCapability} run={props.run} query={query} />
-    ) : !supported ? (
+    {!supported ? (
       <div className="marketplace-unavailable">
         <div className="marketplace-symbol">M</div>
-        <h2>MCP management is not advertised by {props.state.engineId} yet</h2>
-        <p>The UI is ready for cataloging MCP servers, descriptions, logos, assignments, enable/disable, and connection tests. The active engine must expose `McpManagement` next.</p>
+        <h2>MCP management is unavailable</h2>
+        <p>The embedded AgentEngine has not exposed MCP management yet.</p>
       </div>
     ) : <div className={`mcp-layout ${editing ? "editing" : ""}`}>
       <section className="mcp-list">
@@ -927,7 +798,7 @@ function McpManager(props: {
               })}
             >@{agent.name}</button>)}
           </div>
-          <p className="muted small">Do not enter tokens, keys, passwords, headers, or environment secrets here. Credential setup stays in {props.state.engineId}&apos;s secure MCP setup flow.</p>
+          <p className="muted small">Do not enter tokens, keys, passwords, headers, or environment secrets here. Credential setup stays in the AgentEngine&apos;s secure MCP flow.</p>
           <div className="row wrap"><button className="btn primary" disabled={!editing.name.trim() || !editing.endpoint.trim()} onClick={save}>{editing.id ? "Save" : "Add server"}</button><button className="btn" onClick={() => setEditing(null)}>Cancel</button></div>
       </aside>}
     </div>}
@@ -953,11 +824,9 @@ function HealthView({ state }: { state: AppState }) {
   const [serverCount, setServerCount] = useState<number | null>(null);
   const [serverError, setServerError] = useState("");
   const mcpSupported = state.capabilityNames.includes("McpManagement") || state.capabilityNames.includes("McpManager");
-  const marketplaceSupported = state.capabilityNames.includes("Marketplace") || state.capabilityNames.includes("McpMarketplace");
   const hasLifecycle = state.capabilityNames.includes("AgentLifecycle");
-  const canCountServers = mcpSupported || marketplaceSupported;
   useEffect(() => {
-    if (!canCountServers || !state.isAvailable) {
+    if (!mcpSupported || !state.isAvailable) {
       setServerCount(null);
       setServerError("");
       return;
@@ -965,8 +834,7 @@ function HealthView({ state }: { state: AppState }) {
     let current = true;
     setServerCount(null);
     setServerError("");
-    const request = mcpSupported ? api.mcpServers() : api.marketplaceServers();
-    request
+    api.mcpServers()
       .then((result) => current && setServerCount(result.items.length))
       .catch((cause) => {
         if (!current) return;
@@ -974,7 +842,7 @@ function HealthView({ state }: { state: AppState }) {
         setServerError(cause instanceof Error ? cause.message : String(cause));
       });
     return () => { current = false; };
-  }, [canCountServers, mcpSupported, state.isAvailable, state.engineId]);
+  }, [mcpSupported, state.isAvailable, state.engineId]);
   const availableAgents = state.agents.filter((agent) => agentStatus(agent, state.isAvailable, hasLifecycle) !== "offline").length;
   const diagnostics = [
     state.error ? { tone: "danger", title: "Engine error", detail: state.error } : null,
@@ -990,13 +858,13 @@ function HealthView({ state }: { state: AppState }) {
     <main className="health-content">
       <section className="card health-summary">
         <div className="health-engine">
-          <span className="label">Active engine</span>
-          <h2>{state.engineId === "openbot" ? "OpenBot" : "GroupChAIt"}</h2>
-          <code className="mono breakable">{state.engineId === "groupchait" ? state.groupChAItBaseUrl : "Local bridge discovery"}</code>
+          <span className="label">Agent engine</span>
+          <h2>Embedded AgentEngine</h2>
+          <code className="mono breakable">In-process · no external engine process</code>
         </div>
         <div className="health-stat-grid">
           <div><span>Agents</span><b>{availableAgents}<small> / {state.agents.length}</small></b></div>
-          <div><span>MCP servers</span><b>{canCountServers ? (serverError ? "—" : serverCount ?? "…") : "—"}</b></div>
+          <div><span>MCP servers</span><b>{mcpSupported ? (serverError ? "—" : serverCount ?? "…") : "—"}</b></div>
           <div><span>Pending</span><b>{state.agents.reduce((sum, agent) => sum + pendingCount(agent), 0)}</b></div>
           <div><span>Retained messages</span><b>{state.messages.length}</b></div>
         </div>
@@ -1031,18 +899,23 @@ function HealthView({ state }: { state: AppState }) {
 function RoomMessage({ message, agents, states }: { message: Message; agents: Agent[]; states: Map<string, DeliveryState> }) {
   const agent = agents.find((item) => item.id === message.agentId);
   const deliveries = message.deliveries.map((receipt) => states.get(receipt.id) ?? receipt);
-  const answers = deliveries.flatMap((delivery) => "answer" in delivery && delivery.answer ? [delivery.answer] : []);
   const time = new Date(message.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const replies = message.deliveries.flatMap((receipt) => {
+    const delivery = states.get(receipt.id);
+    return delivery?.answer
+      ? [{ agent: agents.find((item) => item.id === receipt.recipientAgentId), answer: delivery.answer }]
+      : [];
+  });
   return <>
-    <article className="bubble user" aria-label={`Message to ${agent?.name ?? message.agentId}`}>
+    <article className="bubble user" aria-label={`Message to ${message.agentId === "room" ? "the room" : agent?.name ?? message.agentId}`}>
       <div className="bubble-text">{message.text}</div>
-      <div className="bubble-time">You · {time}</div>
+      <div className="bubble-time">You{message.agentId === "room" ? " · Everyone" : ""} · {time}</div>
     </article>
-    {answers.map((answer, index) => <article className="bubble agent room-message" key={`${message.id}-${index}`} style={{ "--accent": accent(message.agentId) } as CSSProperties} aria-label={`Reply from ${agent?.name ?? message.agentId}`}>
-      <Avatar agent={agent} size={32} />
+    {replies.map((reply, index) => <article className="bubble agent room-message" key={`${message.id}-${index}`} style={{ "--accent": accent(reply.agent?.id ?? message.agentId) } as CSSProperties} aria-label={`Reply from ${reply.agent?.name ?? "agent"}`}>
+      <Avatar agent={reply.agent} size={32} />
       <div className="bubble-main">
-        <div className="message-author">{agent?.name ?? message.agentId}<span>Completed</span></div>
-        <div className="bubble-text">{answer}</div>
+        <div className="message-author">{reply.agent?.name ?? "Agent"}<span>Completed</span></div>
+        <div className="bubble-text">{reply.answer}</div>
         <div className="bubble-time">{time}</div>
       </div>
     </article>)}
@@ -1059,9 +932,6 @@ function Avatar({ agent, size }: { agent?: Agent; size: number }) {
 function StatusPill({ agent, available, hasLifecycle = true }: { agent: Agent; available: boolean; hasLifecycle?: boolean }) {
   const status = agentStatus(agent, available, hasLifecycle);
   return <span className={`pill status ${status}`}><i className="dot" />{status}</span>;
-}
-function ConnectionPill({ enabled }: { enabled: boolean }) {
-  return <span className={`pill status ${enabled ? "ready" : "offline"}`}><i className="dot" />{enabled ? "enabled" : "disabled"}</span>;
 }
 function McpStatusPill({ server }: { server: McpServer }) {
   const state = server.connectionState?.toLowerCase() || (server.enabled ? "configured" : "disabled");
@@ -1080,8 +950,10 @@ function pendingCount(agent: Agent) {
   return agent.pending.prompts.length + agent.pending.approvals.length + agent.pending.handoffs.length;
 }
 function activeDeliveryFor(agentId: string, messages: Message[], states: Map<string, DeliveryState>) {
-  for (const message of [...messages].reverse().filter((item) => item.agentId === agentId)) {
-    for (const receipt of message.deliveries) {
+  for (const message of [...messages].reverse().filter((item) =>
+    item.agentId === agentId ||
+    item.deliveries.some((receipt) => receipt.recipientAgentId === agentId))) {
+    for (const receipt of message.deliveries.filter((item) => item.recipientAgentId === agentId)) {
       const state = states.get(receipt.id);
       if (state && !isTerminal(state.status)) return state;
     }

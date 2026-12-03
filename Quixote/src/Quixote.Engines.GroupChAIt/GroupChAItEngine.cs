@@ -76,7 +76,24 @@ public sealed class GroupChAItEngine :
     CancellationToken cancellationToken = default)
   {
     ArgumentException.ThrowIfNullOrEmpty(agentId);
+    return await SendRoomMessageAsync([agentId], message, cancellationToken).ConfigureAwait(false);
+  }
+
+  public async Task<MessageReceipt> SendRoomMessageAsync(
+    IReadOnlyCollection<string> agentIds,
+    AgentMessage message,
+    CancellationToken cancellationToken = default)
+  {
+    ArgumentNullException.ThrowIfNull(agentIds);
     ArgumentNullException.ThrowIfNull(message);
+    var recipients = agentIds
+      .Where(id => !string.IsNullOrWhiteSpace(id))
+      .Distinct(StringComparer.Ordinal)
+      .ToArray();
+    if (recipients.Length == 0)
+    {
+      throw new ArgumentException("At least one target profile is required.", nameof(agentIds));
+    }
 
     var sent = await SendAsync<SendRoomResponse>(
       HttpMethod.Post,
@@ -84,16 +101,17 @@ public sealed class GroupChAItEngine :
       new SendRoomRequest(
         message.Text,
         message.ClientMessageId,
-        [agentId],
+        recipients,
         ToWire(message.Framing)),
       cancellationToken).ConfigureAwait(false);
     return new MessageReceipt(
       sent.EventId,
-      [new DeliveryReceipt(
-        sent.EventId,
-        agentId,
-        DeliveryStatus.Queued,
-        null)]);
+      recipients.Select((agentId, position) =>
+        new DeliveryReceipt(
+          DeliveryId(sent.EventId, agentId),
+          agentId,
+          DeliveryStatus.Queued,
+          position)).ToArray());
   }
 
   public async Task<DeliveryState> GetDeliveryAsync(
@@ -106,7 +124,7 @@ public sealed class GroupChAItEngine :
 
     var state = await SendAsync<DeliveryDto>(
       HttpMethod.Get,
-      "api/deliveries/" + Uri.EscapeDataString(deliveryId) +
+      "api/deliveries/" + Uri.EscapeDataString(RawDeliveryId(deliveryId)) +
         "?agentId=" + Uri.EscapeDataString(agentId),
       body: null,
       cancellationToken).ConfigureAwait(false);
@@ -122,12 +140,18 @@ public sealed class GroupChAItEngine :
     }
 
     return new DeliveryState(
-      state.Id,
+      deliveryId,
       status,
       null,
       null,
       state.Answer);
   }
+
+  private const string DeliverySeparator = "::";
+  private static string DeliveryId(string eventId, string agentId) =>
+    $"{eventId}{DeliverySeparator}{agentId}";
+  private static string RawDeliveryId(string deliveryId) =>
+    deliveryId.Split(DeliverySeparator, 2, StringSplitOptions.None)[0];
 
   public async Task<PendingAttention> GetPendingAsync(
     string agentId,

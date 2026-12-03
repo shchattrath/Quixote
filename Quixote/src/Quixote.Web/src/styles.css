@@ -396,20 +396,6 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
   border-top: 1px solid var(--line);
 }
 
-.engine-label { display: grid; gap: 6px; }
-
-.engine-select {
-  width: 100%;
-  padding: 7px 9px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--surface-strong) 80%, transparent);
-  font-size: 12px;
-}
-
-.engine-url { display: flex; gap: 5px; }
-.engine-url .input { min-width: 0; padding: 5px 7px; font-size: 10px; }
-
 .live {
   display: inline-flex;
   align-items: center;
@@ -1607,8 +1593,6 @@ select.input { width: auto; cursor: pointer; }
 
 @media (max-width: 1100px) {
   .shell { grid-template-columns: 224px minmax(0, 1fr); }
-  .engine-url { flex-direction: column; }
-  .engine-url .input, .engine-url .btn { width: 100%; }
   .room, .agents { grid-template-columns: 210px minmax(0, 1fr); }
   .roster { padding: 16px 10px; }
   .roster-item { padding: 10px; }
