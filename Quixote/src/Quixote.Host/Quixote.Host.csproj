@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Quixote.Host</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Quixote.Engine\Quixote.Engine.csproj" />
+    <ProjectReference Include="..\Quixote.Engines.GroupChAIt\Quixote.Engines.GroupChAIt.csproj" />
+    <ProjectReference Include="..\..\..\AgentEngine\src\GroupChAIt.Core\GroupChAIt.Core.csproj" />
+  </ItemGroup>
+</Project>

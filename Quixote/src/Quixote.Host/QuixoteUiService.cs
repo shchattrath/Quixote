@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 using Quixote.Engine;
 using Quixote.Engines.GroupChAIt;
 
-namespace Quixote.App;
+namespace Quixote.Host;
 
 internal sealed class QuixoteUiService
 {

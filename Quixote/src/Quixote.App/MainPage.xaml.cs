@@ -22,7 +22,7 @@ public sealed partial class MainPage : Page
 
     _started = true;
     var app = Application.Current as App;
-    var url = app?.LocalHost?.WebUiUrl;
+    var url = app?.WebUiUrl;
     if (url is null)
     {
       ShowError("Quixote could not start", app?.HostStartupError ?? "The local UI host did not start.");
