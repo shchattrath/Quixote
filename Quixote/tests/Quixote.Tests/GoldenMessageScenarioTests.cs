@@ -149,6 +149,10 @@ public sealed class GoldenMessageScenarioTests
       scenarioError = error;
       report.AddError("golden-scenario", error);
       session?.PreserveEvidence();
+      if (session is null && error is QuixoteHostStartupException startupError)
+      {
+        report.SetTeardown(MapTeardown(startupError.TeardownReport));
+      }
     }
     finally
     {
