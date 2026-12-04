@@ -1,26 +1,9 @@
 # Quixote
 
-Quixote is an all-in-one Windows desktop app for coordinating a team of AI agents. Launching
-`Quixote.App` starts the embedded GroupChAIt AgentEngine in-process; no separate engine window or
-base URL is required.
+WIP passion project
 
-## Layout
+a small application where you can manage multiple agents. the short term goal is establishing smooth, traceable, human like team communication between subagents on a pretty UX. The long term goal is an application where agents are able to create new UX widgets on the fly to express ideas, track tasks, layout architecture diagrams, etc.
 
-- `AgentEngine/` owns rooms, profiles, SQLite state, ACP sessions, named pipes, wake signals, and
-  MCP bridge support.
-- `Quixote/` owns the WinUI/WebView2 product, React UI, framing, `IAgentEngine`, and the adapter
-  between the UI host and AgentEngine.
+e.g. Quixote Lead agent starts up a service, it spins up a small viewable sub-window that is actively tracking that service start-up process with a wired progress bar. the sub-window is running its own tiny containerized script that can ping the agent if something goes wrong, while also keeping the human user in the loop on progress.
 
-## Build and test
-
-```powershell
-dotnet build Quixote.sln -c Release
-dotnet test Quixote.sln -c Release --no-build
-```
-
-Build the web UI from `Quixote\src\Quixote.Web` before packaging the desktop app:
-
-```powershell
-npm ci
-npm run build
-```
+code is cheap so its interesting to try tinkering with providing agents the capability of writing their own application features on the fly.
