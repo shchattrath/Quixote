@@ -76,20 +76,6 @@ internal sealed class AgentFramingService
     return framing;
   }
 
-  public async Task ApplyToEngineAsync(IAgentEngine engine, CancellationToken token)
-  {
-    if (!engine.Capabilities.HasFlag(EngineCapabilities.PromptOverrides) ||
-        engine is not IAgentFramingEngine framingEngine)
-    {
-      return;
-    }
-
-    foreach (var pair in _data.Agents.Where(pair => pair.Key.StartsWith(engine.EngineId + ":", StringComparison.Ordinal)))
-    {
-      await framingEngine.SetAgentFramingAsync(pair.Key[(engine.EngineId.Length + 1)..], pair.Value, token);
-    }
-  }
-
   private async Task UpdateAsync(Action<FramingFile> update, CancellationToken token)
   {
     Validate(token);
