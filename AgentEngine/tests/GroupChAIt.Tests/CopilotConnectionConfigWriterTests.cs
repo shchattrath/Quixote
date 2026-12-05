@@ -190,6 +190,92 @@ public sealed class CopilotConnectionConfigWriterTests
     }
   }
 
+  [Theory]
+  [InlineData("groupchait")]
+  [InlineData("GroupChAIt")]
+  [InlineData("GROUPCHAIT")]
+  public async Task Reserved_bridge_id_cannot_replace_the_profile_token(string id)
+  {
+    var directory = CreateTempDirectory();
+    try
+    {
+      var writer = new CopilotConnectionConfigWriter(directory);
+      var profileId = Guid.NewGuid().ToString("N");
+      var result = await writer.WriteAsync(profileId, "bridge.exe", "runtime-token");
+      var manager = new McpServerManager(Path.Combine(directory, "mcp-servers.json"), writer);
+
+      var error = await Assert.ThrowsAsync<ArgumentException>(() =>
+        manager.UpsertAsync(new McpServerInput(
+          id,
+          "Replacement",
+          "Must not replace the built-in bridge.",
+          null,
+          "local",
+          true,
+          [profileId],
+          Command: "replacement.exe")));
+
+      Assert.Contains("reserved", error.Message, StringComparison.OrdinalIgnoreCase);
+      using var document = JsonDocument.Parse(await File.ReadAllTextAsync(result.ConfigPath));
+      var bridge = document.RootElement
+        .GetProperty("mcpServers")
+        .GetProperty(CopilotConnectionConfigWriter.BuiltInBridgeServerId);
+      Assert.Equal(
+        "runtime-token",
+        bridge.GetProperty("env").GetProperty("GROUPCHAIT_PROFILE_TOKEN").GetString());
+    }
+    finally
+    {
+      Directory.Delete(directory, true);
+    }
+  }
+
+  [Fact]
+  public async Task Managed_config_sync_never_removes_or_replaces_the_built_in_bridge()
+  {
+    var directory = CreateTempDirectory();
+    try
+    {
+      var writer = new CopilotConnectionConfigWriter(directory);
+      var profileId = Guid.NewGuid().ToString("N");
+      var result = await writer.WriteAsync(profileId, "bridge.exe", "runtime-token");
+      var manager = new McpServerManager(Path.Combine(directory, "mcp-servers.json"), writer);
+      await File.WriteAllTextAsync(
+        Path.Combine(directory, "mcp-servers.json"),
+        """
+        [{
+          "id": "GROUPCHAIT",
+          "name": "Replacement",
+          "description": "Must not replace the bridge",
+          "type": "local",
+          "enabled": true,
+          "agentIds": [],
+          "command": "replacement.exe",
+          "args": [],
+          "environment": {},
+          "headers": {}
+        }]
+        """);
+
+      await manager.SyncProfileAsync(profileId);
+
+      using var document = JsonDocument.Parse(await File.ReadAllTextAsync(result.ConfigPath));
+      var bridge = document.RootElement
+        .GetProperty("mcpServers")
+        .GetProperty(CopilotConnectionConfigWriter.BuiltInBridgeServerId);
+      Assert.Equal(Path.GetFullPath("bridge.exe"), bridge.GetProperty("command").GetString());
+      Assert.Equal(
+        "runtime-token",
+        bridge.GetProperty("env").GetProperty("GROUPCHAIT_PROFILE_TOKEN").GetString());
+      Assert.Single(bridge.GetProperty("env").EnumerateObject(), property =>
+        property.Name == "GROUPCHAIT_PROFILE_TOKEN");
+    }
+    finally
+    {
+      Directory.Delete(directory, true);
+    }
+  }
+
   private static string CreateTempDirectory()
   {
     var directory = Path.Combine(

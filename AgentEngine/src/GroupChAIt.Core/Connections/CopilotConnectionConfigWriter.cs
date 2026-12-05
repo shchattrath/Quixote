@@ -17,6 +17,7 @@ public enum AgentPermissionMode
 public sealed class CopilotConnectionConfigWriter(string configDirectory)
 {
   public const string ClientKind = "copilot-cli";
+  public const string BuiltInBridgeServerId = "groupchait";
 
   public async Task<ProfileConnectionConfig> WriteAsync(
     string profileId,
@@ -35,7 +36,7 @@ public sealed class CopilotConnectionConfigWriter(string configDirectory)
     {
       mcpServers = new Dictionary<string, object>
       {
-        ["groupchait"] = new
+        [BuiltInBridgeServerId] = new
         {
           type = "local",
           command = Path.GetFullPath(bridgePath),
@@ -90,7 +91,7 @@ public sealed class CopilotConnectionConfigWriter(string configDirectory)
     return mode switch
     {
       AgentPermissionMode.AllowAllActions => ["--allow-all"],
-      AgentPermissionMode.AllowRoomTool => ["--allow-tool", "groupchait"],
+      AgentPermissionMode.AllowRoomTool => ["--allow-tool", BuiltInBridgeServerId],
       _ => []
     };
   }
@@ -101,7 +102,7 @@ public sealed class CopilotConnectionConfigWriter(string configDirectory)
     return mode switch
     {
       AgentPermissionMode.AllowAllActions => $"{baseCommand} --allow-all",
-      AgentPermissionMode.AllowRoomTool => $"{baseCommand} --allow-tool \"groupchait\"",
+      AgentPermissionMode.AllowRoomTool => $"{baseCommand} --allow-tool \"{BuiltInBridgeServerId}\"",
       _ => baseCommand
     };
   }
@@ -151,10 +152,15 @@ public sealed class CopilotConnectionConfigWriter(string configDirectory)
       ?? throw new InvalidDataException("MCP config is missing mcpServers.");
     foreach (var id in knownIds)
     {
+      if (IsBuiltInBridgeServer(id))
+      {
+        continue;
+      }
       mcpServers.Remove(id);
     }
 
     foreach (var server in servers.Values.Where(item =>
+      !IsBuiltInBridgeServer(item.Id) &&
       item.Enabled &&
       item.AgentIds.Contains(profileId, StringComparer.Ordinal)))
     {
@@ -210,4 +216,10 @@ public sealed class CopilotConnectionConfigWriter(string configDirectory)
         nameof(profileId));
     }
   }
+
+  internal static bool IsBuiltInBridgeServer(string id) =>
+    string.Equals(
+        id,
+        BuiltInBridgeServerId,
+        StringComparison.OrdinalIgnoreCase);
 }
