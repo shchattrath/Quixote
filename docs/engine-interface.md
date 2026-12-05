@@ -27,11 +27,21 @@ never stops the agent.
 - `LiveEvents` (`IEngineEventStream`): streams `EngineEvent` notifications (`DeliveryUpdated`,
   `PendingUpdated`, `AgentsUpdated`, `RoomStateUpdated`, `ResetRequired`) with optional
   `resumeAfter` sequence cursor so Quixote can update live without polling.
-- `RoomControl` (`IRoomControlEngine`): pause/resume room dispatch (`GetRoomControlStateAsync`,
-  `SetRoomPausedAsync`) and cancel an active turn (`CancelTurnAsync`).
+- `RoomControl` (`IRoomControlEngine`): send one room message to multiple recipients
+  (`SendRoomMessageAsync`), pause/resume room dispatch (`GetRoomControlStateAsync`,
+  `SetRoomPausedAsync`), and cancel an active turn (`CancelTurnAsync`).
 - `AgentLifecycle` (`IAgentLifecycleEngine`): inspect runtime state and working directories
   (`ListAgentDetailsAsync`), create/update/delete agents, and start/stop agent runtimes.
+- `McpManagement` (advertised via `EngineCapabilities.McpManagement`; currently exposed on
+  `GroupChAItEngine` via `ListMcpServersAsync`, `UpsertMcpServerAsync`, and
+  `DeleteMcpServerAsync`): manage engine-owned MCP server configurations while returning secret
+  names only, never secret values.
+- `Marketplace` (`EngineCapabilities.Marketplace`): reserved flag; not yet backed by an engine
+  interface or advertised by `GroupChAItEngine`.
 - Only advertise a capability flag when the engine adapter and backing runtime actually implement it.
+  Currently `GroupChAItEngine` advertises `Messaging`, `DeliveryTracking`, `Approvals`,
+  `ClearContext`, `PromptOverrides`, `LiveEvents`, `RoomControl`, `AgentLifecycle`, and
+  `McpManagement` (it does not advertise `PromptAnswers`, `ModelSettings`, or `Marketplace`).
 
 ## Errors
 
