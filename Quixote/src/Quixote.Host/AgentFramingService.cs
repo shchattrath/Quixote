@@ -31,10 +31,18 @@ internal sealed class AgentFramingService
         stream,
         new JsonSerializerOptions(JsonSerializerDefaults.Web),
         token);
-      if (stored is not null)
+      if (stored is not null &&
+          stored.Lead is not null &&
+          !string.IsNullOrWhiteSpace(stored.Lead.SystemPrompt) &&
+          stored.Agents is not null &&
+          stored.Agents.Values.All(framing =>
+            framing is not null && !string.IsNullOrWhiteSpace(framing.SystemPrompt)))
       {
         _data = stored;
+        return;
       }
+
+      throw new InvalidDataException($"Quixote framing file is invalid: {_filePath}");
     }
     catch (JsonException error)
     {

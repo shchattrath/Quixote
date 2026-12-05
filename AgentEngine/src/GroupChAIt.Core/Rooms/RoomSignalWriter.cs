@@ -84,18 +84,27 @@ public sealed class RoomSignalWriter(string signalDirectory)
       }
 
       // Per-profile high-water marks let a busy agent notice a message that a later send to someone else overwrote.
+      var lastTargetedSeq = new Dictionary<string, long>(
+        _lastTargetedSeq,
+        StringComparer.Ordinal);
       foreach (var targetId in signal.TargetProfileIds)
       {
-        _lastTargetedSeq[targetId] = _lastTargetedSeq.TryGetValue(targetId, out var seen)
+        lastTargetedSeq[targetId] = lastTargetedSeq.TryGetValue(targetId, out var seen)
           ? Math.Max(seen, signal.Seq)
           : signal.Seq;
       }
 
       signal = signal with
       {
-        LastTargetedSeq = new Dictionary<string, long>(_lastTargetedSeq)
+        LastTargetedSeq = lastTargetedSeq
       };
       WriteFile(signal);
+      _last = signal;
+      _lastTargetedSeq.Clear();
+      foreach (var pair in lastTargetedSeq)
+      {
+        _lastTargetedSeq[pair.Key] = pair.Value;
+      }
     }
 
     Raise(signal);
@@ -110,17 +119,20 @@ public sealed class RoomSignalWriter(string signalDirectory)
     lock (_gate)
     {
       EnsureLoaded();
-      _pauseKnown = true;
-      _roomPaused = roomPaused;
-      _pausedProfileIds = pausedProfileIds?.Distinct(StringComparer.Ordinal).ToArray() ?? [];
+      var nextPausedProfileIds =
+        pausedProfileIds?.Distinct(StringComparer.Ordinal).ToArray() ?? [];
       var baseSignal = _last ??
         new RoomSignal(0, null, RoomEventKinds.Message, [], DateTimeOffset.UtcNow);
       updated = baseSignal with
       {
-        RoomPaused = _roomPaused,
-        PausedProfileIds = _pausedProfileIds
+        RoomPaused = roomPaused,
+        PausedProfileIds = nextPausedProfileIds
       };
       WriteFile(updated);
+      _last = updated;
+      _pauseKnown = true;
+      _roomPaused = roomPaused;
+      _pausedProfileIds = nextPausedProfileIds;
     }
 
     Raise(updated);
@@ -139,7 +151,6 @@ public sealed class RoomSignalWriter(string signalDirectory)
         return;
       }
 
-      _lastTargetedSeq.Clear();
       reset = _last with
       {
         Seq = headCursor,
@@ -151,6 +162,8 @@ public sealed class RoomSignalWriter(string signalDirectory)
         LastTargetedSeq = new Dictionary<string, long>()
       };
       WriteFile(reset);
+      _last = reset;
+      _lastTargetedSeq.Clear();
     }
 
     Raise(reset);
@@ -163,8 +176,8 @@ public sealed class RoomSignalWriter(string signalDirectory)
       return;
     }
 
-    _loaded = true;
-    _last ??= LoadExisting();
+    var last = _last ?? LoadExisting();
+    _last = last;
     if (_last?.LastTargetedSeq is { } known)
     {
       foreach (var (profileId, seq) in known)
@@ -172,6 +185,7 @@ public sealed class RoomSignalWriter(string signalDirectory)
         _lastTargetedSeq[profileId] = seq;
       }
     }
+    _loaded = true;
   }
 
   private void Raise(RoomSignal signal)
@@ -199,21 +213,31 @@ public sealed class RoomSignalWriter(string signalDirectory)
   {
     try
     {
-      return File.Exists(SignalPath)
-        ? JsonSerializer.Deserialize<RoomSignal>(
-          File.ReadAllText(SignalPath),
-          JsonSerializerOptions.Web)
-        : null;
+      if (!File.Exists(SignalPath))
+      {
+        return null;
+      }
+
+      var signal = JsonSerializer.Deserialize<RoomSignal>(
+        File.ReadAllText(SignalPath),
+        JsonSerializerOptions.Web);
+      if (signal is null ||
+          string.IsNullOrWhiteSpace(signal.Kind) ||
+          signal.TargetProfileIds is null)
+      {
+        throw new InvalidDataException($"Room signal file is invalid: {SignalPath}");
+      }
+
+      return signal;
     }
-    catch (Exception error) when (error is JsonException or IOException)
+    catch (JsonException error)
     {
-      return null;
+      throw new InvalidDataException($"Room signal file is invalid: {SignalPath}", error);
     }
   }
 
   private void WriteFile(RoomSignal signal)
   {
-    _last = signal;
     Directory.CreateDirectory(signalDirectory);
     var tempPath = $"{SignalPath}.{Guid.NewGuid():N}.tmp";
     var json = JsonSerializer.Serialize(signal, JsonSerializerOptions.Web);

@@ -44,11 +44,17 @@ public sealed partial class McpServerManager
       var servers = await LoadAsync(cancellationToken);
       var existing = servers.GetValueOrDefault(input.Id.Trim());
       var server = Validate(input, existing);
-      servers[server.Id] = server;
-      await SaveAsync(servers, cancellationToken);
-      await _configWriter.SyncManagedServersAsync(
+      var next = new Dictionary<string, StoredMcpServer>(
         servers,
-        servers.Select(pair => pair.Key),
+        StringComparer.Ordinal)
+      {
+        [server.Id] = server
+      };
+      await SaveAsync(next, cancellationToken);
+      _servers = next;
+      await _configWriter.SyncManagedServersAsync(
+        next,
+        next.Select(pair => pair.Key),
         cancellationToken);
       return ToInfo(server);
     }
@@ -72,10 +78,14 @@ public sealed partial class McpServerManager
       }
 
       var knownIds = servers.Keys.ToArray();
-      servers.Remove(id);
-      await SaveAsync(servers, cancellationToken);
-      await _configWriter.SyncManagedServersAsync(
+      var next = new Dictionary<string, StoredMcpServer>(
         servers,
+        StringComparer.Ordinal);
+      next.Remove(id);
+      await SaveAsync(next, cancellationToken);
+      _servers = next;
+      await _configWriter.SyncManagedServersAsync(
+        next,
         knownIds,
         cancellationToken);
       return true;
@@ -120,14 +130,28 @@ public sealed partial class McpServerManager
       return _servers;
     }
 
-    await using var stream = File.OpenRead(_storagePath);
-    var stored = await JsonSerializer.DeserializeAsync<List<StoredMcpServer>>(
-      stream,
-      new JsonSerializerOptions(JsonSerializerDefaults.Web),
-      cancellationToken);
-    _servers = (stored ?? [])
-      .ToDictionary(server => server.Id, StringComparer.Ordinal);
-    return _servers;
+    try
+    {
+      await using var stream = File.OpenRead(_storagePath);
+      var stored = await JsonSerializer.DeserializeAsync<List<StoredMcpServer?>>(
+        stream,
+        new JsonSerializerOptions(JsonSerializerDefaults.Web),
+        cancellationToken)
+        ?? throw new InvalidDataException($"MCP server storage is invalid: {_storagePath}");
+      if (stored.Any(server => server is null))
+      {
+        throw new InvalidDataException($"MCP server storage is invalid: {_storagePath}");
+      }
+
+      _servers = stored
+        .Select(server => server!)
+        .ToDictionary(server => server.Id, StringComparer.Ordinal);
+      return _servers;
+    }
+    catch (Exception error) when (error is JsonException or ArgumentException)
+    {
+      throw new InvalidDataException($"MCP server storage is invalid: {_storagePath}", error);
+    }
   }
 
   private async Task SaveAsync(

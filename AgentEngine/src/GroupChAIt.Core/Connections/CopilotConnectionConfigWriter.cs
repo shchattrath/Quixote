@@ -145,10 +145,19 @@ public sealed class CopilotConnectionConfigWriter(string configDirectory)
       return;
     }
 
-    var root = JsonNode.Parse(await File.ReadAllTextAsync(path, cancellationToken))
-      ?.AsObject() ?? throw new InvalidDataException("MCP config is invalid.");
+    JsonObject root;
+    try
+    {
+      root = JsonNode.Parse(await File.ReadAllTextAsync(path, cancellationToken)) as JsonObject
+        ?? throw new InvalidDataException($"MCP config is invalid: {path}");
+    }
+    catch (JsonException error)
+    {
+      throw new InvalidDataException($"MCP config is invalid: {path}", error);
+    }
+
     var mcpServers = root["mcpServers"] as JsonObject
-      ?? throw new InvalidDataException("MCP config is missing mcpServers.");
+      ?? throw new InvalidDataException($"MCP config is missing mcpServers: {path}");
     foreach (var id in knownIds)
     {
       mcpServers.Remove(id);
