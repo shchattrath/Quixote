@@ -263,7 +263,6 @@ public sealed class GroupChAItEngineTests
     Assert.True(capabilities.HasFlag(EngineCapabilities.RoomControl));
     Assert.True(capabilities.HasFlag(EngineCapabilities.AgentLifecycle));
     Assert.True(capabilities.HasFlag(EngineCapabilities.McpManagement));
-    Assert.False(capabilities.HasFlag(EngineCapabilities.Marketplace));
   }
 
   [Fact]

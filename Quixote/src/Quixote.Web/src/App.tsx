@@ -645,8 +645,7 @@ function McpManager(props: {
   hasCapability: (name: string) => boolean;
   run: (action: () => Promise<unknown>) => Promise<void>;
 }) {
-  const supported = props.hasCapability("McpManagement")
-    || props.hasCapability("McpManager");
+  const supported = props.hasCapability("McpManagement");
   const [servers, setServers] = useState<McpServer[]>([]);
   const [loading, setLoading] = useState(false);
   const [editing, setEditing] = useState<McpServerConfig | null>(null);
@@ -748,9 +747,6 @@ function McpManager(props: {
               {server.endpoint}{server.transport === "stdio" && server.argumentCount > 0 ? ` (${server.argumentCount} arg${server.argumentCount === 1 ? "" : "s"})` : ""}
             </div>
             <div className="row wrap">
-              {props.hasCapability("McpTest") && <button className="btn small" onClick={() => {
-                void props.run(async () => { await api.testMcpServer(server.id); await reload(); });
-              }}>Test</button>}
               <button className="btn small" onClick={() => setEditing(server)}>Edit</button>
               <button className="btn small" onClick={() => {
                 void props.run(async () => {
@@ -844,7 +840,7 @@ function safeExternalLogoUrl(value: string | null): string | null {
 function HealthView({ state }: { state: AppState }) {
   const [serverCount, setServerCount] = useState<number | null>(null);
   const [serverError, setServerError] = useState("");
-  const mcpSupported = state.capabilityNames.includes("McpManagement") || state.capabilityNames.includes("McpManager");
+  const mcpSupported = state.capabilityNames.includes("McpManagement");
   const hasLifecycle = state.capabilityNames.includes("AgentLifecycle");
   useEffect(() => {
     if (!mcpSupported || !state.isAvailable) {

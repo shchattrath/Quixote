@@ -60,6 +60,4 @@ export const api = {
     call<McpServer>("PUT", `/api/mcp/servers/${enc(serverId)}`, config),
   deleteMcpServer: (serverId: string) =>
     call("DELETE", `/api/mcp/servers/${enc(serverId)}`),
-  testMcpServer: (serverId: string) =>
-    call("POST", `/api/mcp/servers/${enc(serverId)}/test`),
 };
