@@ -507,53 +507,68 @@ internal sealed class QuixoteUiService
 
   private void TrimMessages()
   {
-    if (_messages.Count <= MaxRetainedMessages)
+    if (_messages.Count > MaxRetainedMessages)
     {
-      return;
-    }
-
-    foreach (var message in _messages.Values
-      .OrderBy(value => value.CreatedAt)
-      .Take(_messages.Count - MaxRetainedMessages))
-    {
-      if (_messages.TryRemove(message.Id, out var removed))
+      foreach (var message in _messages.Values
+        .OrderBy(value => value.CreatedAt)
+        .Take(_messages.Count - MaxRetainedMessages))
       {
-        foreach (var receipt in removed.Deliveries)
-        {
-          _deliveryStates.TryRemove(receipt.Id, out _);
-        }
+        _messages.TryRemove(message.Id, out _);
+      }
+    }
+    TrimDeliveryStates();
+  }
+
+  private void TrimDeliveryStates()
+  {
+    var retainedDeliveryIds = _messages.Values
+      .SelectMany(message => message.Deliveries)
+      .Select(receipt => receipt.Id)
+      .ToHashSet(StringComparer.Ordinal);
+    foreach (var deliveryId in _deliveryStates.Keys)
+    {
+      if (!retainedDeliveryIds.Contains(deliveryId))
+      {
+        _deliveryStates.TryRemove(deliveryId, out _);
       }
     }
   }
 
   private async Task RefreshDeliveriesAsync(IAgentEngine engine, CancellationToken token)
   {
-    foreach (var message in _messages.Values
-      .Where(message => message.EngineId == engine.EngineId)
-      .OrderByDescending(message => message.CreatedAt)
-      .Take(MaxRetainedMessages))
+    try
     {
-      foreach (var receipt in message.Deliveries)
+      foreach (var message in _messages.Values
+        .Where(message => message.EngineId == engine.EngineId)
+        .OrderByDescending(message => message.CreatedAt)
+        .Take(MaxRetainedMessages))
       {
-        if (_deliveryStates.TryGetValue(receipt.Id, out var known) && known.Status.IsTerminal())
+        foreach (var receipt in message.Deliveries)
         {
-          continue;
-        }
-        try
-        {
-          var delivery = await engine.GetDeliveryAsync(receipt.RecipientAgentId, receipt.Id, token);
-          _deliveryStates[receipt.Id] = delivery;
-        }
-        catch (EngineException error)
-        {
-          _deliveryStates[receipt.Id] = new DeliveryState(
-            receipt.Id,
-            receipt.Status,
-            null,
-            error.Message,
-            null);
+          if (_deliveryStates.TryGetValue(receipt.Id, out var known) && known.Status.IsTerminal())
+          {
+            continue;
+          }
+          try
+          {
+            var delivery = await engine.GetDeliveryAsync(receipt.RecipientAgentId, receipt.Id, token);
+            _deliveryStates[receipt.Id] = delivery;
+          }
+          catch (EngineException error)
+          {
+            _deliveryStates[receipt.Id] = new DeliveryState(
+              receipt.Id,
+              receipt.Status,
+              null,
+              error.Message,
+              null);
+          }
         }
       }
+    }
+    finally
+    {
+      TrimDeliveryStates();
     }
   }
 
