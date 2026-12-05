@@ -519,3 +519,17 @@ test("restricts MCP logo schemes and retries after a URL change", async ({ page 
     "https://logos.example/good.svg",
   );
 });
+
+test("enables MCP Manager from McpManagement alone without a Test control", async ({ page }) => {
+  const mocks = await installApiMocks(page);
+  mocks.setState({
+    ...MOCK_STATE,
+    capabilityNames: ["McpManagement"],
+  });
+  await page.goto("/");
+
+  await page.getByRole("tab", { name: "MCP Manager" }).click();
+  await expect(page.locator(".mcp-card")).toHaveCount(3);
+  await expect(page.getByRole("button", { name: "+ Add server" })).toBeEnabled();
+  await expect(page.locator(".mcp-card").getByRole("button", { name: "Test" })).toHaveCount(0);
+});
