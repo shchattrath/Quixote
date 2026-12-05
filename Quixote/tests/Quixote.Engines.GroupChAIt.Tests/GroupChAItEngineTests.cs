@@ -22,7 +22,8 @@ public sealed class GroupChAItEngineTests
       EngineCapabilities.LiveEvents |
       EngineCapabilities.RoomControl |
       EngineCapabilities.AgentLifecycle |
-      EngineCapabilities.McpManagement,
+      EngineCapabilities.McpManagement |
+      EngineCapabilities.StateSnapshot,
       CreateEngine().Capabilities);
     Assert.Equal("groupchait", CreateEngine().EngineId);
   }
@@ -43,6 +44,36 @@ public sealed class GroupChAItEngineTests
     var agents = await CreateEngine().ListAgentsAsync();
 
     Assert.Equal([new EngineAgent("worker 1", "Ada")], agents);
+    Assert.Equal("/api/state", Assert.Single(_handler.Requests).Uri.AbsolutePath);
+  }
+
+  [Fact]
+  public async Task StateSnapshot_FetchesRosterLifecycleAndStatusInOneRequest()
+  {
+    _handler.Respond(HttpStatusCode.OK, """
+      {
+        "hostReady": true,
+        "hostError": null,
+        "roster": [
+          { "profileId": "agent-1", "name": "Ada" }
+        ],
+        "profiles": [{
+          "id": "agent-1", "displayName": "Ada", "accent": "#6366F1",
+          "personalityPrompt": "base", "role": "worker", "allowAllActions": false,
+          "quixoteFraming": null, "workingDirectory": "C:\\work"
+        }],
+        "acpSessions": [
+          { "profileId": "agent-1", "status": "ready", "cwd": "C:\\work", "isWorking": false }
+        ]
+      }
+      """);
+
+    var snapshot = await ((IEngineStateSnapshot)CreateEngine()).GetStateSnapshotAsync();
+
+    Assert.True(snapshot.Status.IsAvailable);
+    Assert.Equal(new EngineAgent("agent-1", "Ada"), Assert.Single(snapshot.Agents));
+    var detail = Assert.Single(snapshot.AgentDetails);
+    Assert.Equal(AgentRuntimeState.Running, detail.RuntimeState);
     Assert.Equal("/api/state", Assert.Single(_handler.Requests).Uri.AbsolutePath);
   }
 
@@ -263,6 +294,7 @@ public sealed class GroupChAItEngineTests
     Assert.True(capabilities.HasFlag(EngineCapabilities.RoomControl));
     Assert.True(capabilities.HasFlag(EngineCapabilities.AgentLifecycle));
     Assert.True(capabilities.HasFlag(EngineCapabilities.McpManagement));
+    Assert.True(capabilities.HasFlag(EngineCapabilities.StateSnapshot));
   }
 
   [Fact]

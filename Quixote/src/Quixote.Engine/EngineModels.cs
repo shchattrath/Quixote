@@ -15,6 +15,7 @@ public enum EngineCapabilities
   RoomControl = 1 << 8,
   AgentLifecycle = 1 << 9,
   McpManagement = 1 << 10,
+  StateSnapshot = 1 << 11,
 }
 
 public sealed record EngineStatus(bool IsAvailable, string? Detail = null)
@@ -25,6 +26,11 @@ public sealed record EngineStatus(bool IsAvailable, string? Detail = null)
 }
 
 public sealed record EngineAgent(string Id, string Name);
+
+public sealed record EngineStateSnapshot(
+  EngineStatus Status,
+  IReadOnlyList<EngineAgent> Agents,
+  IReadOnlyList<AgentLifecycleInfo> AgentDetails);
 
 public sealed record AgentFraming(
   string SystemPrompt,

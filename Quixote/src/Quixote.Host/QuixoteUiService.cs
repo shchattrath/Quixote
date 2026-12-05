@@ -30,17 +30,18 @@ internal sealed class QuixoteUiService
   public async Task<AppStateDto> GetStateAsync(CancellationToken token)
   {
     var engine = _engine;
-    var status = await engine.GetStatusAsync(token);
+    var snapshot = await GetStateSnapshotAsync(engine, token);
+    var status = snapshot.Status;
     var lead = _framing.Lead;
     if (!status.IsAvailable)
     {
       return State(engine, status, lead, [], null);
     }
 
-    var lifecycle = await GetAgentDetailsAsync(engine, token);
+    var lifecycle = snapshot.AgentDetails.ToDictionary(detail => detail.Id, StringComparer.Ordinal);
     var roster = new List<AgentStateDto>();
     var seenIds = new HashSet<string>(StringComparer.Ordinal);
-    foreach (var agent in await engine.ListAgentsAsync(token))
+    foreach (var agent in snapshot.Agents)
     {
       seenIds.Add(agent.Id);
       var detail = lifecycle.GetValueOrDefault(agent.Id);
@@ -445,6 +446,36 @@ internal sealed class QuixoteUiService
     }
     return (await lifecycle.ListAgentDetailsAsync(token))
       .ToDictionary(detail => detail.Id, StringComparer.Ordinal);
+  }
+
+  private static async Task<EngineStateSnapshot> GetStateSnapshotAsync(
+    IAgentEngine engine,
+    CancellationToken token)
+  {
+    if (engine.Capabilities.HasFlag(EngineCapabilities.StateSnapshot) &&
+        engine is IEngineStateSnapshot stateSnapshot)
+    {
+      try
+      {
+        return await stateSnapshot.GetStateSnapshotAsync(token);
+      }
+      catch (EngineException error) when (
+        error.Kind is EngineErrorKind.Unavailable or EngineErrorKind.Unauthorized
+          or EngineErrorKind.Forbidden or EngineErrorKind.Protocol)
+      {
+        return new EngineStateSnapshot(EngineStatus.Unavailable(error.Message), [], []);
+      }
+    }
+
+    var status = await engine.GetStatusAsync(token);
+    if (!status.IsAvailable)
+    {
+      return new EngineStateSnapshot(status, [], []);
+    }
+
+    var agents = await engine.ListAgentsAsync(token);
+    var details = (await GetAgentDetailsAsync(engine, token)).Values.ToArray();
+    return new EngineStateSnapshot(status, agents, details);
   }
 
   private static async Task<RoomControlState?> GetRoomControlStateAsync(
