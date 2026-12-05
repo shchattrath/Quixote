@@ -169,6 +169,75 @@ public sealed class QuixoteHostSessionTests
   }
 
   [Fact]
+  public async Task LocalHost_RejectsUntrustedRequestsAndBoundsChunkedBodies()
+  {
+    var options = QuixoteHostOptions.CreateIsolated(requireWebUi: false);
+    await using var session = await QuixoteHostSession.StartAsync(options);
+    using var http = new HttpClient { BaseAddress = new Uri(session.WebUiUrl) };
+
+    using (var request = new HttpRequestMessage(HttpMethod.Get, "/api/state"))
+    {
+      request.Headers.Host = "evil.example";
+      using var response = await http.SendAsync(request);
+      Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    using (var request = new HttpRequestMessage(HttpMethod.Get, "/api/state"))
+    {
+      request.Headers.Add("Origin", "http://evil.example");
+      using var response = await http.SendAsync(request);
+      Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    var body = JsonSerializer.SerializeToUtf8Bytes(new
+    {
+      key = "too-large",
+      content = new string('x', 40 * 1024)
+    });
+    using var chunked = new UnknownLengthJsonContent(body);
+    using var chunkedResponse = await http.PostAsync("/api/notes", chunked);
+    Assert.Equal(HttpStatusCode.BadRequest, chunkedResponse.StatusCode);
+  }
+
+  [Fact]
+  public async Task LocalHost_ServesCommonStaticMimeTypes()
+  {
+    var wwwRoot = CreateTempWwwRoot("<html><body>mime test</body></html>");
+    File.WriteAllBytes(Path.Combine(wwwRoot, "icon.png"), [1, 2, 3]);
+    File.WriteAllText(Path.Combine(wwwRoot, "app.mjs"), "export default 1;");
+    File.WriteAllText(Path.Combine(wwwRoot, "font.woff2"), "font");
+    try
+    {
+      var options = QuixoteHostOptions.CreateIsolated(wwwRootPath: wwwRoot, requireWebUi: true);
+      await using var session = await QuixoteHostSession.StartAsync(options);
+      using var http = new HttpClient { BaseAddress = new Uri(session.WebUiUrl) };
+
+      Assert.Equal("image/png", (await http.GetAsync("/icon.png")).Content.Headers.ContentType!.MediaType);
+      Assert.Equal("text/javascript", (await http.GetAsync("/app.mjs")).Content.Headers.ContentType!.MediaType);
+      Assert.Equal("font/woff2", (await http.GetAsync("/font.woff2")).Content.Headers.ContentType!.MediaType);
+    }
+    finally
+    {
+      DeleteDirectoryIfExists(wwwRoot);
+    }
+  }
+
+  [Fact]
+  public async Task LocalHost_CleansUpAfterEventStreamClientDisconnect()
+  {
+    var options = QuixoteHostOptions.CreateIsolated(requireWebUi: false);
+    await using var session = await QuixoteHostSession.StartAsync(options);
+    using var http = new HttpClient { BaseAddress = new Uri(session.WebUiUrl) };
+    using var request = new HttpRequestMessage(HttpMethod.Get, "/api/events");
+    var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+    response.Dispose();
+
+    var report = await session.StopAsync();
+    Assert.True(report.Succeeded, FormatReport(report));
+    Assert.Empty(session.LifecycleErrors);
+  }
+
+  [Fact]
   public async Task StartupFailure_MissingRequiredWwwRoot_TearsDownCleanly()
   {
     var missingWwwRoot = Path.Combine(Path.GetTempPath(), $"quixote-missing-wwwroot-{Guid.NewGuid():N}");
@@ -403,5 +472,20 @@ public sealed class QuixoteHostSessionTests
     psi.CreateNoWindow = true;
     psi.UseShellExecute = false;
     return Process.Start(psi) ?? throw new InvalidOperationException("Failed to start sleeper process.");
+  }
+
+  private sealed class UnknownLengthJsonContent(byte[] bytes) : HttpContent
+  {
+    protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+    {
+      Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+      return stream.WriteAsync(bytes).AsTask();
+    }
+
+    protected override bool TryComputeLength(out long length)
+    {
+      length = 0;
+      return false;
+    }
   }
 }
