@@ -374,15 +374,6 @@ internal sealed class LocalAppHost : IAsyncDisposable
     {
       result = await _ui.DeleteMcpServerAsync(mcpDelete[0], token).ConfigureAwait(false);
     }
-    else if (method == "POST" && TryParseSegments(path, "/api/mcp/servers/", 2, out var mcpTest) && mcpTest[1] == "test")
-    {
-      await WriteJsonAsync(
-        context.Response,
-        "GroupChAIt does not support testing MCP server connections yet.",
-        HttpStatusCode.NotImplemented,
-        token).ConfigureAwait(false);
-      return;
-    }
     else if (method == "GET" && path == "/api/state")
     {
       result = await _ui.GetStateAsync(token).ConfigureAwait(false);
