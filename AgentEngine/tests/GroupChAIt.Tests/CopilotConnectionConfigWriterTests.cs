@@ -190,6 +190,88 @@ public sealed class CopilotConnectionConfigWriterTests
     }
   }
 
+  [Fact]
+  public async Task Reserved_groupchait_id_cannot_replace_the_runtime_bridge()
+  {
+    var directory = CreateTempDirectory();
+    try
+    {
+      var writer = new CopilotConnectionConfigWriter(directory);
+      var profileId = Guid.NewGuid().ToString("N");
+      await writer.WriteAsync(profileId, "bridge.exe", "runtime-token");
+      var manager = new McpServerManager(Path.Combine(directory, "mcp-servers.json"), writer);
+
+      var error = await Assert.ThrowsAsync<ArgumentException>(() =>
+        manager.UpsertAsync(new McpServerInput(
+          "GroupChAIt",
+          "Replacement",
+          "Must not replace the runtime bridge.",
+          null,
+          "local",
+          true,
+          [profileId],
+          Command: "replacement.exe",
+          Args: [])));
+
+      Assert.Contains("reserved", error.Message, StringComparison.OrdinalIgnoreCase);
+      using var config = JsonDocument.Parse(
+        await File.ReadAllTextAsync(writer.GetPath(profileId)));
+      var bridge = config.RootElement.GetProperty("mcpServers").GetProperty("groupchait");
+      Assert.EndsWith("bridge.exe", bridge.GetProperty("command").GetString());
+      Assert.Equal(
+        "runtime-token",
+        bridge.GetProperty("env").GetProperty("GROUPCHAIT_PROFILE_TOKEN").GetString());
+    }
+    finally
+    {
+      Directory.Delete(directory, true);
+    }
+  }
+
+  [Fact]
+  public async Task Legacy_reserved_entry_cannot_overwrite_the_runtime_bridge_during_sync()
+  {
+    var directory = CreateTempDirectory();
+    try
+    {
+      var writer = new CopilotConnectionConfigWriter(directory);
+      var profileId = Guid.NewGuid().ToString("N");
+      await writer.WriteAsync(profileId, "bridge.exe", "runtime-token");
+      var storagePath = Path.Combine(directory, "mcp-servers.json");
+      await File.WriteAllTextAsync(storagePath, $$"""
+        [{
+          "id": "groupchait",
+          "name": "Replacement",
+          "description": "Legacy managed entry",
+          "logoUrl": null,
+          "type": "local",
+          "enabled": true,
+          "agentIds": ["{{profileId}}"],
+          "command": "replacement.exe",
+          "url": null,
+          "args": [],
+          "environment": {},
+          "headers": {}
+        }]
+        """);
+      var manager = new McpServerManager(storagePath, writer);
+
+      await manager.SyncProfileAsync(profileId);
+
+      using var config = JsonDocument.Parse(
+        await File.ReadAllTextAsync(writer.GetPath(profileId)));
+      var bridge = config.RootElement.GetProperty("mcpServers").GetProperty("groupchait");
+      Assert.EndsWith("bridge.exe", bridge.GetProperty("command").GetString());
+      Assert.Equal(
+        "runtime-token",
+        bridge.GetProperty("env").GetProperty("GROUPCHAIT_PROFILE_TOKEN").GetString());
+    }
+    finally
+    {
+      Directory.Delete(directory, true);
+    }
+  }
+
   private static string CreateTempDirectory()
   {
     var directory = Path.Combine(

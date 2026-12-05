@@ -13,6 +13,7 @@ public sealed class GroupChAItEngineTests
   [Fact]
   public void AdvertisesOnlyImplementedCapabilities()
   {
+    var engine = CreateEngine();
     Assert.Equal(
       EngineCapabilities.Messaging |
       EngineCapabilities.DeliveryTracking |
@@ -23,8 +24,40 @@ public sealed class GroupChAItEngineTests
       EngineCapabilities.RoomControl |
       EngineCapabilities.AgentLifecycle |
       EngineCapabilities.McpManagement,
-      CreateEngine().Capabilities);
-    Assert.Equal("groupchait", CreateEngine().EngineId);
+      engine.Capabilities);
+    Assert.Equal("groupchait", engine.EngineId);
+    Assert.IsAssignableFrom<IEngineStateSnapshotProvider>(engine);
+    Assert.IsAssignableFrom<IMcpManagementEngine>(engine);
+  }
+
+  [Fact]
+  public async Task StateSnapshot_MapsStatusRosterAndLifecycleFromOneRequest()
+  {
+    _handler.Respond(HttpStatusCode.OK, """
+      {
+        "hostReady": true,
+        "hostError": null,
+        "roster": [{ "profileId": "agent-1", "name": "Ada" }],
+        "profiles": [{
+          "id": "agent-1", "displayName": "Ada", "accent": "#6366F1",
+          "personalityPrompt": "base", "role": "worker", "allowAllActions": false,
+          "quixoteFraming": null, "workingDirectory": "C:\\work"
+        }],
+        "acpSessions": [{
+          "profileId": "agent-1", "status": "ready", "cwd": "C:\\work", "isWorking": false
+        }]
+      }
+      """);
+    IAgentEngine engine = CreateEngine();
+
+    var snapshot = await engine.GetStateSnapshotAsync();
+
+    Assert.True(snapshot.Status.IsAvailable);
+    Assert.Equal([new EngineAgent("agent-1", "Ada")], snapshot.Agents);
+    var detail = Assert.Single(snapshot.AgentDetails);
+    Assert.Equal(AgentRuntimeState.Running, detail.RuntimeState);
+    Assert.Equal("C:\\work", detail.WorkingDirectory);
+    Assert.Equal("/api/state", Assert.Single(_handler.Requests).Uri.AbsolutePath);
   }
 
   [Fact]

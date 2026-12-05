@@ -113,3 +113,27 @@ public interface IAgentLifecycleEngine
 
   Task<AgentLifecycleInfo> StopAgentAsync(string agentId, CancellationToken cancellationToken = default);
 }
+
+/// <summary>
+/// Optional provider-owned snapshot for refresh data that can be fetched atomically.
+/// </summary>
+public interface IEngineStateSnapshotProvider
+{
+  Task<EngineStateSnapshot> GetStateSnapshotAsync(CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Optional engine capability for managing provider-managed MCP server configurations.
+/// Advertised via <see cref="EngineCapabilities.McpManagement"/>.
+/// </summary>
+public interface IMcpManagementEngine
+{
+  Task<IReadOnlyList<McpServerConfiguration>> ListMcpServersAsync(
+    CancellationToken cancellationToken = default);
+
+  Task<McpServerConfiguration> UpsertMcpServerAsync(
+    McpServerConfigurationUpdate update,
+    CancellationToken cancellationToken = default);
+
+  Task DeleteMcpServerAsync(string id, CancellationToken cancellationToken = default);
+}

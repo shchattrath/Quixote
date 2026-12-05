@@ -17,6 +17,7 @@ public enum AgentPermissionMode
 public sealed class CopilotConnectionConfigWriter(string configDirectory)
 {
   public const string ClientKind = "copilot-cli";
+  public const string ReservedServerId = "groupchait";
 
   public async Task<ProfileConnectionConfig> WriteAsync(
     string profileId,
@@ -35,7 +36,7 @@ public sealed class CopilotConnectionConfigWriter(string configDirectory)
     {
       mcpServers = new Dictionary<string, object>
       {
-        ["groupchait"] = new
+        [ReservedServerId] = new
         {
           type = "local",
           command = Path.GetFullPath(bridgePath),
@@ -149,14 +150,16 @@ public sealed class CopilotConnectionConfigWriter(string configDirectory)
       ?.AsObject() ?? throw new InvalidDataException("MCP config is invalid.");
     var mcpServers = root["mcpServers"] as JsonObject
       ?? throw new InvalidDataException("MCP config is missing mcpServers.");
-    foreach (var id in knownIds)
+    foreach (var id in knownIds.Where(id =>
+      !string.Equals(id, ReservedServerId, StringComparison.OrdinalIgnoreCase)))
     {
       mcpServers.Remove(id);
     }
 
     foreach (var server in servers.Values.Where(item =>
       item.Enabled &&
-      item.AgentIds.Contains(profileId, StringComparer.Ordinal)))
+      item.AgentIds.Contains(profileId, StringComparer.Ordinal) &&
+      !string.Equals(item.Id, ReservedServerId, StringComparison.OrdinalIgnoreCase)))
     {
       var node = new JsonObject { ["type"] = server.Type };
       if (server.Type == "local")

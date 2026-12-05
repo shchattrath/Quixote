@@ -16,7 +16,9 @@ public sealed class GroupChAItEngine :
   IAgentFramingEngine,
   IEngineEventStream,
   IRoomControlEngine,
-  IAgentLifecycleEngine
+  IAgentLifecycleEngine,
+  IEngineStateSnapshotProvider,
+  IMcpManagementEngine
 {
   public const int MaxRequestBodyBytes = 64 * 1024;
 
@@ -47,24 +49,40 @@ public sealed class GroupChAItEngine :
 
   public async Task<EngineStatus> GetStatusAsync(CancellationToken cancellationToken = default)
   {
+    return (await GetStateSnapshotAsync(cancellationToken).ConfigureAwait(false)).Status;
+  }
+
+  public async Task<EngineStateSnapshot> GetStateSnapshotAsync(
+    CancellationToken cancellationToken = default)
+  {
     try
     {
-      var state = await GetStateAsync(cancellationToken).ConfigureAwait(false);
-      return state.HostReady
+      var state = await GetStateDtoAsync(cancellationToken).ConfigureAwait(false);
+      var status = state.HostReady
         ? EngineStatus.Available
         : EngineStatus.Unavailable(state.HostError ?? "GroupChAIt is not ready.");
+      var sessions = (state.AcpSessions ?? [])
+        .ToDictionary(session => session.ProfileId, StringComparer.Ordinal);
+      return new EngineStateSnapshot(
+        status,
+        (state.Roster ?? [])
+          .Select(agent => new EngineAgent(agent.ProfileId, agent.Name))
+          .ToList(),
+        (state.Profiles ?? [])
+          .Select(profile => ToLifecycleInfo(profile, sessions.GetValueOrDefault(profile.Id)))
+          .ToList());
     }
     catch (EngineException error) when (
       error.Kind is EngineErrorKind.Unavailable or EngineErrorKind.Unauthorized
         or EngineErrorKind.Forbidden or EngineErrorKind.Protocol)
     {
-      return EngineStatus.Unavailable(error.Message);
+      return new EngineStateSnapshot(EngineStatus.Unavailable(error.Message), [], []);
     }
   }
 
   public async Task<IReadOnlyList<EngineAgent>> ListAgentsAsync(CancellationToken cancellationToken = default)
   {
-    var state = await GetStateAsync(cancellationToken).ConfigureAwait(false);
+    var state = await GetStateDtoAsync(cancellationToken).ConfigureAwait(false);
     return (state.Roster ?? [])
       .Select(agent => new EngineAgent(agent.ProfileId, agent.Name))
       .ToList();
@@ -366,7 +384,7 @@ public sealed class GroupChAItEngine :
   public async Task<IReadOnlyList<AgentLifecycleInfo>> ListAgentDetailsAsync(
     CancellationToken cancellationToken = default)
   {
-    var state = await GetStateAsync(cancellationToken).ConfigureAwait(false);
+    var state = await GetStateDtoAsync(cancellationToken).ConfigureAwait(false);
     var sessions = (state.AcpSessions ?? [])
       .ToDictionary(session => session.ProfileId, StringComparer.Ordinal);
     return (state.Profiles ?? [])
@@ -405,7 +423,7 @@ public sealed class GroupChAItEngine :
   {
     ArgumentNullException.ThrowIfNull(request);
     RejectModelFields(request.Provider, request.Model);
-    var current = (await GetStateAsync(cancellationToken).ConfigureAwait(false)).Profiles?
+    var current = (await GetStateDtoAsync(cancellationToken).ConfigureAwait(false)).Profiles?
       .FirstOrDefault(profile => profile.Id == agentId)
       ?? throw new EngineException(EngineErrorKind.NotFound, "Agent was not found.", 404);
     var updated = await SendAsync<ProfileResponseDto>(
@@ -506,14 +524,49 @@ public sealed class GroupChAItEngine :
       cancellationToken);
   }
 
-  private Task<StateDto> GetStateAsync(CancellationToken cancellationToken) =>
+  async Task<IReadOnlyList<McpServerConfiguration>> IMcpManagementEngine.ListMcpServersAsync(
+    CancellationToken cancellationToken)
+  {
+    return (await ListMcpServersAsync(cancellationToken).ConfigureAwait(false))
+      .Select(ToMcpConfiguration)
+      .ToList();
+  }
+
+  async Task<McpServerConfiguration> IMcpManagementEngine.UpsertMcpServerAsync(
+    McpServerConfigurationUpdate update,
+    CancellationToken cancellationToken)
+  {
+    var saved = await UpsertMcpServerAsync(
+      new GroupChAItMcpServerUpdate(
+        update.Id,
+        update.Name,
+        update.Description,
+        update.LogoUrl,
+        update.Type,
+        update.Enabled,
+        update.AgentIds,
+        update.Command,
+        update.Url,
+        update.Args,
+        update.Environment,
+        update.Headers),
+      cancellationToken).ConfigureAwait(false);
+    return ToMcpConfiguration(saved);
+  }
+
+  Task IMcpManagementEngine.DeleteMcpServerAsync(
+    string id,
+    CancellationToken cancellationToken) =>
+    DeleteMcpServerAsync(id, cancellationToken);
+
+  private Task<StateDto> GetStateDtoAsync(CancellationToken cancellationToken) =>
     SendAsync<StateDto>(HttpMethod.Get, "api/state", body: null, cancellationToken);
 
   private async Task<ProfileDto> GetProfileAsync(
     string agentId,
     CancellationToken cancellationToken)
   {
-    return (await GetStateAsync(cancellationToken).ConfigureAwait(false)).Profiles?
+    return (await GetStateDtoAsync(cancellationToken).ConfigureAwait(false)).Profiles?
       .FirstOrDefault(profile => profile.Id == agentId)
       ?? throw new EngineException(EngineErrorKind.NotFound, "Agent was not found.", 404);
   }
@@ -558,6 +611,21 @@ public sealed class GroupChAItEngine :
       server.ArgumentCount,
       server.EnvironmentVariableNames ?? [],
       server.HeaderNames ?? []);
+
+  private static McpServerConfiguration ToMcpConfiguration(GroupChAItMcpServer server) =>
+    new(
+      server.Id,
+      server.Name,
+      server.Description,
+      server.LogoUrl,
+      server.Type,
+      server.Enabled,
+      server.AgentIds,
+      server.Command,
+      server.Url,
+      server.ArgumentCount,
+      server.EnvironmentVariableNames,
+      server.HeaderNames);
 
   private static AgentRuntimeState ParseRuntimeState(string? status) => status switch
   {
