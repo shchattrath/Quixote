@@ -49,6 +49,31 @@ public sealed class AcpReplayTests
   }
 
   [Fact]
+  public async Task ReplayFactoryCanBindTranscriptToGeneratedProfile()
+  {
+    var factory = new AcpReplaySessionRunnerFactory(
+      launch => new AcpReplayTranscript(
+        launch.ProfileId,
+        "generated-session",
+        [
+          new AcpReplayTurn(
+            "expected prompt",
+            [new AcpReplayMessageChunk("expected reply")])
+        ]));
+    var runner = factory.Create(Launch("generated-profile"));
+
+    Assert.Equal(
+      "generated-session",
+      await runner.StartAsync(CancellationToken.None));
+    Assert.Equal(
+      "end_turn",
+      await runner.PromptAsync("expected prompt", CancellationToken.None));
+
+    factory.AssertComplete();
+    Assert.Equal("generated-profile", Assert.Single(factory.Runners).ProfileId);
+  }
+
+  [Fact]
   public async Task ReplayCompletesRealRoomDeliveryThroughPipeToolsAndSse()
   {
     var root = Path.Combine(

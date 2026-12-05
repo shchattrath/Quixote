@@ -41,6 +41,7 @@ public sealed class AcpReplaySessionRunnerFactory :
   IAcpSessionRunnerFactory
 {
   private readonly Dictionary<string, AcpReplayTranscript> _transcripts;
+  private readonly Func<AcpSessionLaunch, AcpReplayTranscript>? _transcriptFactory;
   private readonly AcpReplayToolExecutor? _toolExecutor;
   private readonly List<AcpReplaySessionRunner> _runners = [];
   private readonly object _gate = new();
@@ -58,6 +59,16 @@ public sealed class AcpReplaySessionRunnerFactory :
     _toolExecutor = toolExecutor;
   }
 
+  public AcpReplaySessionRunnerFactory(
+    Func<AcpSessionLaunch, AcpReplayTranscript> transcriptFactory,
+    AcpReplayToolExecutor? toolExecutor = null)
+  {
+    ArgumentNullException.ThrowIfNull(transcriptFactory);
+    _transcripts = new(StringComparer.Ordinal);
+    _transcriptFactory = transcriptFactory;
+    _toolExecutor = toolExecutor;
+  }
+
   public IReadOnlyList<AcpReplaySessionRunner> Runners
   {
     get
@@ -71,11 +82,13 @@ public sealed class AcpReplaySessionRunnerFactory :
 
   public IAcpSessionRunner Create(AcpSessionLaunch launch)
   {
-    if (!_transcripts.TryGetValue(launch.ProfileId, out var transcript))
+    if (!_transcripts.TryGetValue(launch.ProfileId, out var transcript) &&
+      _transcriptFactory is null)
     {
       throw new AcpReplayException(
         $"No replay transcript exists for profile '{launch.ProfileId}'.");
     }
+    transcript ??= CopyTranscript(_transcriptFactory!(launch));
 
     var runner = new AcpReplaySessionRunner(
       transcript,
