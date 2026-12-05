@@ -21,7 +21,7 @@ public sealed record QuixoteHostOptions
   public string AgentEngineWwwRootPath { get; init; } =
     Path.Combine(AppContext.BaseDirectory, "agent-engine-wwwroot");
   public string McpBridgePath { get; init; } =
-    Path.Combine(AppContext.BaseDirectory, "GroupChAIt.McpBridge.exe");
+    Path.Combine(AppContext.BaseDirectory, "mcp-bridge", "GroupChAIt.McpBridge.exe");
   public bool RequireWebUi { get; init; } = true;
   public bool InstallExternalIntegrations { get; init; } = true;
   public string? DoorbellExtensionPath { get; init; }
@@ -50,7 +50,7 @@ public sealed record QuixoteHostOptions
       PipeName = pipeName,
       WwwRootPath = Path.Combine(appBase, "wwwroot"),
       AgentEngineWwwRootPath = Path.Combine(appBase, "agent-engine-wwwroot"),
-      McpBridgePath = Path.Combine(appBase, "GroupChAIt.McpBridge.exe"),
+      McpBridgePath = Path.Combine(appBase, "mcp-bridge", "GroupChAIt.McpBridge.exe"),
       RequireWebUi = true,
       InstallExternalIntegrations = true,
       OwnedTempRoot = null,
@@ -81,7 +81,7 @@ public sealed record QuixoteHostOptions
       PipeName = string.IsNullOrWhiteSpace(pipeName) ? $"quixote-test-{runId}" : pipeName,
       WwwRootPath = wwwRootPath,
       AgentEngineWwwRootPath = Path.Combine(tempRoot, "agent-engine-wwwroot"),
-      McpBridgePath = Path.Combine(AppContext.BaseDirectory, "GroupChAIt.McpBridge.exe"),
+      McpBridgePath = Path.Combine(AppContext.BaseDirectory, "mcp-bridge", "GroupChAIt.McpBridge.exe"),
       RequireWebUi = requireWebUi,
       InstallExternalIntegrations = false,
       DoorbellExtensionPath = Path.Combine(tempRoot, "extensions", "groupchait-doorbell"),
