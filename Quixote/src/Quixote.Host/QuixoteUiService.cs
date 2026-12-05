@@ -470,7 +470,13 @@ internal sealed class QuixoteUiService
       .OrderBy(value => value.CreatedAt)
       .Take(_messages.Count - MaxRetainedMessages))
     {
-      _messages.TryRemove(message.Id, out _);
+      if (_messages.TryRemove(message.Id, out var removed))
+      {
+        foreach (var receipt in removed.Deliveries)
+        {
+          _deliveryStates.TryRemove(receipt.Id, out _);
+        }
+      }
     }
   }
 
