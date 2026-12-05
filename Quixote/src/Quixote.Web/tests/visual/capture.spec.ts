@@ -596,3 +596,19 @@ test("coalesces live events and ignores stale state responses", async ({ page })
   await page.waitForTimeout(250);
   await expect(page.locator(".brand-sub")).toHaveText("Fresh");
 });
+
+test("shows readable API failures for non-JSON and empty responses", async ({ page }) => {
+  let empty = false;
+  await page.route("**/api/state", (route) => route.fulfill({
+    status: 502,
+    headers: { "Content-Type": empty ? "application/json" : "text/plain" },
+    body: empty ? "" : "AgentEngine proxy timed out.",
+  }));
+
+  await page.goto("/");
+  await expect(page.getByTestId("global-error")).toHaveText(/AgentEngine proxy timed out/);
+
+  empty = true;
+  await page.reload();
+  await expect(page.getByTestId("global-error")).toHaveText(/Request failed \(502/);
+});

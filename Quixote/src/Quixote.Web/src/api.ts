@@ -6,9 +6,27 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  const value = await response.json();
+  const text = await response.text();
+  let value: unknown = text;
+  if (text) {
+    try {
+      value = JSON.parse(text);
+    } catch {
+      // Keep non-JSON gateway and proxy errors readable.
+    }
+  } else {
+    value = undefined;
+  }
   if (!response.ok) {
-    throw new Error(value ?? `Request failed (${response.status})`);
+    let message = "";
+    if (typeof value === "string") {
+      message = value.trim();
+    } else if (value && typeof value === "object") {
+      const error = value as { error?: unknown; message?: unknown; detail?: unknown };
+      message = [error.error, error.message, error.detail]
+        .find((item): item is string => typeof item === "string" && item.trim().length > 0)?.trim() ?? "";
+    }
+    throw new Error(message || `Request failed (${response.status}${response.statusText ? ` ${response.statusText}` : ""})`);
   }
   return value as T;
 }
