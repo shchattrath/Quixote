@@ -7,6 +7,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Quixote.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Quixote.Engine\Quixote.Engine.csproj" />
     <ProjectReference Include="..\Quixote.Engines.GroupChAIt\Quixote.Engines.GroupChAIt.csproj" />
     <ProjectReference Include="..\..\..\AgentEngine\src\GroupChAIt.Core\GroupChAIt.Core.csproj" />
