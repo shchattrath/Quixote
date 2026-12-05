@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using Quixote.Engine;
-using Quixote.Engines.GroupChAIt;
 
 namespace Quixote.Host;
 
@@ -90,14 +89,14 @@ internal sealed class QuixoteUiService
 
   public async Task<ItemsDto<McpServerDto>> ListMcpServersAsync(CancellationToken token)
   {
-    var engine = RequireCapability<GroupChAItEngine>(EngineCapabilities.McpManagement);
+    var engine = RequireCapability<IMcpManagementEngine>(EngineCapabilities.McpManagement);
     var servers = await engine.ListMcpServersAsync(token);
     return new ItemsDto<McpServerDto>(servers.Select(ToMcpDto).ToArray());
   }
 
   public async Task<McpServerDto> CreateMcpServerAsync(McpServerInputDto input, CancellationToken token)
   {
-    var engine = RequireCapability<GroupChAItEngine>(EngineCapabilities.McpManagement);
+    var engine = RequireCapability<IMcpManagementEngine>(EngineCapabilities.McpManagement);
     var id = string.IsNullOrWhiteSpace(input.Id) ? Slugify(input.Name) : input.Id.Trim();
     var existing = await engine.ListMcpServersAsync(token);
     if (existing.Any(server => string.Equals(server.Id, id, StringComparison.OrdinalIgnoreCase)))
@@ -108,17 +107,17 @@ internal sealed class QuixoteUiService
   }
 
   public Task<McpServerDto> UpdateMcpServerAsync(string id, McpServerInputDto input, CancellationToken token) =>
-    UpsertMcpServerAsync(RequireCapability<GroupChAItEngine>(EngineCapabilities.McpManagement), id, input, token);
+    UpsertMcpServerAsync(RequireCapability<IMcpManagementEngine>(EngineCapabilities.McpManagement), id, input, token);
 
   public async Task<object> DeleteMcpServerAsync(string id, CancellationToken token)
   {
-    var engine = RequireCapability<GroupChAItEngine>(EngineCapabilities.McpManagement);
+    var engine = RequireCapability<IMcpManagementEngine>(EngineCapabilities.McpManagement);
     await engine.DeleteMcpServerAsync(id, token);
     return new { deleted = true };
   }
 
   private static async Task<McpServerDto> UpsertMcpServerAsync(
-    GroupChAItEngine engine,
+    IMcpManagementEngine engine,
     string id,
     McpServerInputDto input,
     CancellationToken token)
@@ -133,7 +132,7 @@ internal sealed class QuixoteUiService
     }
     var isHttp = string.Equals(input.Transport, "http", StringComparison.OrdinalIgnoreCase);
     var saved = await engine.UpsertMcpServerAsync(
-      new GroupChAItMcpServerUpdate(
+      new McpServerUpdate(
         id.Trim(),
         input.Name.Trim(),
         input.Description?.Trim() ?? "",
@@ -148,7 +147,7 @@ internal sealed class QuixoteUiService
     return ToMcpDto(saved);
   }
 
-  private static McpServerDto ToMcpDto(GroupChAItMcpServer server)
+  private static McpServerDto ToMcpDto(McpServer server)
   {
     var isHttp = string.Equals(server.Type, "http", StringComparison.OrdinalIgnoreCase);
     return new McpServerDto(
