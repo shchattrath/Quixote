@@ -6,31 +6,21 @@ namespace Quixote.Host;
 internal sealed class AgentFramingService
 {
   private readonly EngineRegistry _engines;
-  private readonly string _filePath;
-  private readonly SemaphoreSlim _gate = new(1, 1);
+  private readonly AtomicJsonFile<FramingFile> _store;
   private FramingFile _data = new(DefaultLeadFraming(), new(StringComparer.Ordinal));
 
   public AgentFramingService(EngineRegistry engines, string dataDirectory)
   {
     ArgumentException.ThrowIfNullOrWhiteSpace(dataDirectory);
     _engines = engines;
-    _filePath = Path.Combine(dataDirectory, "framing.json");
+    _store = new AtomicJsonFile<FramingFile>(Path.Combine(dataDirectory, "framing.json"));
   }
 
   public async Task LoadAsync(CancellationToken token)
   {
-    if (!File.Exists(_filePath))
-    {
-      return;
-    }
-
     try
     {
-      await using var stream = File.OpenRead(_filePath);
-      var stored = await JsonSerializer.DeserializeAsync<FramingFile>(
-        stream,
-        new JsonSerializerOptions(JsonSerializerDefaults.Web),
-        token);
+      var stored = await _store.LoadAsync(token);
       if (stored is not null)
       {
         _data = stored;
@@ -38,7 +28,7 @@ internal sealed class AgentFramingService
     }
     catch (JsonException error)
     {
-      throw new InvalidDataException($"Quixote framing file is invalid: {_filePath}", error);
+      throw new InvalidDataException($"Quixote framing file is invalid: {_store.FilePath}", error);
     }
   }
 
@@ -90,56 +80,21 @@ internal sealed class AgentFramingService
     }
   }
 
-  private async Task UpdateAsync(Action<FramingFile> update, CancellationToken token)
-  {
-    Validate(token);
-    await _gate.WaitAsync(token);
-    try
-    {
-      var next = new FramingFile(
-        _data.Lead,
-        new Dictionary<string, AgentFraming>(_data.Agents, StringComparer.Ordinal));
-      update(next);
-      var directory = Path.GetDirectoryName(_filePath)!;
-      Directory.CreateDirectory(directory);
-      var tempPath = _filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-      try
+  private Task UpdateAsync(Action<FramingFile> update, CancellationToken token) =>
+    _store.UpdateAsync(
+      () =>
       {
-        await using (var stream = new FileStream(
-          tempPath,
-          FileMode.CreateNew,
-          FileAccess.Write,
-          FileShare.None,
-          16 * 1024,
-          FileOptions.Asynchronous | FileOptions.WriteThrough))
-        {
-          await JsonSerializer.SerializeAsync(
-            stream,
-            next,
-            new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true },
-            token);
-        }
-        File.Move(tempPath, _filePath, overwrite: true);
-        _data = next;
-      }
-      finally
-      {
-        if (File.Exists(tempPath))
-        {
-          File.Delete(tempPath);
-        }
-      }
-    }
-    finally
-    {
-      _gate.Release();
-    }
-  }
+        var next = new FramingFile(
+          _data.Lead,
+          new Dictionary<string, AgentFraming>(_data.Agents, StringComparer.Ordinal));
+        update(next);
+        return next;
+      },
+      next => _data = next,
+      token);
 
   private static void Validate(AgentFraming framing) =>
     ArgumentException.ThrowIfNullOrWhiteSpace(framing.SystemPrompt);
-
-  private static void Validate(CancellationToken token) => token.ThrowIfCancellationRequested();
 
   private static string Key(string engineId, string agentId) => $"{engineId}:{agentId}";
 
