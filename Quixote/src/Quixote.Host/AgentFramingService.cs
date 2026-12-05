@@ -3,7 +3,7 @@ using Quixote.Engine;
 
 namespace Quixote.Host;
 
-internal sealed class AgentFramingService
+internal sealed class AgentFramingService : IDisposable
 {
   private readonly EngineRegistry _engines;
   private readonly AtomicJsonFile<FramingFile> _store;
@@ -106,6 +106,8 @@ internal sealed class AgentFramingService
   private static AgentFraming DefaultWorkerFraming() => new(
     "You are a focused worker agent coordinated by Quixote, the lead owl. Deliver concrete work, surface risks, and ask only when the answer is needed to proceed.",
     "Worker");
+
+  public void Dispose() => _store.Dispose();
 
   private sealed class FramingFile
   {

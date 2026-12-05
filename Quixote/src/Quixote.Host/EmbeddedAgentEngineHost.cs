@@ -39,6 +39,7 @@ internal sealed class EmbeddedAgentEngineHost : IAsyncDisposable
   private LocalWebApiServer? _webServer;
   private AcpSessionManager? _acp;
   private RoomWakeCoordinator? _wake;
+  private McpServerManager? _mcpServers;
   private readonly ExternalIntegrationBootstrapper _externalBootstrapper;
 
   public EmbeddedAgentEngineHost(EmbeddedAgentEngineOptions options)
@@ -153,7 +154,7 @@ internal sealed class EmbeddedAgentEngineHost : IAsyncDisposable
 
     var configWriter =
       new CopilotConnectionConfigWriter(_options.ConfigDirectory);
-    var mcpServers = new McpServerManager(
+    _mcpServers = new McpServerManager(
       Path.Combine(_options.DataDirectory, "mcp-servers.json"),
       configWriter);
     if (seededLead is not null)
@@ -167,7 +168,7 @@ internal sealed class EmbeddedAgentEngineHost : IAsyncDisposable
     foreach (var profile in
       await _profiles.ListAsync(cancellationToken).ConfigureAwait(false))
     {
-      await mcpServers.SyncProfileAsync(
+      await _mcpServers.SyncProfileAsync(
         profile.Id,
         cancellationToken).ConfigureAwait(false);
     }
@@ -191,7 +192,7 @@ internal sealed class EmbeddedAgentEngineHost : IAsyncDisposable
       doorbellPath,
       Acp: _acp,
       MediaSearch: mediaSearch,
-      McpServers: mcpServers));
+      McpServers: _mcpServers));
     _webServer.Start();
     BaseUrl = _webServer.BaseUrl
       ?? throw new InvalidOperationException(
@@ -253,6 +254,15 @@ internal sealed class EmbeddedAgentEngineHost : IAsyncDisposable
       {
         errors.Add(error);
       }
+    }
+
+    try
+    {
+      _mcpServers?.Dispose();
+    }
+    catch (Exception error)
+    {
+      errors.Add(error);
     }
 
     if (_pipeHost is not null)

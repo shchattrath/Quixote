@@ -160,6 +160,24 @@ internal sealed class LocalAppHost : IAsyncDisposable
       errors.Add(error);
     }
 
+    try
+    {
+      _framing.Dispose();
+    }
+    catch (Exception error)
+    {
+      errors.Add(error);
+    }
+
+    try
+    {
+      _notes.Dispose();
+    }
+    catch (Exception error)
+    {
+      errors.Add(error);
+    }
+
     _httpClient.Dispose();
     return errors;
   }

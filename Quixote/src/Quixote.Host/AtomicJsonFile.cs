@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Quixote.Host;
 
-internal sealed class AtomicJsonFile<T>
+internal sealed class AtomicJsonFile<T> : IDisposable
 {
   private static readonly JsonSerializerOptions ReadOptions = new(JsonSerializerDefaults.Web);
   private static readonly JsonSerializerOptions WriteOptions = new(JsonSerializerDefaults.Web)
@@ -70,4 +70,6 @@ internal sealed class AtomicJsonFile<T>
       _gate.Release();
     }
   }
+
+  public void Dispose() => _gate.Dispose();
 }

@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace GroupChAIt.Core.Connections;
 
-public sealed partial class McpServerManager
+public sealed partial class McpServerManager : IDisposable
 {
   private readonly string _storagePath;
   private readonly CopilotConnectionConfigWriter _configWriter;
@@ -120,14 +120,41 @@ public sealed partial class McpServerManager
       return _servers;
     }
 
-    await using var stream = File.OpenRead(_storagePath);
-    var stored = await JsonSerializer.DeserializeAsync<List<StoredMcpServer>>(
-      stream,
-      new JsonSerializerOptions(JsonSerializerDefaults.Web),
-      cancellationToken);
-    _servers = (stored ?? [])
-      .ToDictionary(server => server.Id, StringComparer.Ordinal);
+    try
+    {
+      await using var stream = File.OpenRead(_storagePath);
+      var stored = await JsonSerializer.DeserializeAsync<List<StoredMcpServer>>(
+        stream,
+        new JsonSerializerOptions(JsonSerializerDefaults.Web),
+        cancellationToken);
+      _servers = (stored ?? [])
+        .ToDictionary(server => server.Id, StringComparer.Ordinal);
+    }
+    catch (JsonException error)
+    {
+      QuarantineCorruptFile(_storagePath, error);
+      _servers = new(StringComparer.Ordinal);
+    }
+
     return _servers;
+  }
+
+  public void Dispose() => _gate.Dispose();
+
+  private static void QuarantineCorruptFile(string path, JsonException error)
+  {
+    Console.Error.WriteLine($"Recovering corrupt MCP servers file '{path}': {error.Message}");
+    try
+    {
+      if (File.Exists(path))
+      {
+        File.Move(path, path + ".corrupt", overwrite: true);
+      }
+    }
+    catch (Exception moveError) when (moveError is IOException or UnauthorizedAccessException)
+    {
+      Console.Error.WriteLine($"Could not quarantine corrupt MCP servers file '{path}': {moveError.Message}");
+    }
   }
 
   private async Task SaveAsync(

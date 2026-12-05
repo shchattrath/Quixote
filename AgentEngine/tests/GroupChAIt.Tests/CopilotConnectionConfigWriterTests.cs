@@ -190,6 +190,28 @@ public sealed class CopilotConnectionConfigWriterTests
     }
   }
 
+  [Fact]
+  public async Task McpServerManager_recovers_from_corrupt_json_and_quarantines_file()
+  {
+    var directory = CreateTempDirectory();
+    try
+    {
+      var storagePath = Path.Combine(directory, "mcp-servers.json");
+      await File.WriteAllTextAsync(storagePath, "{ truncated");
+      var writer = new CopilotConnectionConfigWriter(Path.Combine(directory, "configs"));
+      using var manager = new McpServerManager(storagePath, writer);
+
+      var servers = await manager.ListAsync();
+
+      Assert.Empty(servers);
+      Assert.True(File.Exists(storagePath + ".corrupt"));
+    }
+    finally
+    {
+      Directory.Delete(directory, true);
+    }
+  }
+
   private static string CreateTempDirectory()
   {
     var directory = Path.Combine(
