@@ -30,7 +30,6 @@ public sealed class CopilotConnectionConfigWriter(string configDirectory)
 
     Directory.CreateDirectory(configDirectory);
     var configPath = GetPath(profileId);
-    var temporaryPath = $"{configPath}.{Guid.NewGuid():N}.tmp";
     var config = new
     {
       mcpServers = new Dictionary<string, object>
@@ -49,20 +48,12 @@ public sealed class CopilotConnectionConfigWriter(string configDirectory)
       }
     };
 
-    try
-    {
-      await File.WriteAllTextAsync(
-        temporaryPath,
-        JsonSerializer.Serialize(
-          config,
-          new JsonSerializerOptions { WriteIndented = true }),
-        cancellationToken);
-      File.Move(temporaryPath, configPath, true);
-    }
-    finally
-    {
-      File.Delete(temporaryPath);
-    }
+    await SecretFile.WriteAllTextAsync(
+      configPath,
+      JsonSerializer.Serialize(
+        config,
+        new JsonSerializerOptions { WriteIndented = true }),
+      cancellationToken);
 
     return new ProfileConnectionConfig(
       configPath,
@@ -145,6 +136,7 @@ public sealed class CopilotConnectionConfigWriter(string configDirectory)
       return;
     }
 
+    SecretFile.RestrictExisting(path);
     var root = JsonNode.Parse(await File.ReadAllTextAsync(path, cancellationToken))
       ?.AsObject() ?? throw new InvalidDataException("MCP config is invalid.");
     var mcpServers = root["mcpServers"] as JsonObject
@@ -186,19 +178,10 @@ public sealed class CopilotConnectionConfigWriter(string configDirectory)
       mcpServers[server.Id] = node;
     }
 
-    var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-    try
-    {
-      await File.WriteAllTextAsync(
-        temp,
-        root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }),
-        cancellationToken);
-      File.Move(temp, path, true);
-    }
-    finally
-    {
-      File.Delete(temp);
-    }
+    await SecretFile.WriteAllTextAsync(
+      path,
+      root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }),
+      cancellationToken);
   }
 
   private static void ValidateProfileId(string profileId)

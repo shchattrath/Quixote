@@ -120,6 +120,7 @@ public sealed partial class McpServerManager
       return _servers;
     }
 
+    SecretFile.RestrictExisting(_storagePath);
     await using var stream = File.OpenRead(_storagePath);
     var stored = await JsonSerializer.DeserializeAsync<List<StoredMcpServer>>(
       stream,
@@ -134,27 +135,12 @@ public sealed partial class McpServerManager
     IReadOnlyDictionary<string, StoredMcpServer> servers,
     CancellationToken cancellationToken)
   {
-    var directory = Path.GetDirectoryName(_storagePath);
-    if (!string.IsNullOrEmpty(directory))
-    {
-      Directory.CreateDirectory(directory);
-    }
-
-    var temp = _storagePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-    try
-    {
-      await File.WriteAllTextAsync(
-        temp,
-        JsonSerializer.Serialize(
-          servers.Values,
-          new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }),
-        cancellationToken);
-      File.Move(temp, _storagePath, true);
-    }
-    finally
-    {
-      File.Delete(temp);
-    }
+    await SecretFile.WriteAllTextAsync(
+      _storagePath,
+      JsonSerializer.Serialize(
+        servers.Values,
+        new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }),
+      cancellationToken);
   }
 
   private static StoredMcpServer Validate(
