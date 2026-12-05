@@ -1,6 +1,8 @@
+using System.Text.Json;
+
 namespace Quixote.Host;
 
-internal sealed class RoomNotesService
+internal sealed class RoomNotesService : IDisposable
 {
   private readonly AtomicJsonFile<Dictionary<string, NoteDto>> _store;
   private Dictionary<string, NoteDto> _notes = new(StringComparer.Ordinal);
@@ -13,7 +15,15 @@ internal sealed class RoomNotesService
 
   public async Task LoadAsync(CancellationToken token)
   {
-    _notes = await _store.LoadAsync(token) ?? new(StringComparer.Ordinal);
+    try
+    {
+      _notes = await _store.LoadAsync(token) ?? new(StringComparer.Ordinal);
+    }
+    catch (JsonException error)
+    {
+      QuarantineCorruptFile(_store.FilePath, error);
+      _notes = new(StringComparer.Ordinal);
+    }
   }
 
   public IReadOnlyList<NoteDto> List() =>
@@ -45,6 +55,24 @@ internal sealed class RoomNotesService
       },
       next => _notes = next,
       token);
+
+  public void Dispose() => _store.Dispose();
+
+  private static void QuarantineCorruptFile(string path, JsonException error)
+  {
+    Console.Error.WriteLine($"Recovering corrupt notes file '{path}': {error.Message}");
+    try
+    {
+      if (File.Exists(path))
+      {
+        File.Move(path, path + ".corrupt", overwrite: true);
+      }
+    }
+    catch (Exception moveError) when (moveError is IOException or UnauthorizedAccessException)
+    {
+      Console.Error.WriteLine($"Could not quarantine corrupt notes file '{path}': {moveError.Message}");
+    }
+  }
 }
 
 internal sealed record NoteDto(

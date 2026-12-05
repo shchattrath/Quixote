@@ -25,6 +25,35 @@ public sealed class AtomicJsonFileTests
       Assert.Equal(new SamplePayload("hello", 42), committed);
       Assert.Equal(new SamplePayload("hello", 42), await store.LoadAsync(CancellationToken.None));
       Assert.Empty(Directory.GetFiles(dir, "*.tmp"));
+      store.Dispose();
+    }
+    finally
+    {
+      if (Directory.Exists(dir))
+      {
+        Directory.Delete(dir, recursive: true);
+      }
+    }
+  }
+
+  [Fact]
+  public async Task RoomNotesService_RecoversCorruptNotesJsonAndQuarantinesFile()
+  {
+    var dir = Path.Combine(Path.GetTempPath(), "quixote-notes-corrupt-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(dir);
+    try
+    {
+      var notesPath = Path.Combine(dir, "notes.json");
+      await File.WriteAllTextAsync(notesPath, "{ corrupt json");
+
+      using var notes = new RoomNotesService(dir);
+      await notes.LoadAsync(CancellationToken.None);
+
+      Assert.Empty(notes.List());
+      Assert.True(File.Exists(notesPath + ".corrupt"));
+
+      await notes.SetAsync("k", "recovered", CancellationToken.None);
+      Assert.Single(notes.List());
     }
     finally
     {
