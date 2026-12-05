@@ -5,14 +5,15 @@ namespace Quixote.Host;
 
 internal sealed class AgentFramingService : IDisposable
 {
-  private readonly EngineRegistry _engines;
+  private readonly IAgentEngine _engine;
   private readonly AtomicJsonFile<FramingFile> _store;
   private FramingFile _data = new(DefaultLeadFraming(), new(StringComparer.Ordinal));
 
-  public AgentFramingService(EngineRegistry engines, string dataDirectory)
+  public AgentFramingService(IAgentEngine engine, string dataDirectory)
   {
+    ArgumentNullException.ThrowIfNull(engine);
     ArgumentException.ThrowIfNullOrWhiteSpace(dataDirectory);
-    _engines = engines;
+    _engine = engine;
     _store = new AtomicJsonFile<FramingFile>(Path.Combine(dataDirectory, "framing.json"));
   }
 
@@ -54,11 +55,10 @@ internal sealed class AgentFramingService : IDisposable
     Validate(framing);
     await UpdateAsync(data => data.Agents[Key(engineId, agentId)] = framing, token);
 
-    var engine = _engines.Active;
     if (applyToEngine &&
-        engine.EngineId == engineId &&
-        engine.Capabilities.HasFlag(EngineCapabilities.PromptOverrides) &&
-        engine is IAgentFramingEngine framingEngine)
+        _engine.EngineId == engineId &&
+        _engine.Capabilities.HasFlag(EngineCapabilities.PromptOverrides) &&
+        _engine is IAgentFramingEngine framingEngine)
     {
       await framingEngine.SetAgentFramingAsync(agentId, framing, token);
     }

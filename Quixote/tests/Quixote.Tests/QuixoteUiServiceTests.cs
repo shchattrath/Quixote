@@ -1,5 +1,6 @@
 ﻿using System.Net;
 using System.Net.Http.Json;
+using Quixote.Engines.GroupChAIt;
 using Quixote.Host;
 
 namespace Quixote.Tests;
@@ -14,10 +15,10 @@ public sealed class QuixoteUiServiceTests
     try
     {
       using var http = new HttpClient(new StubGroupChAItHandler());
-      var registry = new EngineRegistry(http, "http://127.0.0.1:49999");
-      var framing = new AgentFramingService(registry, tempDir);
-      var notes = new RoomNotesService(tempDir);
-      var service = new QuixoteUiService(registry, framing, notes);
+      var engine = new GroupChAItEngine(http, new GroupChAItEngineOptions { BaseUrl = "http://127.0.0.1:49999" });
+      using var framing = new AgentFramingService(engine, tempDir);
+      using var notes = new RoomNotesService(tempDir);
+      var service = new QuixoteUiService(engine, "http://127.0.0.1:49999", framing, notes);
 
       for (var i = 0; i < 200; i++)
       {

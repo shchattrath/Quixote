@@ -7,7 +7,8 @@ namespace Quixote.Host;
 
 internal sealed class QuixoteUiService
 {
-  private readonly EngineRegistry _engines;
+  private readonly IAgentEngine _engine;
+  private readonly string _groupChAItBaseUrl;
   private readonly AgentFramingService _framing;
   private readonly RoomNotesService _notes;
   private readonly ConcurrentDictionary<string, MessageRecord> _messages = new();
@@ -15,18 +16,21 @@ internal sealed class QuixoteUiService
   private const int MaxRetainedMessages = 200;
 
   public QuixoteUiService(
-    EngineRegistry engines,
+    IAgentEngine engine,
+    string groupChAItBaseUrl,
     AgentFramingService framing,
     RoomNotesService notes)
   {
-    _engines = engines;
+    ArgumentNullException.ThrowIfNull(engine);
+    _engine = engine;
+    _groupChAItBaseUrl = groupChAItBaseUrl;
     _framing = framing;
     _notes = notes;
   }
 
   public async Task<AppStateDto> GetStateAsync(CancellationToken token)
   {
-    var engine = _engines.Active;
+    var engine = _engine;
     var status = await engine.GetStatusAsync(token);
     var lead = _framing.Lead;
     if (!status.IsAvailable)
@@ -69,7 +73,7 @@ internal sealed class QuixoteUiService
     long resumeAfter,
     CancellationToken token)
   {
-    var engine = _engines.Active;
+    var engine = _engine;
     if (!engine.Capabilities.HasFlag(EngineCapabilities.LiveEvents) ||
       engine is not IEngineEventStream streamEngine)
     {
@@ -207,7 +211,7 @@ internal sealed class QuixoteUiService
     if (framing is not null)
     {
       await _framing.SetAsync(
-        _engines.Active.EngineId,
+        _engine.EngineId,
         info.Id,
         framing,
         token,
@@ -240,7 +244,7 @@ internal sealed class QuixoteUiService
     if (framing is not null)
     {
       await _framing.SetAsync(
-        _engines.Active.EngineId,
+        _engine.EngineId,
         info.Id,
         framing,
         token,
@@ -258,7 +262,7 @@ internal sealed class QuixoteUiService
     string? workingDirectory,
     CancellationToken token)
   {
-    var engine = _engines.Active;
+    var engine = _engine;
     var framing = _framing.Get(engine.EngineId, agentId);
     if (engine.Capabilities.HasFlag(EngineCapabilities.PromptOverrides) &&
         engine is IAgentFramingEngine framingEngine)
@@ -275,7 +279,7 @@ internal sealed class QuixoteUiService
 
   public async Task<MessageRecord> SendAsync(string agentId, string text, CancellationToken token)
   {
-    var engine = _engines.Active;
+    var engine = _engine;
     var framing = _framing.Get(engine.EngineId, agentId);
     var receipt = await engine.SendMessageAsync(agentId, AgentMessage.Create(text, framing), token);
     var record = new MessageRecord(
@@ -300,7 +304,6 @@ internal sealed class QuixoteUiService
     {
       throw new ArgumentException("At least one recipient is required.", nameof(agentIds));
     }
-    var activeEngine = _engines.Active;
     var room = RequireCapability<IRoomControlEngine>(EngineCapabilities.RoomControl);
     var receipt = await room.SendRoomMessageAsync(
       recipients,
@@ -308,7 +311,7 @@ internal sealed class QuixoteUiService
       token);
     var record = new MessageRecord(
       receipt.MessageId,
-      activeEngine.EngineId,
+      _engine.EngineId,
       "room",
       text,
       DateTimeOffset.UtcNow,
@@ -325,21 +328,21 @@ internal sealed class QuixoteUiService
     _notes.DeleteAsync(key, token);
 
   public Task<DeliveryState> GetDeliveryAsync(string agentId, string deliveryId, CancellationToken token) =>
-    _engines.Active.GetDeliveryAsync(agentId, deliveryId, token);
+    _engine.GetDeliveryAsync(agentId, deliveryId, token);
 
   public Task AnswerPromptAsync(
     string agentId,
     string requestId,
     IReadOnlyDictionary<string, IReadOnlyList<string>> answers,
     CancellationToken token) =>
-    _engines.Active.AnswerPromptAsync(agentId, requestId, answers, token);
+    _engine.AnswerPromptAsync(agentId, requestId, answers, token);
 
   public Task RespondToApprovalAsync(
     string agentId,
     string requestId,
     ApprovalDecision decision,
     CancellationToken token) =>
-    _engines.Active.RespondToApprovalAsync(agentId, requestId, decision, token);
+    _engine.RespondToApprovalAsync(agentId, requestId, decision, token);
 
   public Task ClearContextAsync(string agentId, CancellationToken token) =>
     RequireCapability(EngineCapabilities.ClearContext).ClearContextAsync(agentId, token);
@@ -355,9 +358,8 @@ internal sealed class QuixoteUiService
 
   public async Task<FramingDto> SetFramingAsync(string agentId, FramingDto dto, CancellationToken token)
   {
-    var engine = _engines.Active;
     var framing = await _framing.SetAsync(
-      engine.EngineId,
+      _engine.EngineId,
       agentId,
       new AgentFraming(dto.SystemPrompt, dto.Role, dto.Instructions),
       token);
@@ -381,7 +383,7 @@ internal sealed class QuixoteUiService
     return new AppStateDto(
       engine.EngineId,
       CapabilityNames(engine.Capabilities),
-      _engines.GroupChAItBaseUrl,
+      _groupChAItBaseUrl,
       status.IsAvailable,
       status.Detail,
       new LeadFramingDto("Quixote", "Lead", "Owl", ToDto(lead)),
@@ -414,13 +416,12 @@ internal sealed class QuixoteUiService
 
   private IAgentEngine RequireCapability(EngineCapabilities capability)
   {
-    var engine = _engines.Active;
-    if (!engine.Capabilities.HasFlag(capability))
+    if (!_engine.Capabilities.HasFlag(capability))
     {
       throw new UnsupportedCapabilityException(
-        $"The {engine.EngineId} engine does not advertise {capability}.");
+        $"The {_engine.EngineId} engine does not advertise {capability}.");
     }
-    return engine;
+    return _engine;
   }
 
   private T RequireCapability<T>(EngineCapabilities capability) where T : class

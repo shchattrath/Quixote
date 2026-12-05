@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Quixote.Engine;
+using Quixote.Engines.GroupChAIt;
 
 namespace Quixote.Host;
 
@@ -57,10 +58,12 @@ internal sealed class LocalAppHost : IAsyncDisposable
     ArgumentException.ThrowIfNullOrWhiteSpace(options.DataDirectory);
 
     _options = options;
-    var engines = new EngineRegistry(_httpClient, options.AgentEngineBaseUrl);
-    _framing = new AgentFramingService(engines, options.DataDirectory);
+    IAgentEngine engine = new GroupChAItEngine(
+      _httpClient,
+      new GroupChAItEngineOptions { BaseUrl = options.AgentEngineBaseUrl });
+    _framing = new AgentFramingService(engine, options.DataDirectory);
     _notes = new RoomNotesService(options.DataDirectory);
-    _ui = new QuixoteUiService(engines, _framing, _notes);
+    _ui = new QuixoteUiService(engine, options.AgentEngineBaseUrl, _framing, _notes);
   }
 
   public string? WebUiUrl { get; private set; }
