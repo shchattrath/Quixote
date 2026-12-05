@@ -21,11 +21,18 @@ internal sealed class RoomNotesService
       return;
     }
 
-    await using var stream = File.OpenRead(_filePath);
-    _notes = await JsonSerializer.DeserializeAsync<Dictionary<string, NoteDto>>(
-      stream,
-      new JsonSerializerOptions(JsonSerializerDefaults.Web),
-      token) ?? new(StringComparer.Ordinal);
+    try
+    {
+      await using var stream = File.OpenRead(_filePath);
+      _notes = await JsonSerializer.DeserializeAsync<Dictionary<string, NoteDto>>(
+        stream,
+        new JsonSerializerOptions(JsonSerializerDefaults.Web),
+        token) ?? throw new InvalidDataException($"Quixote notes file is invalid: {_filePath}");
+    }
+    catch (JsonException error)
+    {
+      throw new InvalidDataException($"Quixote notes file is invalid: {_filePath}", error);
+    }
   }
 
   public IReadOnlyList<NoteDto> List() =>
