@@ -16,7 +16,8 @@ public sealed class GroupChAItEngine :
   IAgentFramingEngine,
   IEngineEventStream,
   IRoomControlEngine,
-  IAgentLifecycleEngine
+  IAgentLifecycleEngine,
+  IMcpManagementEngine
 {
   public const int MaxRequestBodyBytes = 64 * 1024;
 
@@ -470,7 +471,7 @@ public sealed class GroupChAItEngine :
       Role: profile.Role);
   }
 
-  public async Task<IReadOnlyList<GroupChAItMcpServer>> ListMcpServersAsync(
+  public async Task<IReadOnlyList<McpServer>> ListMcpServersAsync(
     CancellationToken cancellationToken = default)
   {
     var servers = await SendAsync<List<McpServerDto>>(
@@ -481,8 +482,8 @@ public sealed class GroupChAItEngine :
     return servers.Select(ToMcpServer).ToList();
   }
 
-  public async Task<GroupChAItMcpServer> UpsertMcpServerAsync(
-    GroupChAItMcpServerUpdate update,
+  public async Task<McpServer> UpsertMcpServerAsync(
+    McpServerUpdate update,
     CancellationToken cancellationToken = default)
   {
     ArgumentNullException.ThrowIfNull(update);
@@ -544,7 +545,7 @@ public sealed class GroupChAItEngine :
       Role: profile.Role,
       Detail: profile.QuixoteFraming is null ? null : "Quixote framing applied");
 
-  private static GroupChAItMcpServer ToMcpServer(McpServerDto server) =>
+  private static McpServer ToMcpServer(McpServerDto server) =>
     new(
       server.Id,
       server.Name,
@@ -766,31 +767,3 @@ public sealed class GroupChAItEngine :
     new(EngineErrorKind.Protocol, detail);
 
 }
-
-public sealed record GroupChAItMcpServer(
-  string Id,
-  string Name,
-  string Description,
-  string? LogoUrl,
-  string Type,
-  bool Enabled,
-  IReadOnlyList<string> AgentIds,
-  string? Command,
-  string? Url,
-  int ArgumentCount,
-  IReadOnlyList<string> EnvironmentVariableNames,
-  IReadOnlyList<string> HeaderNames);
-
-public sealed record GroupChAItMcpServerUpdate(
-  string Id,
-  string Name,
-  string Description,
-  string? LogoUrl,
-  string Type,
-  bool Enabled,
-  IReadOnlyList<string> AgentIds,
-  string? Command = null,
-  string? Url = null,
-  IReadOnlyList<string>? Args = null,
-  IReadOnlyDictionary<string, string>? Environment = null,
-  IReadOnlyDictionary<string, string>? Headers = null);

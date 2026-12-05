@@ -113,3 +113,21 @@ public interface IAgentLifecycleEngine
 
   Task<AgentLifecycleInfo> StopAgentAsync(string agentId, CancellationToken cancellationToken = default);
 }
+
+/// <summary>
+/// Optional engine capability for managing MCP servers used by agent sessions.
+/// Advertised via <see cref="EngineCapabilities.McpManagement"/>.
+/// </summary>
+public interface IMcpManagementEngine
+{
+  Task<IReadOnlyList<McpServer>> ListMcpServersAsync(
+    CancellationToken cancellationToken = default);
+
+  Task<McpServer> UpsertMcpServerAsync(
+    McpServerUpdate update,
+    CancellationToken cancellationToken = default);
+
+  Task DeleteMcpServerAsync(
+    string id,
+    CancellationToken cancellationToken = default);
+}

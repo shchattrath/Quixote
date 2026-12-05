@@ -436,7 +436,8 @@ public sealed class GroupChAItEngineTests
       }]
       """);
 
-    var server = Assert.Single(await CreateEngine().ListMcpServersAsync());
+    IMcpManagementEngine mcp = CreateEngine();
+    var server = Assert.Single(await mcp.ListMcpServersAsync());
 
     Assert.Equal("GitHub", server.Name);
     Assert.Equal("Repository tools", server.Description);
@@ -461,7 +462,7 @@ public sealed class GroupChAItEngineTests
     _handler.Respond(HttpStatusCode.OK, """{ "deleted": true }""");
     var engine = CreateEngine();
 
-    var saved = await engine.UpsertMcpServerAsync(new GroupChAItMcpServerUpdate(
+    var saved = await engine.UpsertMcpServerAsync(new McpServerUpdate(
       "github",
       "GitHub",
       "Repository tools",
@@ -500,7 +501,7 @@ public sealed class GroupChAItEngineTests
       """);
     var engine = CreateEngine();
 
-    var created = await engine.UpsertMcpServerAsync(new GroupChAItMcpServerUpdate(
+    var created = await engine.UpsertMcpServerAsync(new McpServerUpdate(
       "fs",
       "Filesystem",
       "Local files",
@@ -510,7 +511,7 @@ public sealed class GroupChAItEngineTests
       ["host"],
       Command: "npx",
       Args: ["-y", "@modelcontextprotocol/server-filesystem"]));
-    var toggled = await engine.UpsertMcpServerAsync(new GroupChAItMcpServerUpdate(
+    var toggled = await engine.UpsertMcpServerAsync(new McpServerUpdate(
       "fs",
       "Filesystem",
       "Local files",
