@@ -219,6 +219,10 @@ internal sealed class LocalAppHost : IAsyncDisposable
       var requestId = Interlocked.Increment(ref _nextRequestId);
       var task = HandleTrackedAsync(requestId, context, cancellationToken);
       _inFlightRequests[requestId] = task;
+      if (task.IsCompleted)
+      {
+        _inFlightRequests.TryRemove(requestId, out _);
+      }
     }
   }
 
@@ -244,6 +248,15 @@ internal sealed class LocalAppHost : IAsyncDisposable
       var path = Uri.UnescapeDataString(context.Request.Url!.AbsolutePath);
       if (path.StartsWith("/api/", StringComparison.Ordinal))
       {
+        if (!IsTrustedApiRequest(context.Request))
+        {
+          await WriteJsonAsync(
+            context.Response,
+            "Forbidden.",
+            HttpStatusCode.Forbidden,
+            cancellationToken).ConfigureAwait(false);
+          return;
+        }
         await HandleApiAsync(context, cancellationToken).ConfigureAwait(false);
         return;
       }
@@ -291,6 +304,25 @@ internal sealed class LocalAppHost : IAsyncDisposable
       {
       }
     }
+  }
+
+  private bool IsTrustedApiRequest(HttpListenerRequest request)
+  {
+    var expectedAuthority = new Uri(WebUiUrl!).Authority;
+    if (!string.Equals(
+      request.Headers["Host"],
+      expectedAuthority,
+      StringComparison.OrdinalIgnoreCase))
+    {
+      return false;
+    }
+
+    var origin = request.Headers["Origin"];
+    return string.IsNullOrEmpty(origin) ||
+      string.Equals(
+        origin,
+        $"http://{expectedAuthority}",
+        StringComparison.OrdinalIgnoreCase);
   }
 
   private async Task HandleApiAsync(HttpListenerContext context, CancellationToken token)
@@ -360,7 +392,7 @@ internal sealed class LocalAppHost : IAsyncDisposable
     else if (method == "POST" && TryParseSegments(path, "/api/turns/", 2, out var turnPath)
       && turnPath[1] == "cancel")
     {
-      var request = context.Request.ContentLength64 == 0
+      var request = !context.Request.HasEntityBody
         ? new CancelTurnRequest(null)
         : await ReadJsonAsync<CancelTurnRequest>(context.Request, token).ConfigureAwait(false);
       await _ui.CancelTurnAsync(turnPath[0], request.DeliveryId, token).ConfigureAwait(false);
@@ -391,7 +423,7 @@ internal sealed class LocalAppHost : IAsyncDisposable
     else if (method == "POST" && TryParseSegments(path, "/api/agents/", 2, out var startAgentPath)
       && startAgentPath[1] == "start")
     {
-      var request = context.Request.ContentLength64 == 0
+      var request = !context.Request.HasEntityBody
         ? new StartAgentRequest(null)
         : await ReadJsonAsync<StartAgentRequest>(context.Request, token).ConfigureAwait(false);
       result = await _ui.StartAgentAsync(startAgentPath[0], request.WorkingDirectory, token).ConfigureAwait(false);
@@ -577,11 +609,21 @@ internal sealed class LocalAppHost : IAsyncDisposable
     {
       throw new ArgumentException("Request body is too large.");
     }
+
     await using var stream = request.InputStream;
-    var value = await JsonSerializer.DeserializeAsync<T>(
-      stream,
-      JsonOptions,
-      token).ConfigureAwait(false);
+    using var buffer = new MemoryStream();
+    var chunk = new byte[4096];
+    int read;
+    while ((read = await stream.ReadAsync(chunk, token).ConfigureAwait(false)) > 0)
+    {
+      if (buffer.Length + read > MaxRequestBodyBytes)
+      {
+        throw new ArgumentException("Request body is too large.");
+      }
+      await buffer.WriteAsync(chunk.AsMemory(0, read), token).ConfigureAwait(false);
+    }
+
+    var value = JsonSerializer.Deserialize<T>(buffer.ToArray(), JsonOptions);
     return value ?? throw new ArgumentException("Request body is required.");
   }
 
