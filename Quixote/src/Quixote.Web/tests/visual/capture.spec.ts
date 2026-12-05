@@ -488,3 +488,34 @@ test("exposes the semantic UI contract through roles, test IDs, and keyboard beh
 
   expect(errors).toEqual([]);
 });
+
+test("restricts MCP logo schemes and retries after a URL change", async ({ page }) => {
+  await installApiMocks(page);
+  await page.route("https://logos.example/**", async (route) => {
+    if (route.request().url().endsWith("/broken.svg")) {
+      await route.abort("failed");
+      return;
+    }
+    await route.fulfill({
+      contentType: "image/svg+xml",
+      body: "<svg xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M0 0h1v1H0z\"/></svg>",
+    });
+  });
+
+  await page.goto("/");
+  await page.getByRole("tab", { name: "MCP Manager" }).click();
+  await page.getByRole("button", { name: "+ Add server" }).click();
+  const logoInput = page.getByLabel("Logo URL");
+
+  await logoInput.fill("javascript:alert(1)");
+  await expect(page.locator(".mcp-editor-logo img")).toHaveCount(0);
+
+  await logoInput.fill("https://logos.example/broken.svg");
+  await expect(page.locator(".mcp-editor-logo img")).toHaveCount(0);
+
+  await logoInput.fill("https://logos.example/good.svg");
+  await expect(page.locator(".mcp-editor-logo img")).toHaveAttribute(
+    "src",
+    "https://logos.example/good.svg",
+  );
+});
