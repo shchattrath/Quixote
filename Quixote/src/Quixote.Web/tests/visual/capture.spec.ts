@@ -533,3 +533,66 @@ test("enables MCP Manager from McpManagement alone without a Test control", asyn
   await expect(page.getByRole("button", { name: "+ Add server" })).toBeEnabled();
   await expect(page.locator(".mcp-card").getByRole("button", { name: "Test" })).toHaveCount(0);
 });
+
+test("coalesces live events and ignores stale state responses", async ({ page }) => {
+  await page.addInitScript(() => {
+    class FakeEventSource {
+      onopen: (() => void) | null = null;
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      onerror: (() => void) | null = null;
+
+      constructor(public readonly url: string) {
+        (window as unknown as { quixoteEventSource: FakeEventSource }).quixoteEventSource = this;
+        window.setTimeout(() => this.onopen?.(), 0);
+      }
+
+      close() {}
+    }
+    window.EventSource = FakeEventSource as unknown as typeof EventSource;
+  });
+
+  let requests = 0;
+  let phase: "normal" | "stale" | "fresh" = "normal";
+  await page.route("**/api/state", async (route) => {
+    requests += 1;
+    const responsePhase = phase;
+    const response = {
+      ...MOCK_STATE,
+      lead: {
+        ...MOCK_STATE.lead,
+        role: responsePhase === "stale" ? "Stale" : responsePhase === "fresh" ? "Fresh" : "Lead",
+      },
+    };
+    if (responsePhase === "stale") await new Promise((resolve) => setTimeout(resolve, 200));
+    await route.fulfill({ json: response });
+  });
+  await page.goto("/");
+  await expect.poll(() => requests).toBeGreaterThan(0);
+  await expect(page.locator(".brand-sub")).toHaveText("Lead");
+  await expect.poll(() => page.evaluate(() =>
+    Boolean((window as unknown as { quixoteEventSource?: unknown }).quixoteEventSource),
+  )).toBe(true);
+  const initialRequests = requests;
+
+  const emit = () => page.evaluate(() => {
+    const source = (window as unknown as {
+      quixoteEventSource: { onmessage: ((event: MessageEvent) => void) | null };
+    }).quixoteEventSource;
+    source.onmessage?.(new MessageEvent("message"));
+  });
+
+  await emit();
+  await emit();
+  await emit();
+  await expect.poll(() => requests).toBe(initialRequests + 1);
+
+  phase = "stale";
+  await emit();
+  await expect.poll(() => requests).toBe(initialRequests + 2);
+  phase = "fresh";
+  await emit();
+  await expect.poll(() => requests).toBe(initialRequests + 3);
+  await expect(page.locator(".brand-sub")).toHaveText("Fresh");
+  await page.waitForTimeout(250);
+  await expect(page.locator(".brand-sub")).toHaveText("Fresh");
+});
