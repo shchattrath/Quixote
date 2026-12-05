@@ -81,6 +81,7 @@ export default function App() {
   const [framing, setFraming] = useState<Framing>(EMPTY.lead.framing);
   const [leadFraming, setLeadFraming] = useState<Framing>(EMPTY.lead.framing);
   const leadDirty = useRef(false);
+  const refreshRequestId = useRef(0);
 
   const selected = state.agents.find((agent) => agent.id === profileId) ?? state.agents[0];
   const chatAgent = state.agents.find((agent) => agent.id === chatId);
@@ -91,8 +92,10 @@ export default function App() {
   );
 
   async function refresh() {
+    const requestId = ++refreshRequestId.current;
     try {
       const next = await api.state();
+      if (requestId !== refreshRequestId.current) return;
       setState(next);
       if (!leadDirty.current) setLeadFraming(next.lead.framing);
       setChatId((current) =>
@@ -103,6 +106,7 @@ export default function App() {
           : next.agents[0]?.id ?? "");
       setError("");
     } catch (cause) {
+      if (requestId !== refreshRequestId.current) return;
       setError(cause instanceof Error ? cause.message : String(cause));
     }
   }
@@ -142,10 +146,17 @@ export default function App() {
       return;
     }
     const source = new EventSource("/api/events");
+    let refreshTimer: number | undefined;
     source.onopen = () => setEventStreamLive(true);
-    source.onmessage = () => void refresh();
+    source.onmessage = () => {
+      window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(() => void refresh(), 50);
+    };
     source.onerror = () => setEventStreamLive(false);
-    return () => source.close();
+    return () => {
+      window.clearTimeout(refreshTimer);
+      source.close();
+    };
   }, [hasLiveEvents, state.isAvailable, state.engineId]);
 
   useEffect(() => {
