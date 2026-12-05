@@ -816,8 +816,10 @@ function McpManager(props: {
 
 function McpLogo({ server, size }: { server: McpServer; size: number }) {
   const [failed, setFailed] = useState(false);
-  if (server.logoUrl && !failed) {
-    return <img className="mcp-logo" width={size} height={size} src={server.logoUrl} alt={`${server.name} logo`} onError={() => setFailed(true)} />;
+  const logoUrl = safeExternalLogoUrl(server.logoUrl);
+  useEffect(() => setFailed(false), [logoUrl]);
+  if (logoUrl && !failed) {
+    return <img className="mcp-logo" width={size} height={size} src={logoUrl} alt={`${server.name} logo`} onError={() => setFailed(true)} />;
   }
   const mark = server.name.toLowerCase().includes("github")
       ? "GH"
@@ -825,6 +827,16 @@ function McpLogo({ server, size }: { server: McpServer; size: number }) {
         ? "PG"
         : server.name.slice(0, 2).toUpperCase() || "MC";
   return <span className={`mcp-logo fallback ${mark.toLowerCase()}`} style={{ width: size, height: size }}>{mark}</span>;
+}
+
+function safeExternalLogoUrl(value: string | null): string | null {
+  if (!value?.trim()) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
+  } catch {
+    return null;
+  }
 }
 
 
