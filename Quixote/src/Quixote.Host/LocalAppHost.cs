@@ -18,6 +18,24 @@ internal sealed class LocalAppHost : IAsyncDisposable
 {
   private const int MaxRequestBodyBytes = 32 * 1024;
   private const int MaxPortBindAttempts = 5;
+  private static readonly IReadOnlyDictionary<string, string> MimeTypes =
+    new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+      [".html"] = "text/html; charset=utf-8",
+      [".js"] = "text/javascript; charset=utf-8",
+      [".mjs"] = "text/javascript; charset=utf-8",
+      [".css"] = "text/css; charset=utf-8",
+      [".svg"] = "image/svg+xml",
+      [".png"] = "image/png",
+      [".jpg"] = "image/jpeg",
+      [".jpeg"] = "image/jpeg",
+      [".webp"] = "image/webp",
+      [".ico"] = "image/x-icon",
+      [".json"] = "application/json; charset=utf-8",
+      [".map"] = "application/json; charset=utf-8",
+      [".woff"] = "font/woff",
+      [".woff2"] = "font/woff2",
+    };
   private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
   private readonly LocalAppHostOptions _options;
   private readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(30) };
@@ -68,8 +86,8 @@ internal sealed class LocalAppHost : IAsyncDisposable
     var (listener, prefix) = StartLoopbackListener();
     _listener = listener;
     _stop = new CancellationTokenSource();
-    _listenerTask = Task.Run(() => RunAsync(_stop.Token), CancellationToken.None);
     WebUiUrl = prefix;
+    _listenerTask = Task.Run(() => RunAsync(_stop.Token), CancellationToken.None);
   }
 
   public async ValueTask DisposeAsync()
@@ -241,6 +259,16 @@ internal sealed class LocalAppHost : IAsyncDisposable
   {
     try
     {
+      if (!IsTrustedRequest(context.Request))
+      {
+        await WriteJsonAsync(
+          context.Response,
+          "Forbidden.",
+          HttpStatusCode.Forbidden,
+          cancellationToken).ConfigureAwait(false);
+        return;
+      }
+
       var path = Uri.UnescapeDataString(context.Request.Url!.AbsolutePath);
       if (path.StartsWith("/api/", StringComparison.Ordinal))
       {
@@ -468,9 +496,11 @@ internal sealed class LocalAppHost : IAsyncDisposable
 
   private async Task StreamEventsAsync(HttpListenerContext context, CancellationToken token)
   {
+    using var streamCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+    var streamToken = streamCts.Token;
     var resumeAfter = 0L;
     _ = long.TryParse(context.Request.Headers["Last-Event-ID"], out resumeAfter);
-    var (status, events) = await _ui.OpenEventStreamAsync(resumeAfter, token).ConfigureAwait(false);
+    var (status, events) = await _ui.OpenEventStreamAsync(resumeAfter, streamToken).ConfigureAwait(false);
     if (!status.IsAvailable || events is null)
     {
       await WriteJsonAsync(
@@ -490,8 +520,8 @@ internal sealed class LocalAppHost : IAsyncDisposable
 
     try
     {
-      await WriteSseAsync(response, "retry: 3000\n\n", token).ConfigureAwait(false);
-      await foreach (var engineEvent in events.WithCancellation(token))
+      await WriteSseAsync(response, "retry: 3000\n\n", streamToken).ConfigureAwait(false);
+      await foreach (var engineEvent in events.WithCancellation(streamToken))
       {
         var json = JsonSerializer.Serialize(
           engineEvent,
@@ -499,16 +529,15 @@ internal sealed class LocalAppHost : IAsyncDisposable
         var id = engineEvent.Sequence is null
           ? ""
           : $"id: {engineEvent.Sequence}\n";
-        await WriteSseAsync(response, $"{id}data: {json}\n\n", token).ConfigureAwait(false);
+        await WriteSseAsync(response, $"{id}data: {json}\n\n", streamToken).ConfigureAwait(false);
       }
     }
-    catch (OperationCanceledException) when (token.IsCancellationRequested)
+    catch (OperationCanceledException) when (streamToken.IsCancellationRequested)
     {
     }
-    catch (Exception error) when (
-      (error is IOException or HttpListenerException or EngineException) &&
-      !token.IsCancellationRequested)
+    catch (Exception error) when (IsExpectedStreamEnd(error) && !streamToken.IsCancellationRequested)
     {
+      streamCts.Cancel();
     }
   }
 
@@ -545,15 +574,9 @@ internal sealed class LocalAppHost : IAsyncDisposable
       }
     }
 
-    context.Response.ContentType = Path.GetExtension(file).ToLowerInvariant() switch
-    {
-      ".html" => "text/html; charset=utf-8",
-      ".js" => "text/javascript; charset=utf-8",
-      ".css" => "text/css; charset=utf-8",
-      ".svg" => "image/svg+xml",
-      ".json" => "application/json; charset=utf-8",
-      _ => "application/octet-stream",
-    };
+    context.Response.ContentType = MimeTypes.GetValueOrDefault(
+      Path.GetExtension(file),
+      "application/octet-stream");
     await context.Response.OutputStream.WriteAsync(
       await File.ReadAllBytesAsync(file, token).ConfigureAwait(false),
       token).ConfigureAwait(false);
@@ -578,12 +601,40 @@ internal sealed class LocalAppHost : IAsyncDisposable
       throw new ArgumentException("Request body is too large.");
     }
     await using var stream = request.InputStream;
-    var value = await JsonSerializer.DeserializeAsync<T>(
-      stream,
-      JsonOptions,
-      token).ConfigureAwait(false);
+    using var buffer = new MemoryStream();
+    var chunk = new byte[4096];
+    while (true)
+    {
+      var read = await stream.ReadAsync(chunk, token).ConfigureAwait(false);
+      if (read == 0)
+      {
+        break;
+      }
+      if (buffer.Length + read > MaxRequestBodyBytes)
+      {
+        throw new ArgumentException("Request body is too large.");
+      }
+      await buffer.WriteAsync(chunk.AsMemory(0, read), token).ConfigureAwait(false);
+    }
+    var value = JsonSerializer.Deserialize<T>(buffer.ToArray(), JsonOptions);
     return value ?? throw new ArgumentException("Request body is required.");
   }
+
+  private bool IsTrustedRequest(HttpListenerRequest request)
+  {
+    var expectedHost = new Uri(WebUiUrl!).Authority;
+    if (!string.Equals(request.Headers["Host"], expectedHost, StringComparison.OrdinalIgnoreCase))
+    {
+      return false;
+    }
+
+    var origin = request.Headers["Origin"];
+    return string.IsNullOrEmpty(origin) ||
+      string.Equals(origin, $"http://{expectedHost}", StringComparison.OrdinalIgnoreCase);
+  }
+
+  private static bool IsExpectedStreamEnd(Exception error) =>
+    error is EngineException or IOException or HttpListenerException or ObjectDisposedException;
 
   private static async Task TryWriteJsonAsync(
     HttpListenerResponse response,
