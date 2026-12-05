@@ -41,7 +41,9 @@
           SkipUnchangedFiles="true" />
   </Target>
 
-  <Target Name="CopyWebUi" AfterTargets="Build" Condition="Exists('..\Quixote.Web\dist')">
+  <Target Name="CopyWebUi" AfterTargets="Build">
+    <Error Condition="!Exists('..\Quixote.Web\dist\index.html')"
+           Text="Quixote web UI assets are missing (..\Quixote.Web\dist\index.html). Run 'npm run build' in Quixote\src\Quixote.Web before building Quixote.App." />
     <RemoveDir Directories="$(OutDir)wwwroot" />
     <ItemGroup>
       <WebUiOutput Include="..\Quixote.Web\dist\**\*" />
