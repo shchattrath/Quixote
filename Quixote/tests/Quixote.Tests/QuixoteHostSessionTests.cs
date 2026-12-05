@@ -304,6 +304,27 @@ public sealed class QuixoteHostSessionTests
     Assert.False(IsProcessRunning(childPid));
   }
 
+  [Fact]
+  public void HostOptions_McpBridgePath_TargetsIsolatedMcpBridgeSubfolder()
+  {
+    var baseDir = Path.Combine(Path.GetTempPath(), "quixote-app-base");
+    var expectedDefault = Path.Combine(baseDir, "mcp-bridge", "GroupChAIt.McpBridge.exe");
+    var expectedAppBase = Path.Combine(AppContext.BaseDirectory, "mcp-bridge", "GroupChAIt.McpBridge.exe");
+
+    var defaultOptions = QuixoteHostOptions.CreateDefault(baseDir);
+    Assert.Equal(expectedDefault, defaultOptions.McpBridgePath);
+
+    var isolatedOptions = QuixoteHostOptions.CreateIsolated(requireWebUi: false);
+    try
+    {
+      Assert.Equal(expectedAppBase, isolatedOptions.McpBridgePath);
+    }
+    finally
+    {
+      DeleteDirectoryIfExists(isolatedOptions.OwnedTempRoot!);
+    }
+  }
+
   private static bool IsProcessRunning(int pid)
   {
     try

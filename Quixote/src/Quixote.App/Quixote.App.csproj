@@ -37,7 +37,7 @@
       <McpBridgeOutput Include="..\..\..\AgentEngine\src\GroupChAIt.McpBridge\bin\$(Configuration)\net10.0\**\*" />
     </ItemGroup>
     <Copy SourceFiles="@(McpBridgeOutput)"
-          DestinationFiles="@(McpBridgeOutput->'$(OutDir)%(RecursiveDir)%(Filename)%(Extension)')"
+          DestinationFiles="@(McpBridgeOutput->'$(OutDir)mcp-bridge\%(RecursiveDir)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true" />
   </Target>
 
