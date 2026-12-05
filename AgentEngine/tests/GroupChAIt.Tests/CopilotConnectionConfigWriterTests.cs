@@ -1,4 +1,7 @@
 using System.Text.Json;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Runtime.Versioning;
 using GroupChAIt.Core.Connections;
 
 namespace GroupChAIt.Tests;
@@ -125,6 +128,45 @@ public sealed class CopilotConnectionConfigWriterTests
       writer.Delete(profileId);
 
       Assert.False(File.Exists(result.ConfigPath));
+    }
+    finally
+    {
+      Directory.Delete(directory, true);
+    }
+  }
+
+  [Fact]
+  public async Task Profile_and_server_config_are_private_to_the_current_user()
+  {
+    var directory = CreateTempDirectory();
+    try
+    {
+      var writer = new CopilotConnectionConfigWriter(directory);
+      var profileId = Guid.NewGuid().ToString("N");
+      var result = await writer.WriteAsync(profileId, "bridge.exe", "runtime-token");
+      var storagePath = Path.Combine(directory, "mcp-servers.json");
+      var manager = new McpServerManager(storagePath, writer);
+      await manager.UpsertAsync(new McpServerInput(
+        "remote",
+        "Remote",
+        "Authenticated MCP server",
+        null,
+        "http",
+        true,
+        [profileId],
+        Url: "https://mcp.example.test",
+        Headers: new Dictionary<string, string> { ["Authorization"] = "Bearer secret" }));
+
+      if (OperatingSystem.IsWindows())
+      {
+        AssertPrivateWindowsAcl(result.ConfigPath);
+        AssertPrivateWindowsAcl(storagePath);
+      }
+      else
+      {
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(result.ConfigPath));
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(storagePath));
+      }
     }
     finally
     {
@@ -284,5 +326,22 @@ public sealed class CopilotConnectionConfigWriterTests
       Guid.NewGuid().ToString("N"));
     Directory.CreateDirectory(directory);
     return directory;
+  }
+
+  [SupportedOSPlatform("windows")]
+  private static void AssertPrivateWindowsAcl(string path)
+  {
+    var security = new FileInfo(path).GetAccessControl(AccessControlSections.Access);
+    Assert.True(security.AreAccessRulesProtected);
+    var rules = security.GetAccessRules(
+      true,
+      true,
+      typeof(SecurityIdentifier))
+      .Cast<FileSystemAccessRule>()
+      .Where(rule => rule.AccessControlType == AccessControlType.Allow)
+      .ToList();
+    var currentUser = WindowsIdentity.GetCurrent().User!;
+    Assert.All(rules, rule => Assert.Equal(currentUser, rule.IdentityReference));
+    Assert.Contains(rules, rule => rule.FileSystemRights == FileSystemRights.FullControl);
   }
 }
