@@ -244,7 +244,7 @@ public sealed class CopilotConnectionConfigWriterTests
       var writer = new CopilotConnectionConfigWriter(directory);
       var profileId = Guid.NewGuid().ToString("N");
       var result = await writer.WriteAsync(profileId, "bridge.exe", "runtime-token");
-      var manager = new McpServerManager(Path.Combine(directory, "mcp-servers.json"), writer);
+      using var manager = new McpServerManager(Path.Combine(directory, "mcp-servers.json"), writer);
 
       var error = await Assert.ThrowsAsync<ArgumentException>(() =>
         manager.UpsertAsync(new McpServerInput(
@@ -281,7 +281,7 @@ public sealed class CopilotConnectionConfigWriterTests
       var writer = new CopilotConnectionConfigWriter(directory);
       var profileId = Guid.NewGuid().ToString("N");
       var result = await writer.WriteAsync(profileId, "bridge.exe", "runtime-token");
-      var manager = new McpServerManager(Path.Combine(directory, "mcp-servers.json"), writer);
+      using var manager = new McpServerManager(Path.Combine(directory, "mcp-servers.json"), writer);
       await File.WriteAllTextAsync(
         Path.Combine(directory, "mcp-servers.json"),
         """
@@ -311,6 +311,28 @@ public sealed class CopilotConnectionConfigWriterTests
         bridge.GetProperty("env").GetProperty("GROUPCHAIT_PROFILE_TOKEN").GetString());
       Assert.Single(bridge.GetProperty("env").EnumerateObject(), property =>
         property.Name == "GROUPCHAIT_PROFILE_TOKEN");
+    }
+    finally
+    {
+      Directory.Delete(directory, true);
+    }
+  }
+
+  [Fact]
+  public async Task McpServerManager_recovers_from_corrupt_json_and_quarantines_file()
+  {
+    var directory = CreateTempDirectory();
+    try
+    {
+      var storagePath = Path.Combine(directory, "mcp-servers.json");
+      await File.WriteAllTextAsync(storagePath, "{ truncated");
+      var writer = new CopilotConnectionConfigWriter(Path.Combine(directory, "configs"));
+      using var manager = new McpServerManager(storagePath, writer);
+
+      var servers = await manager.ListAsync();
+
+      Assert.Empty(servers);
+      Assert.True(File.Exists(storagePath + ".corrupt"));
     }
     finally
     {
