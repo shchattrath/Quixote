@@ -169,6 +169,12 @@ public sealed partial class McpServerManager
     {
       throw new ArgumentException("MCP server ID must use letters, digits, '-' or '_'.", nameof(input));
     }
+    if (string.Equals(id, CopilotConnectionConfigWriter.ReservedServerId, StringComparison.OrdinalIgnoreCase))
+    {
+      throw new ArgumentException(
+        $"MCP server ID '{CopilotConnectionConfigWriter.ReservedServerId}' is reserved.",
+        nameof(input));
+    }
 
     if (name.Length is < 1 or > 120 || description.Length is < 1 or > 1000)
     {

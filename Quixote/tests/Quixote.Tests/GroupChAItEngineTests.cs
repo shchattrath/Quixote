@@ -192,7 +192,8 @@ public sealed class GroupChAItTierOneEngineTests
       }]
       """);
 
-    var server = Assert.Single(await CreateEngine().ListMcpServersAsync());
+    var engine = Assert.IsAssignableFrom<IMcpManagementEngine>(CreateEngine());
+    var server = Assert.Single(await engine.ListMcpServersAsync());
 
     Assert.Equal("GitHub", server.Name);
     Assert.Equal("Repository tools", server.Description);
@@ -215,9 +216,9 @@ public sealed class GroupChAItTierOneEngineTests
       }
       """);
     _handler.Respond(HttpStatusCode.OK, """{ "deleted": true }""");
-    var engine = CreateEngine();
+    var engine = Assert.IsAssignableFrom<IMcpManagementEngine>(CreateEngine());
 
-    var saved = await engine.UpsertMcpServerAsync(new GroupChAItMcpServerUpdate(
+    var saved = await engine.UpsertMcpServerAsync(new McpServerConfigurationUpdate(
       "github",
       "GitHub",
       "Repository tools",
@@ -254,9 +255,9 @@ public sealed class GroupChAItTierOneEngineTests
         "argumentCount":2,"environmentVariableNames":[],"headerNames":[]
       }
       """);
-    var engine = CreateEngine();
+    var engine = Assert.IsAssignableFrom<IMcpManagementEngine>(CreateEngine());
 
-    var created = await engine.UpsertMcpServerAsync(new GroupChAItMcpServerUpdate(
+    var created = await engine.UpsertMcpServerAsync(new McpServerConfigurationUpdate(
       "fs",
       "Filesystem",
       "Local files",
@@ -266,7 +267,7 @@ public sealed class GroupChAItTierOneEngineTests
       ["host"],
       Command: "npx",
       Args: ["-y", "@modelcontextprotocol/server-filesystem"]));
-    var toggled = await engine.UpsertMcpServerAsync(new GroupChAItMcpServerUpdate(
+    var toggled = await engine.UpsertMcpServerAsync(new McpServerConfigurationUpdate(
       "fs",
       "Filesystem",
       "Local files",

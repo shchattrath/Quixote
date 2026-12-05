@@ -27,6 +27,11 @@ public sealed record EngineStatus(bool IsAvailable, string? Detail = null)
 
 public sealed record EngineAgent(string Id, string Name);
 
+public sealed record EngineStateSnapshot(
+  EngineStatus Status,
+  IReadOnlyList<EngineAgent> Agents,
+  IReadOnlyList<AgentLifecycleInfo> AgentDetails);
+
 public sealed record AgentFraming(
   string SystemPrompt,
   string? Role = null,
@@ -224,3 +229,31 @@ public sealed record AgentUpdateRequest(
   string? Provider = null,
   string? Model = null,
   AgentFraming? Framing = null);
+
+public sealed record McpServerConfiguration(
+  string Id,
+  string Name,
+  string Description,
+  string? LogoUrl,
+  string Type,
+  bool Enabled,
+  IReadOnlyList<string> AgentIds,
+  string? Command,
+  string? Url,
+  int ArgumentCount,
+  IReadOnlyList<string> EnvironmentVariableNames,
+  IReadOnlyList<string> HeaderNames);
+
+public sealed record McpServerConfigurationUpdate(
+  string Id,
+  string Name,
+  string Description,
+  string? LogoUrl,
+  string Type,
+  bool Enabled,
+  IReadOnlyList<string> AgentIds,
+  string? Command = null,
+  string? Url = null,
+  IReadOnlyList<string>? Args = null,
+  IReadOnlyDictionary<string, string>? Environment = null,
+  IReadOnlyDictionary<string, string>? Headers = null);

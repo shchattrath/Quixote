@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using Quixote.Engine;
-using Quixote.Engines.GroupChAIt;
 
 namespace Quixote.Host;
 
@@ -27,17 +26,18 @@ internal sealed class QuixoteUiService
   public async Task<AppStateDto> GetStateAsync(CancellationToken token)
   {
     var engine = _engines.Active;
-    var status = await engine.GetStatusAsync(token);
+    var snapshot = await engine.GetStateSnapshotAsync(token);
+    var status = snapshot.Status;
     var lead = _framing.Lead;
     if (!status.IsAvailable)
     {
       return State(engine, status, lead, [], null);
     }
 
-    var lifecycle = await GetAgentDetailsAsync(engine, token);
+    var lifecycle = snapshot.AgentDetails.ToDictionary(detail => detail.Id, StringComparer.Ordinal);
     var roster = new List<AgentStateDto>();
     var seenIds = new HashSet<string>(StringComparer.Ordinal);
-    foreach (var agent in await engine.ListAgentsAsync(token))
+    foreach (var agent in snapshot.Agents)
     {
       seenIds.Add(agent.Id);
       var detail = lifecycle.GetValueOrDefault(agent.Id);
@@ -86,14 +86,14 @@ internal sealed class QuixoteUiService
 
   public async Task<ItemsDto<McpServerDto>> ListMcpServersAsync(CancellationToken token)
   {
-    var engine = RequireCapability<GroupChAItEngine>(EngineCapabilities.McpManagement);
+    var engine = RequireCapability<IMcpManagementEngine>(EngineCapabilities.McpManagement);
     var servers = await engine.ListMcpServersAsync(token);
     return new ItemsDto<McpServerDto>(servers.Select(ToMcpDto).ToArray());
   }
 
   public async Task<McpServerDto> CreateMcpServerAsync(McpServerInputDto input, CancellationToken token)
   {
-    var engine = RequireCapability<GroupChAItEngine>(EngineCapabilities.McpManagement);
+    var engine = RequireCapability<IMcpManagementEngine>(EngineCapabilities.McpManagement);
     var id = string.IsNullOrWhiteSpace(input.Id) ? Slugify(input.Name) : input.Id.Trim();
     var existing = await engine.ListMcpServersAsync(token);
     if (existing.Any(server => string.Equals(server.Id, id, StringComparison.OrdinalIgnoreCase)))
@@ -104,17 +104,17 @@ internal sealed class QuixoteUiService
   }
 
   public Task<McpServerDto> UpdateMcpServerAsync(string id, McpServerInputDto input, CancellationToken token) =>
-    UpsertMcpServerAsync(RequireCapability<GroupChAItEngine>(EngineCapabilities.McpManagement), id, input, token);
+    UpsertMcpServerAsync(RequireCapability<IMcpManagementEngine>(EngineCapabilities.McpManagement), id, input, token);
 
   public async Task<object> DeleteMcpServerAsync(string id, CancellationToken token)
   {
-    var engine = RequireCapability<GroupChAItEngine>(EngineCapabilities.McpManagement);
+    var engine = RequireCapability<IMcpManagementEngine>(EngineCapabilities.McpManagement);
     await engine.DeleteMcpServerAsync(id, token);
     return new { deleted = true };
   }
 
   private static async Task<McpServerDto> UpsertMcpServerAsync(
-    GroupChAItEngine engine,
+    IMcpManagementEngine engine,
     string id,
     McpServerInputDto input,
     CancellationToken token)
@@ -129,7 +129,7 @@ internal sealed class QuixoteUiService
     }
     var isHttp = string.Equals(input.Transport, "http", StringComparison.OrdinalIgnoreCase);
     var saved = await engine.UpsertMcpServerAsync(
-      new GroupChAItMcpServerUpdate(
+      new McpServerConfigurationUpdate(
         id.Trim(),
         input.Name.Trim(),
         input.Description?.Trim() ?? "",
@@ -144,7 +144,7 @@ internal sealed class QuixoteUiService
     return ToMcpDto(saved);
   }
 
-  private static McpServerDto ToMcpDto(GroupChAItMcpServer server)
+  private static McpServerDto ToMcpDto(McpServerConfiguration server)
   {
     var isHttp = string.Equals(server.Type, "http", StringComparison.OrdinalIgnoreCase);
     return new McpServerDto(
@@ -432,19 +432,6 @@ internal sealed class QuixoteUiService
         $"The {engine.EngineId} engine advertises {capability} but does not implement its optional contract.");
     }
     return optional;
-  }
-
-  private static async Task<Dictionary<string, AgentLifecycleInfo>> GetAgentDetailsAsync(
-    IAgentEngine engine,
-    CancellationToken token)
-  {
-    if (!engine.Capabilities.HasFlag(EngineCapabilities.AgentLifecycle) ||
-        engine is not IAgentLifecycleEngine lifecycle)
-    {
-      return [];
-    }
-    return (await lifecycle.ListAgentDetailsAsync(token))
-      .ToDictionary(detail => detail.Id, StringComparer.Ordinal);
   }
 
   private static async Task<RoomControlState?> GetRoomControlStateAsync(
