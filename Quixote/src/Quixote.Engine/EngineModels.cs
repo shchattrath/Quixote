@@ -30,7 +30,8 @@ public sealed record EngineAgent(string Id, string Name);
 public sealed record EngineStateSnapshot(
   EngineStatus Status,
   IReadOnlyList<EngineAgent> Agents,
-  IReadOnlyList<AgentLifecycleInfo> AgentDetails);
+  IReadOnlyList<AgentLifecycleInfo> AgentDetails,
+  IReadOnlyDictionary<string, PendingAttention> PendingByAgent);
 
 public sealed record AgentFraming(
   string SystemPrompt,

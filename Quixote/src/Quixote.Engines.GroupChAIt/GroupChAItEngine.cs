@@ -159,12 +159,19 @@ public sealed class GroupChAItEngine :
       AcpPath(agentId),
       body: null,
       cancellationToken).ConfigureAwait(false);
-    var approvals = (snapshot.Permissions ?? [])
+    return ToPendingAttention(snapshot.Cwd, snapshot.Permissions);
+  }
+
+  private static PendingAttention ToPendingAttention(
+    string? cwd,
+    IReadOnlyList<AcpPendingPermissionDto>? permissions)
+  {
+    var approvals = (permissions ?? [])
       .Select(permission => new PendingApproval(
         permission.RequestId,
         "acp-permission",
         permission.Title,
-        snapshot.Cwd,
+        cwd,
         permission.Detail,
         null,
         WireJson.SerializePermissions(permission)))
@@ -381,7 +388,16 @@ public sealed class GroupChAItEngine :
     var agents = (state.Roster ?? [])
       .Select(agent => new EngineAgent(agent.ProfileId, agent.Name))
       .ToList();
-    return new EngineStateSnapshot(status, agents, agentDetails);
+    var pending = (state.Profiles ?? [])
+      .ToDictionary(
+        profile => profile.Id,
+        profile =>
+        {
+          var session = sessions.GetValueOrDefault(profile.Id);
+          return ToPendingAttention(session?.Cwd, session?.Permissions);
+        },
+        StringComparer.Ordinal);
+    return new EngineStateSnapshot(status, agents, agentDetails, pending);
   }
 
   public async Task<AgentLifecycleInfo> CreateAgentAsync(

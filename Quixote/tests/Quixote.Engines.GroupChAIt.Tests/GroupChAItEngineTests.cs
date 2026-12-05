@@ -63,7 +63,15 @@ public sealed class GroupChAItEngineTests
           "quixoteFraming": null, "workingDirectory": "C:\\work"
         }],
         "acpSessions": [
-          { "profileId": "agent-1", "status": "ready", "cwd": "C:\\work", "isWorking": false }
+          {
+            "profileId": "agent-1", "status": "ready", "cwd": "C:\\work", "isWorking": false,
+            "pendingPermissionCount": 1,
+            "permissions": [{
+              "requestId": "permission-1", "toolCallId": "tool-1", "title": "Run command",
+              "detail": "Review first", "requestedAt": "2026-01-01T00:00:00Z",
+              "options": [{ "optionId": "allow", "name": "Allow", "kind": "allow_once" }]
+            }]
+          }
         ]
       }
       """);
@@ -74,6 +82,8 @@ public sealed class GroupChAItEngineTests
     Assert.Equal(new EngineAgent("agent-1", "Ada"), Assert.Single(snapshot.Agents));
     var detail = Assert.Single(snapshot.AgentDetails);
     Assert.Equal(AgentRuntimeState.Running, detail.RuntimeState);
+    var approval = Assert.Single(snapshot.PendingByAgent["agent-1"].Approvals);
+    Assert.Equal("permission-1", approval.RequestId);
     Assert.Equal("/api/state", Assert.Single(_handler.Requests).Uri.AbsolutePath);
   }
 

@@ -45,9 +45,7 @@ internal sealed class QuixoteUiService
     {
       seenIds.Add(agent.Id);
       var detail = lifecycle.GetValueOrDefault(agent.Id);
-      var pending = detail is null || detail.RuntimeState == AgentRuntimeState.Running
-        ? await engine.GetPendingAsync(agent.Id, token)
-        : PendingAttention.Empty;
+      var pending = snapshot.PendingByAgent.GetValueOrDefault(agent.Id, PendingAttention.Empty);
       var framing = _framing.Get(engine.EngineId, agent.Id);
       roster.Add(AgentDto(agent, detail, pending, framing));
     }
@@ -463,19 +461,36 @@ internal sealed class QuixoteUiService
         error.Kind is EngineErrorKind.Unavailable or EngineErrorKind.Unauthorized
           or EngineErrorKind.Forbidden or EngineErrorKind.Protocol)
       {
-        return new EngineStateSnapshot(EngineStatus.Unavailable(error.Message), [], []);
+        return new EngineStateSnapshot(
+          EngineStatus.Unavailable(error.Message),
+          [],
+          [],
+          new Dictionary<string, PendingAttention>(StringComparer.Ordinal));
       }
     }
 
     var status = await engine.GetStatusAsync(token);
     if (!status.IsAvailable)
     {
-      return new EngineStateSnapshot(status, [], []);
+      return new EngineStateSnapshot(
+        status,
+        [],
+        [],
+        new Dictionary<string, PendingAttention>(StringComparer.Ordinal));
     }
 
     var agents = await engine.ListAgentsAsync(token);
-    var details = (await GetAgentDetailsAsync(engine, token)).Values.ToArray();
-    return new EngineStateSnapshot(status, agents, details);
+    var detailsById = await GetAgentDetailsAsync(engine, token);
+    var details = detailsById.Values.ToArray();
+    var pending = new Dictionary<string, PendingAttention>(StringComparer.Ordinal);
+    foreach (var agent in agents)
+    {
+      var detail = detailsById.GetValueOrDefault(agent.Id);
+      pending[agent.Id] = detail is null || detail.RuntimeState == AgentRuntimeState.Running
+        ? await engine.GetPendingAsync(agent.Id, token)
+        : PendingAttention.Empty;
+    }
+    return new EngineStateSnapshot(status, agents, details, pending);
   }
 
   private static async Task<RoomControlState?> GetRoomControlStateAsync(
