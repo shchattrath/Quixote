@@ -25,26 +25,39 @@
     <ProjectReference Include="..\Quixote.Host\Quixote.Host.csproj" />
   </ItemGroup>
 
+  <PropertyGroup>
+    <McpBridgeProject>..\..\..\AgentEngine\src\GroupChAIt.McpBridge\GroupChAIt.McpBridge.csproj</McpBridgeProject>
+    <McpBridgeOutputPath Condition="'$(McpBridgeOutputPath)' == ''">$(MSBuildProjectDirectory)\obj\$(Configuration)\McpBridge\</McpBridgeOutputPath>
+    <_McpBridgeOutputPath>$([System.IO.Path]::GetFullPath('$(McpBridgeOutputPath)'))\</_McpBridgeOutputPath>
+    <WebUiDistPath Condition="'$(WebUiDistPath)' == ''">$(MSBuildProjectDirectory)\..\Quixote.Web\dist</WebUiDistPath>
+  </PropertyGroup>
+
   <Target Name="BuildMcpBridge" BeforeTargets="Build">
     <MSBuild
-      Projects="..\..\..\AgentEngine\src\GroupChAIt.McpBridge\GroupChAIt.McpBridge.csproj"
-      Targets="Build"
-      Properties="Configuration=$(Configuration);RuntimeIdentifier=;Platform=AnyCPU" />
+      Projects="$(McpBridgeProject)"
+      Targets="Restore;Build"
+      RemoveProperties="RuntimeIdentifier;RuntimeIdentifiers;SelfContained;OutDir"
+      Properties="Configuration=$(Configuration);Platform=AnyCPU;PlatformTarget=AnyCPU;OutputPath=$(_McpBridgeOutputPath);AppendTargetFrameworkToOutputPath=false;AppendRuntimeIdentifierToOutputPath=false" />
   </Target>
 
-  <Target Name="CopyMcpBridge" AfterTargets="Build">
+  <Target Name="CopyMcpBridge" AfterTargets="Build" DependsOnTargets="BuildMcpBridge">
     <ItemGroup>
-      <McpBridgeOutput Include="..\..\..\AgentEngine\src\GroupChAIt.McpBridge\bin\$(Configuration)\net10.0\**\*" />
+      <McpBridgeOutput Include="$(_McpBridgeOutputPath)**\*" />
     </ItemGroup>
     <Copy SourceFiles="@(McpBridgeOutput)"
           DestinationFiles="@(McpBridgeOutput->'$(OutDir)%(RecursiveDir)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true" />
   </Target>
 
-  <Target Name="CopyWebUi" AfterTargets="Build" Condition="Exists('..\Quixote.Web\dist')">
+  <Target Name="ValidateWebUiAssets" BeforeTargets="CopyWebUi">
+    <Error Condition="!Exists('$(WebUiDistPath)\index.html')"
+           Text="Quixote.Web/dist/index.html is missing. Run npm run build in Quixote.Web before building Quixote.App." />
+  </Target>
+
+  <Target Name="CopyWebUi" AfterTargets="Build" DependsOnTargets="ValidateWebUiAssets">
     <RemoveDir Directories="$(OutDir)wwwroot" />
     <ItemGroup>
-      <WebUiOutput Include="..\Quixote.Web\dist\**\*" />
+      <WebUiOutput Include="$(WebUiDistPath)\**\*" />
     </ItemGroup>
     <Copy SourceFiles="@(WebUiOutput)"
           DestinationFiles="@(WebUiOutput->'$(OutDir)wwwroot\%(RecursiveDir)%(Filename)%(Extension)')"
