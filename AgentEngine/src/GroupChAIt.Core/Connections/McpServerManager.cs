@@ -165,6 +165,13 @@ public sealed partial class McpServerManager
     var id = input.Id.Trim();
     var name = input.Name.Trim();
     var description = input.Description.Trim();
+    if (CopilotConnectionConfigWriter.IsBuiltInBridgeServer(id))
+    {
+      throw new ArgumentException(
+        $"MCP server ID '{CopilotConnectionConfigWriter.BuiltInBridgeServerId}' is reserved.",
+        nameof(input));
+    }
+
     if (!IdPattern().IsMatch(id))
     {
       throw new ArgumentException("MCP server ID must use letters, digits, '-' or '_'.", nameof(input));
