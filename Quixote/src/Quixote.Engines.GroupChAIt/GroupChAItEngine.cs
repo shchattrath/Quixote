@@ -17,7 +17,8 @@ public sealed class GroupChAItEngine :
   IEngineEventStream,
   IRoomControlEngine,
   IAgentLifecycleEngine,
-  IMcpManagementEngine
+  IMcpManagementEngine,
+  IEngineStateSnapshot
 {
   public const int MaxRequestBodyBytes = 64 * 1024;
 
@@ -44,16 +45,14 @@ public sealed class GroupChAItEngine :
     | EngineCapabilities.LiveEvents
     | EngineCapabilities.RoomControl
     | EngineCapabilities.AgentLifecycle
-    | EngineCapabilities.McpManagement;
+    | EngineCapabilities.McpManagement
+    | EngineCapabilities.StateSnapshot;
 
   public async Task<EngineStatus> GetStatusAsync(CancellationToken cancellationToken = default)
   {
     try
     {
-      var state = await GetStateAsync(cancellationToken).ConfigureAwait(false);
-      return state.HostReady
-        ? EngineStatus.Available
-        : EngineStatus.Unavailable(state.HostError ?? "GroupChAIt is not ready.");
+      return (await GetStateSnapshotAsync(cancellationToken).ConfigureAwait(false)).Status;
     }
     catch (EngineException error) when (
       error.Kind is EngineErrorKind.Unavailable or EngineErrorKind.Unauthorized
@@ -65,10 +64,7 @@ public sealed class GroupChAItEngine :
 
   public async Task<IReadOnlyList<EngineAgent>> ListAgentsAsync(CancellationToken cancellationToken = default)
   {
-    var state = await GetStateAsync(cancellationToken).ConfigureAwait(false);
-    return (state.Roster ?? [])
-      .Select(agent => new EngineAgent(agent.ProfileId, agent.Name))
-      .ToList();
+    return (await GetStateSnapshotAsync(cancellationToken).ConfigureAwait(false)).Agents;
   }
 
   public async Task<MessageReceipt> SendMessageAsync(
@@ -163,12 +159,19 @@ public sealed class GroupChAItEngine :
       AcpPath(agentId),
       body: null,
       cancellationToken).ConfigureAwait(false);
-    var approvals = (snapshot.Permissions ?? [])
+    return ToPendingAttention(snapshot.Cwd, snapshot.Permissions);
+  }
+
+  private static PendingAttention ToPendingAttention(
+    string? cwd,
+    IReadOnlyList<AcpPendingPermissionDto>? permissions)
+  {
+    var approvals = (permissions ?? [])
       .Select(permission => new PendingApproval(
         permission.RequestId,
         "acp-permission",
         permission.Title,
-        snapshot.Cwd,
+        cwd,
         permission.Detail,
         null,
         WireJson.SerializePermissions(permission)))
@@ -367,12 +370,34 @@ public sealed class GroupChAItEngine :
   public async Task<IReadOnlyList<AgentLifecycleInfo>> ListAgentDetailsAsync(
     CancellationToken cancellationToken = default)
   {
+    return (await GetStateSnapshotAsync(cancellationToken).ConfigureAwait(false)).AgentDetails;
+  }
+
+  public async Task<EngineStateSnapshot> GetStateSnapshotAsync(
+    CancellationToken cancellationToken = default)
+  {
     var state = await GetStateAsync(cancellationToken).ConfigureAwait(false);
+    var status = state.HostReady
+      ? EngineStatus.Available
+      : EngineStatus.Unavailable(state.HostError ?? "GroupChAIt is not ready.");
     var sessions = (state.AcpSessions ?? [])
       .ToDictionary(session => session.ProfileId, StringComparer.Ordinal);
-    return (state.Profiles ?? [])
+    var agentDetails = (state.Profiles ?? [])
       .Select(profile => ToLifecycleInfo(profile, sessions.GetValueOrDefault(profile.Id)))
       .ToList();
+    var agents = (state.Roster ?? [])
+      .Select(agent => new EngineAgent(agent.ProfileId, agent.Name))
+      .ToList();
+    var pending = (state.Profiles ?? [])
+      .ToDictionary(
+        profile => profile.Id,
+        profile =>
+        {
+          var session = sessions.GetValueOrDefault(profile.Id);
+          return ToPendingAttention(session?.Cwd, session?.Permissions);
+        },
+        StringComparer.Ordinal);
+    return new EngineStateSnapshot(status, agents, agentDetails, pending);
   }
 
   public async Task<AgentLifecycleInfo> CreateAgentAsync(

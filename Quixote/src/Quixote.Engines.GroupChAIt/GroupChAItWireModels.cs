@@ -25,7 +25,9 @@ internal sealed record AcpSessionSummaryDto(
   string ProfileId,
   string Status,
   string? Cwd,
-  bool IsWorking);
+  bool IsWorking,
+  int PendingPermissionCount,
+  List<AcpPendingPermissionDto>? Permissions);
 
 internal sealed record AcpSessionDto(
   string ProfileId,

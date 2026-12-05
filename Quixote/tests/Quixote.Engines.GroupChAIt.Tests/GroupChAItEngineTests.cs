@@ -22,7 +22,8 @@ public sealed class GroupChAItEngineTests
       EngineCapabilities.LiveEvents |
       EngineCapabilities.RoomControl |
       EngineCapabilities.AgentLifecycle |
-      EngineCapabilities.McpManagement,
+      EngineCapabilities.McpManagement |
+      EngineCapabilities.StateSnapshot,
       CreateEngine().Capabilities);
     Assert.Equal("groupchait", CreateEngine().EngineId);
   }
@@ -43,6 +44,46 @@ public sealed class GroupChAItEngineTests
     var agents = await CreateEngine().ListAgentsAsync();
 
     Assert.Equal([new EngineAgent("worker 1", "Ada")], agents);
+    Assert.Equal("/api/state", Assert.Single(_handler.Requests).Uri.AbsolutePath);
+  }
+
+  [Fact]
+  public async Task StateSnapshot_FetchesRosterLifecycleAndStatusInOneRequest()
+  {
+    _handler.Respond(HttpStatusCode.OK, """
+      {
+        "hostReady": true,
+        "hostError": null,
+        "roster": [
+          { "profileId": "agent-1", "name": "Ada" }
+        ],
+        "profiles": [{
+          "id": "agent-1", "displayName": "Ada", "accent": "#6366F1",
+          "personalityPrompt": "base", "role": "worker", "allowAllActions": false,
+          "quixoteFraming": null, "workingDirectory": "C:\\work"
+        }],
+        "acpSessions": [
+          {
+            "profileId": "agent-1", "status": "ready", "cwd": "C:\\work", "isWorking": false,
+            "pendingPermissionCount": 1,
+            "permissions": [{
+              "requestId": "permission-1", "toolCallId": "tool-1", "title": "Run command",
+              "detail": "Review first", "requestedAt": "2026-01-01T00:00:00Z",
+              "options": [{ "optionId": "allow", "name": "Allow", "kind": "allow_once" }]
+            }]
+          }
+        ]
+      }
+      """);
+
+    var snapshot = await ((IEngineStateSnapshot)CreateEngine()).GetStateSnapshotAsync();
+
+    Assert.True(snapshot.Status.IsAvailable);
+    Assert.Equal(new EngineAgent("agent-1", "Ada"), Assert.Single(snapshot.Agents));
+    var detail = Assert.Single(snapshot.AgentDetails);
+    Assert.Equal(AgentRuntimeState.Running, detail.RuntimeState);
+    var approval = Assert.Single(snapshot.PendingByAgent["agent-1"].Approvals);
+    Assert.Equal("permission-1", approval.RequestId);
     Assert.Equal("/api/state", Assert.Single(_handler.Requests).Uri.AbsolutePath);
   }
 
@@ -263,6 +304,7 @@ public sealed class GroupChAItEngineTests
     Assert.True(capabilities.HasFlag(EngineCapabilities.RoomControl));
     Assert.True(capabilities.HasFlag(EngineCapabilities.AgentLifecycle));
     Assert.True(capabilities.HasFlag(EngineCapabilities.McpManagement));
+    Assert.True(capabilities.HasFlag(EngineCapabilities.StateSnapshot));
   }
 
   [Fact]

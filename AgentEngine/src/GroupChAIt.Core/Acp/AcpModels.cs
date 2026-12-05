@@ -27,6 +27,7 @@ public sealed record AcpSessionSummary(
   string? Cwd,
   bool IsWorking,
   int PendingPermissionCount,
+  IReadOnlyList<AcpPendingPermission> Permissions,
   DateTimeOffset UpdatedAt);
 
 public sealed record AcpSessionSnapshot(

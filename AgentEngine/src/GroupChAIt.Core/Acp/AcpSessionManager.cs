@@ -401,6 +401,7 @@ public sealed class AcpSessionManager(
             session.Cwd,
             session.IsWorking,
             session.Permissions.Count,
+            session.Permissions.Values.Select(pending => pending.Info).ToArray(),
             session.UpdatedAt);
         }
       })

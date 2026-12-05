@@ -131,3 +131,13 @@ public interface IMcpManagementEngine
     string id,
     CancellationToken cancellationToken = default);
 }
+
+/// <summary>
+/// Optional engine capability for returning the engine-owned status, roster, and lifecycle state
+/// in one request. Advertised via <see cref="EngineCapabilities.StateSnapshot"/>.
+/// </summary>
+public interface IEngineStateSnapshot
+{
+  Task<EngineStateSnapshot> GetStateSnapshotAsync(
+    CancellationToken cancellationToken = default);
+}

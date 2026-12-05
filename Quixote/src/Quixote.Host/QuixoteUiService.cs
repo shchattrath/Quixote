@@ -30,23 +30,22 @@ internal sealed class QuixoteUiService
   public async Task<AppStateDto> GetStateAsync(CancellationToken token)
   {
     var engine = _engine;
-    var status = await engine.GetStatusAsync(token);
+    var snapshot = await GetStateSnapshotAsync(engine, token);
+    var status = snapshot.Status;
     var lead = _framing.Lead;
     if (!status.IsAvailable)
     {
       return State(engine, status, lead, [], null);
     }
 
-    var lifecycle = await GetAgentDetailsAsync(engine, token);
+    var lifecycle = snapshot.AgentDetails.ToDictionary(detail => detail.Id, StringComparer.Ordinal);
     var roster = new List<AgentStateDto>();
     var seenIds = new HashSet<string>(StringComparer.Ordinal);
-    foreach (var agent in await engine.ListAgentsAsync(token))
+    foreach (var agent in snapshot.Agents)
     {
       seenIds.Add(agent.Id);
       var detail = lifecycle.GetValueOrDefault(agent.Id);
-      var pending = detail is null || detail.RuntimeState == AgentRuntimeState.Running
-        ? await engine.GetPendingAsync(agent.Id, token)
-        : PendingAttention.Empty;
+      var pending = snapshot.PendingByAgent.GetValueOrDefault(agent.Id, PendingAttention.Empty);
       var framing = _framing.Get(engine.EngineId, agent.Id);
       roster.Add(AgentDto(agent, detail, pending, framing));
     }
@@ -445,6 +444,53 @@ internal sealed class QuixoteUiService
     }
     return (await lifecycle.ListAgentDetailsAsync(token))
       .ToDictionary(detail => detail.Id, StringComparer.Ordinal);
+  }
+
+  private static async Task<EngineStateSnapshot> GetStateSnapshotAsync(
+    IAgentEngine engine,
+    CancellationToken token)
+  {
+    if (engine.Capabilities.HasFlag(EngineCapabilities.StateSnapshot) &&
+        engine is IEngineStateSnapshot stateSnapshot)
+    {
+      try
+      {
+        return await stateSnapshot.GetStateSnapshotAsync(token);
+      }
+      catch (EngineException error) when (
+        error.Kind is EngineErrorKind.Unavailable or EngineErrorKind.Unauthorized
+          or EngineErrorKind.Forbidden or EngineErrorKind.Protocol)
+      {
+        return new EngineStateSnapshot(
+          EngineStatus.Unavailable(error.Message),
+          [],
+          [],
+          new Dictionary<string, PendingAttention>(StringComparer.Ordinal));
+      }
+    }
+
+    var status = await engine.GetStatusAsync(token);
+    if (!status.IsAvailable)
+    {
+      return new EngineStateSnapshot(
+        status,
+        [],
+        [],
+        new Dictionary<string, PendingAttention>(StringComparer.Ordinal));
+    }
+
+    var agents = await engine.ListAgentsAsync(token);
+    var detailsById = await GetAgentDetailsAsync(engine, token);
+    var details = detailsById.Values.ToArray();
+    var pending = new Dictionary<string, PendingAttention>(StringComparer.Ordinal);
+    foreach (var agent in agents)
+    {
+      var detail = detailsById.GetValueOrDefault(agent.Id);
+      pending[agent.Id] = detail is null || detail.RuntimeState == AgentRuntimeState.Running
+        ? await engine.GetPendingAsync(agent.Id, token)
+        : PendingAttention.Empty;
+    }
+    return new EngineStateSnapshot(status, agents, details, pending);
   }
 
   private static async Task<RoomControlState?> GetRoomControlStateAsync(
