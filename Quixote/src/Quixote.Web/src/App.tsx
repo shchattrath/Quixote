@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { MessageSquare, Moon, Plug, Sun, Users } from "lucide-react";
 import { api } from "./api";
-import type { Agent, AppState, DeliveryState, Framing, McpServer, McpServerConfig, Message, PendingPrompt } from "./types";
+import type { Agent, AgentLifecycleInfo, AppState, DeliveryState, Framing, McpServer, McpServerConfig, Message, PendingPrompt } from "./types";
 
 type Tab = "room" | "agents" | "mcp";
 type Theme = "light" | "dark";
@@ -80,6 +80,7 @@ export default function App() {
   const [leadFraming, setLeadFraming] = useState<Framing>(EMPTY.lead.framing);
   const leadDirty = useRef(false);
   const refreshRequestId = useRef(0);
+  const optimisticAgents = useRef(new Map<string, Agent>());
 
   const selected = state.agents.find((agent) => agent.id === profileId) ?? state.agents[0];
   const chatAgent = state.agents.find((agent) => agent.id === chatId);
@@ -94,14 +95,22 @@ export default function App() {
     try {
       const next = await api.state();
       if (requestId !== refreshRequestId.current) return;
-      setState(next);
+      const roster = [...next.agents];
+      for (const [id, agent] of optimisticAgents.current) {
+        if (roster.some((item) => item.id === id)) {
+          optimisticAgents.current.delete(id);
+        } else {
+          roster.push(agent);
+        }
+      }
+      setState({ ...next, agents: roster });
       if (!leadDirty.current) setLeadFraming(next.lead.framing);
       setChatId((current) =>
         current && next.agents.some((agent) => agent.id === current) ? current : "");
       setProfileId((current) =>
         current === LEAD_PROFILE_ID
           ? current
-          : current && next.agents.some((agent) => agent.id === current)
+          : current && roster.some((agent) => agent.id === current)
           ? current
           : LEAD_PROFILE_ID);
       setError("");
@@ -169,16 +178,43 @@ export default function App() {
     if (selected) setFraming(selected.framing);
   }, [selected?.id]);
 
-  async function run(action: () => Promise<unknown>) {
+  async function run(action: () => Promise<unknown>): Promise<string | null> {
+    setError("");
     setBusy(true);
     try {
       await action();
       await refresh();
+      return null;
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      const message = cause instanceof Error ? cause.message : String(cause);
+      setError(message);
+      return message;
     } finally {
       setBusy(false);
     }
+  }
+
+  function revealCreatedAgent(info: AgentLifecycleInfo, framing: Framing) {
+    const agent: Agent = {
+      id: info.id,
+      name: info.name,
+      pending: { prompts: [], approvals: [], handoffs: [] },
+      framing,
+      runtimeState: info.runtimeState,
+      workingDirectory: info.workingDirectory,
+      provider: info.provider,
+      model: info.model,
+      role: info.role,
+      detail: info.detail,
+    };
+    optimisticAgents.current.set(agent.id, agent);
+    setState((current) => ({
+      ...current,
+      agents: current.agents.some((item) => item.id === agent.id)
+        ? current.agents
+        : [...current.agents, agent],
+    }));
+    setProfileId(agent.id);
   }
 
   async function sendMessage(agentId?: string) {
@@ -343,6 +379,7 @@ export default function App() {
                     state={state}
                     selectedId={profileId || LEAD_PROFILE_ID}
                     onSelect={setProfileId}
+                    onCreated={revealCreatedAgent}
                     framing={framing}
                     setFraming={setFraming}
                     leadFraming={leadFraming}
@@ -378,7 +415,7 @@ function RoomView(props: {
   saveNote: (event: FormEvent) => void;
   deleteNote: (key: string) => void;
   send: () => void;
-  run: (action: () => Promise<unknown>) => Promise<void>;
+  run: (action: () => Promise<unknown>) => Promise<string | null>;
 }) {
   const list = useRef<HTMLDivElement>(null);
   const activeAgents = props.state.agents.filter((agent) =>
@@ -571,7 +608,7 @@ function DirectChat(props: {
   send: () => void;
   clear: () => void;
   answerPrompt: (agent: Agent, prompt: PendingPrompt) => Promise<void>;
-  run: (action: () => Promise<unknown>) => Promise<void>;
+  run: (action: () => Promise<unknown>) => Promise<string | null>;
 }) {
   const active = activeDeliveryFor(props.agent.id, props.messages, props.states);
   return <div className="agent-chat" style={{ "--accent": accent(props.agent.id) } as CSSProperties}>
@@ -649,6 +686,7 @@ function AgentsView(props: {
   state: AppState;
   selectedId: string;
   onSelect: (id: string) => void;
+  onCreated: (info: AgentLifecycleInfo, framing: Framing) => void;
   framing: Framing;
   setFraming: (value: Framing) => void;
   leadFraming: Framing;
@@ -656,7 +694,7 @@ function AgentsView(props: {
   leadDirty: React.MutableRefObject<boolean>;
   busy: boolean;
   hasCapability: (name: string) => boolean;
-  run: (action: () => Promise<unknown>) => Promise<void>;
+  run: (action: () => Promise<unknown>) => Promise<string | null>;
 }) {
   const ordinaryAgents = props.state.agents.filter(
     (agent) => agent.role?.toLowerCase() !== "lead",
@@ -672,6 +710,9 @@ function AgentsView(props: {
   const [workingDirectory, setWorkingDirectory] = useState("");
   const [provider, setProvider] = useState("");
   const [model, setModel] = useState("");
+  const [lifecycleError, setLifecycleError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const submissionInFlight = useRef(false);
 
   useEffect(() => {
     if (creating) return;
@@ -690,17 +731,48 @@ function AgentsView(props: {
   });
 
   const saveLifecycle = async () => {
-    await props.run(async () => {
-      const info = creating
-        ? await api.createAgent(request())
-        : selected
-          ? await api.updateAgent(selected.id, request())
-          : null;
+    if (submissionInFlight.current) return;
+    submissionInFlight.current = true;
+    setSubmitting(true);
+    setLifecycleError("");
+    const knownAgentIds = new Set(props.state.agents.map((agent) => agent.id));
+    const requestedName = name.trim();
+    try {
+      const error = await props.run(async () => {
+        let info: AgentLifecycleInfo | null = null;
+        if (creating) {
+          try {
+            info = await api.createAgent(request());
+          } catch (cause) {
+            const refreshed = await api.state();
+            const reconciled = refreshed.agents.find((agent) =>
+              agent.name.localeCompare(requestedName, undefined, { sensitivity: "base" }) === 0 &&
+              !knownAgentIds.has(agent.id));
+            if (!reconciled) throw cause;
+            info = {
+              id: reconciled.id,
+              name: reconciled.name,
+              runtimeState: reconciled.runtimeState ?? "Stopped",
+              workingDirectory: reconciled.workingDirectory,
+              provider: reconciled.provider,
+              model: reconciled.model,
+              role: reconciled.role,
+              detail: reconciled.detail,
+            };
+          }
+        } else if (selected) {
+          info = await api.updateAgent(selected.id, request());
+        }
       if (info) {
-        props.onSelect(info.id);
+        props.onCreated(info, props.framing);
         setCreating(false);
       }
-    });
+      });
+      if (error) setLifecycleError(error);
+    } finally {
+      submissionInFlight.current = false;
+      setSubmitting(false);
+    }
   };
 
   const start = () => selected && void props.run(() =>
@@ -806,13 +878,23 @@ function AgentsView(props: {
         <div className="agent-form-section">
           <div className="section-heading"><div><h3>{creating ? "Agent profile" : "Profile & runtime"}</h3><p>Changes apply to future agent runs.</p></div></div>
           {lifecycle && <div className="lifecycle-grid">
-            <label className="field"><span className="label">Name</span><input className="input" value={name} onChange={(event) => setName(event.target.value)} /></label>
+            <label className="field">
+              <span className="label">Name</span>
+              <input
+                className="input"
+                value={name}
+                aria-invalid={Boolean(lifecycleError)}
+                aria-describedby={lifecycleError ? "agent-lifecycle-error" : undefined}
+                onChange={(event) => { setName(event.target.value); setLifecycleError(""); }}
+              />
+            </label>
             <label className="field"><span className="label">Working directory</span><input className="input mono" placeholder="Not required" value={workingDirectory} onChange={(event) => setWorkingDirectory(event.target.value)} /></label>
             {modelSettings && <>
               <label className="field"><span className="label">Provider</span><input className="input" placeholder="Quixote default" value={provider} onChange={(event) => setProvider(event.target.value)} /></label>
               <label className="field"><span className="label">Model</span><input className="input" placeholder="Default model" value={model} onChange={(event) => setModel(event.target.value)} /></label>
             </>}
           </div>}
+          {lifecycleError && <div className="banner error agent-lifecycle-error" id="agent-lifecycle-error" role="alert">{lifecycleError}</div>}
           <div className="framing-divider"><span>Quixote prompt framing</span></div>
           <label className="field"><span className="label">Role</span><input className="input" placeholder="worker" value={props.framing.role ?? ""} onChange={(event) => props.setFraming({ ...props.framing, role: event.target.value })} /></label>
           <label className="field"><span className="label">System prompt</span><textarea className="input framing-system" rows={7} value={props.framing.systemPrompt} onChange={(event) => props.setFraming({ ...props.framing, systemPrompt: event.target.value })} /></label>
@@ -820,7 +902,7 @@ function AgentsView(props: {
           <div className="agent-actions">
             <div className="row wrap">
               {lifecycle
-                ? <button className="btn primary" disabled={props.busy || !name.trim() || !props.framing.systemPrompt.trim()} onClick={() => void saveLifecycle()}>{creating ? "Create agent" : "Save agent"}</button>
+                ? <button className="btn primary" disabled={props.busy || submitting || !name.trim() || !props.framing.systemPrompt.trim()} onClick={() => void saveLifecycle()}>{submitting ? (creating ? "Creating…" : "Saving…") : (creating ? "Create agent" : "Save agent")}</button>
                 : selected && <button className="btn primary" disabled={props.busy || !props.framing.systemPrompt.trim()} onClick={() => void props.run(() => api.framing(selected.id, props.framing))}>Save framing</button>}
               {!creating && selected && lifecycle && <><button className="btn" disabled={props.busy} onClick={start}>Start</button><button className="btn" disabled={props.busy} onClick={stop}>Stop</button></>}
               {!creating && selected && props.hasCapability("ClearContext") && <button className="btn" onClick={() => void props.run(() => api.clear(selected.id))}>Clear context</button>}
@@ -836,7 +918,7 @@ function AgentsView(props: {
 function McpManager(props: {
   state: AppState;
   hasCapability: (name: string) => boolean;
-  run: (action: () => Promise<unknown>) => Promise<void>;
+  run: (action: () => Promise<unknown>) => Promise<string | null>;
 }) {
   const supported = props.hasCapability("McpManagement");
   const [servers, setServers] = useState<McpServer[]>([]);
