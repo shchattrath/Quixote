@@ -552,6 +552,114 @@ test("selects one agent editor and keeps the selector available at compact width
   await expectNoHorizontalOverflow(page);
 });
 
+test("clears failed validation and submits agent creation once", async ({ page }) => {
+  let currentState = MOCK_STATE;
+  let createRequests = 0;
+  let hasCreated = false;
+  let staleStateReturned = false;
+  await page.route("**/api/state", (route) => {
+    if (hasCreated && !staleStateReturned) {
+      staleStateReturned = true;
+      return route.fulfill({ json: MOCK_STATE });
+    }
+    return route.fulfill({ json: currentState });
+  });
+  await page.route("**/api/agents", async (route) => {
+    createRequests += 1;
+    const request = route.request().postDataJSON() as { name: string };
+    if (request.name === "bad/name") {
+      await route.fulfill({ status: 400, json: "Use letters, numbers, spaces, hyphens, or underscores." });
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const created = {
+      ...MOCK_STATE.agents[1],
+      id: "agent-writer",
+      name: request.name,
+      detail: "New agent",
+      workingDirectory: null,
+    };
+    currentState = {
+      ...currentState,
+      agents: [...currentState.agents, created],
+    };
+    hasCreated = true;
+    await route.fulfill({
+      json: {
+        id: created.id,
+        name: created.name,
+        runtimeState: "Stopped",
+        workingDirectory: null,
+        provider: null,
+        model: null,
+        role: "worker",
+        detail: created.detail,
+      },
+    });
+  });
+
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Agents" }).click();
+  await page.getByRole("button", { name: "+ New" }).click();
+  const name = page.getByLabel("Name");
+  await name.fill("bad/name");
+  await page.getByRole("button", { name: "Create agent" }).click();
+  await expect(page.locator(".agent-lifecycle-error")).toContainText("Use letters");
+  await expect(name).toHaveAttribute("aria-invalid", "true");
+
+  await name.fill("Writer");
+  await expect(page.locator(".agent-lifecycle-error")).toHaveCount(0);
+  await expect(page.getByTestId("global-error")).toHaveCount(0);
+  await page.getByRole("button", { name: "Create agent" }).dblclick();
+
+  await expect.poll(() => createRequests).toBe(2);
+  await expect(page.locator(".agent-profile-card h2")).toHaveText("Writer");
+  await expect(page.locator(".agent-list-item.active")).toContainText("Writer");
+  await expect(page.getByTestId("global-error")).toHaveCount(0);
+  await expect(page.locator(".agent-lifecycle-error")).toHaveCount(0);
+});
+
+test("reconciles a lost create response without hiding a real conflict", async ({ page }) => {
+  let currentState = MOCK_STATE;
+  await page.route("**/api/state", (route) => route.fulfill({ json: currentState }));
+  await page.route("**/api/agents", async (route) => {
+    const request = route.request().postDataJSON() as { name: string };
+    if (request.name === "Quixote") {
+      await route.fulfill({ status: 409, json: "An agent named Quixote already exists." });
+      return;
+    }
+    const created = {
+      ...MOCK_STATE.agents[1],
+      id: "agent-recovered",
+      name: request.name,
+      detail: "Created during a lost response",
+      workingDirectory: null,
+    };
+    currentState = {
+      ...currentState,
+      agents: [...currentState.agents, created],
+    };
+    await route.fulfill({ status: 502, json: "Response interrupted after creation." });
+  });
+
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Agents" }).click();
+  await page.getByRole("button", { name: "+ New" }).click();
+
+  await page.getByLabel("Name").fill("Recovered");
+  await page.getByRole("button", { name: "Create agent" }).click();
+  await expect(page.locator(".agent-profile-card h2")).toHaveText("Recovered");
+  await expect(page.locator(".agent-list-item.active")).toContainText("Recovered");
+  await expect(page.getByTestId("global-error")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "+ New" }).click();
+  await page.getByLabel("Name").fill("Quixote");
+  await page.getByRole("button", { name: "Create agent" }).click();
+  await expect(page.locator(".agent-lifecycle-error")).toContainText("already exists");
+  await expect(page.locator(".agent-profile-card h2")).toHaveText("Create agent");
+  await expect(page.locator(".agent-list-item.active")).toHaveCount(0);
+});
+
 test("restricts MCP logo schemes and retries after a URL change", async ({ page }) => {
   await installApiMocks(page);
   await page.route("https://logos.example/**", async (route) => {
