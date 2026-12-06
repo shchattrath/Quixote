@@ -29,7 +29,7 @@ const MOCK_STATE = {
       provider: null,
       model: null,
       workingDirectory: "C:\\Projects\\Quixote",
-      detail: "Architecture and coordination",
+      detail: null,
       framing: {
         systemPrompt: "Lead coordinator focused on architecture, PR hygiene, and clear team communication.",
         role: "lead",
@@ -327,7 +327,9 @@ test("captures desktop and compact views with no console errors or horizontal ov
   await expect(page.locator(".agents-roster")).toBeVisible();
   await expect(page.locator(".agent-profile-card")).toBeVisible();
   await expect(page.locator(".agent-list-item .pill.status")).toHaveText(["ready", "working", "offline"]);
-  await expect(page.locator(".agent-metadata")).toContainText("Managed by active engine");
+  await expect(page.locator(".agent-metadata")).toContainText("Managed by Quixote");
+  await expect(page.locator(".agent-profile-head")).toContainText("No description yet");
+  await expect(page.locator(".view-col")).not.toContainText(/\bengine\b/i);
   expect(await page.locator(".agent-list-item.active").count()).toBe(1);
   await capture(page, "02-agents.png");
 
@@ -353,7 +355,8 @@ test("captures desktop and compact views with no console errors or horizontal ov
   await capture(page, "04-mcp.png");
 
   await expect(page.getByRole("tab", { name: "Health" })).toHaveCount(0);
-  await expect(page.locator(".engine-control")).toContainText("Embedded · Connected");
+  await expect(page.locator(".engine-control")).toContainText("Connected");
+  await expect(page.locator(".view-col")).not.toContainText(/\bengine\b/i);
 
   // Compact viewport matching the reference render ratio (1024x1536)
   await page.setViewportSize({ width: 1024, height: 1536 });
@@ -484,6 +487,7 @@ test("exposes the semantic UI contract through roles, test IDs, and keyboard beh
   await expect(page.getByTestId("agent-chat:agent-quixote")).toBeVisible();
   await expect(page.getByTestId("typing-indicator:agent-quixote")).toHaveCount(0);
   await expect(page.getByTestId("global-error")).toHaveCount(0);
+  await expect(page.locator(".view-col")).not.toContainText(/\bengine\b/i);
 
   const mainSnapshot = await page.getByRole("main").ariaSnapshot();
   fs.writeFileSync(path.join(OUT_DIR, "ui-contract-accessibility.txt"), mainSnapshot);

@@ -288,10 +288,10 @@ export default function App() {
             ))}
         </div>
         <div className="engine-control">
-          <span className="field-micro">Agent engine</span>
+          <span className="field-micro">Connection</span>
           <span className={`live ${state.isAvailable ? "on" : ""}`} data-testid="engine-status" data-state={state.isAvailable ? "available" : "unavailable"}>
             <i className="dot" />
-            <span>{state.isAvailable ? "Embedded · Connected" : state.error ? "Unavailable" : "Starting"}</span>
+            <span>{state.isAvailable ? "Connected" : state.error ? "Unavailable" : "Starting"}</span>
           </span>
           {state.error && <p className="error-text small">{state.error}</p>}
         </div>
@@ -397,7 +397,7 @@ function RoomView(props: {
           </div>
         </div>;
       })}
-      {!props.state.agents.length && <p className="muted small pad">No agents are available from the active engine.</p>}
+      {!props.state.agents.length && <p className="muted small pad">No agents are available yet.</p>}
     </aside>
     <section className="room-main">
       <header className="topbar">
@@ -421,7 +421,7 @@ function RoomView(props: {
           <button className="btn primary" disabled={!props.noteKey.trim() || !props.noteText.trim()}>Save</button>
         </form>
       </section>}
-      {!props.state.isAvailable && <div className="engine-notice" role="status"><b>Room offline.</b> Reconnect the active engine to send or receive messages.</div>}
+      {!props.state.isAvailable && <div className="engine-notice" role="status"><b>Room offline.</b> Wait for Quixote to reconnect before sending messages.</div>}
       <div className="timeline" data-testid="message-list" ref={list}>
         {!props.messages.length && <div className="empty">Quiet in here. Say hi to your agents below.</div>}
         {props.messages.map((message) => <RoomMessage key={message.id} message={message} agents={props.state.agents} states={props.states} />)}
@@ -579,13 +579,13 @@ function DirectChat(props: {
         {props.hasCapability("ClearContext") && <button className="btn danger" onClick={props.clear}>Clear context</button>}
       </div>
     </header>
-    {!props.available && <div className="engine-notice" role="status"><b>Agent offline.</b> Reconnect the active engine to continue this conversation.</div>}
+    {!props.available && <div className="engine-notice" role="status"><b>Agent offline.</b> Wait for Quixote to reconnect to continue this conversation.</div>}
     <div className="chat-thread" data-testid={`agent-chat:${props.agent.id}`}>
       {!props.messages.length && <div className="empty">Session ready. Say hello below.</div>}
       {props.messages.map((message) => <RoomMessage key={message.id} message={message} agents={[props.agent]} states={props.states} />)}
       {isDeliveryActive(active) && <TypingIndicator agent={props.agent} />}
       {props.agent.pending.prompts.map((prompt) => <section className="perm-card" key={prompt.requestId}>
-        <div className="perm-head"><span className="pill soft">Question</span><b>{prompt.requiresEngineUi ? "Engine UI required" : prompt.questions.map((item) => item.question).join(" · ")}</b></div>
+        <div className="perm-head"><span className="pill soft">Question</span><b>{prompt.requiresEngineUi ? "Additional action required" : prompt.questions.map((item) => item.question).join(" · ")}</b></div>
         {!prompt.requiresEngineUi && <button className="btn primary" onClick={() => void props.answerPrompt(props.agent, prompt)}>Answer</button>}
       </section>)}
       {props.agent.pending.approvals.map((approval) => <section className="perm-card" key={approval.requestId}>
@@ -734,11 +734,11 @@ function AgentsView(props: {
           </span>
           <StatusPill agent={agent} available={props.state.isAvailable} hasLifecycle={lifecycle} />
         </button>)}
-        {!props.state.agents.length && <div className="agent-list-empty">No agents are available from the active engine.</div>}
+        {!props.state.agents.length && <div className="agent-list-empty">No agents are available yet.</div>}
       </div>
       <div className="agent-engine-note">
-        <span className={`live ${props.state.isAvailable ? "on" : ""}`}><i className="dot" />{props.state.isAvailable ? "Engine connected" : "Engine offline"}</span>
-        <span>Runtime lifecycle is owned by the embedded AgentEngine.</span>
+        <span className={`live ${props.state.isAvailable ? "on" : ""}`}><i className="dot" />{props.state.isAvailable ? "Quixote connected" : "Quixote offline"}</span>
+        <span>Agent availability is shown here as soon as it changes.</span>
       </div>
     </aside>
     <section className="agents-workspace">
@@ -746,30 +746,30 @@ function AgentsView(props: {
         <div><h1>Agents</h1><p>Profiles, runtime, and Quixote-owned prompt framing.</p></div>
         {!creating && selected && <StatusPill agent={selected} available={props.state.isAvailable} hasLifecycle={lifecycle} />}
       </header>
-      {!creating && !selected && <div className="card agent-empty">No engine agents are available to edit.</div>}
+      {!creating && !selected && <div className="card agent-empty">No agents are available to edit.</div>}
       {(creating || selected) && <article className="card agent-profile-card">
         <header className="agent-profile-head">
           <Avatar agent={creating ? undefined : selected} size={52} />
           <div className="grow">
             <span className="label">{creating ? "New profile" : "Selected profile"}</span>
             <h2>{creating ? "Create agent" : selected?.name}</h2>
-            <p>{creating ? "Quixote will own this agent's framing after creation." : selected?.detail || "No profile description reported by the engine."}</p>
+            <p>{creating ? "Add this agent to your team. You can refine its instructions anytime." : selected?.detail || "No description yet."}</p>
           </div>
         </header>
         {!creating && selected && <div className="agent-metadata">
-          <div><span>Role</span><b>{selected.role || "Not reported"}</b></div>
+          <div><span>Role</span><b>{selected.role || "Not set"}</b></div>
           <div><span>Runtime</span><b>{selected.runtimeState || "Unknown"}</b></div>
-          <div><span>Provider / model</span><b>{[selected.provider, selected.model].filter(Boolean).join(" · ") || "Managed by active engine"}</b></div>
-          <div><span>Working directory</span><b className="mono breakable">{selected.workingDirectory || "Not reported"}</b></div>
+          <div><span>Provider / model</span><b>{[selected.provider, selected.model].filter(Boolean).join(" · ") || "Managed by Quixote"}</b></div>
+          <div><span>Working directory</span><b className="mono breakable">{selected.workingDirectory || "Not set"}</b></div>
         </div>}
         <div className="agent-form-section">
-          <div className="section-heading"><div><h3>{creating ? "Agent profile" : "Profile & runtime"}</h3><p>Runtime fields are sent through the engine lifecycle contract.</p></div></div>
+          <div className="section-heading"><div><h3>{creating ? "Agent profile" : "Profile & runtime"}</h3><p>Changes apply to future agent runs.</p></div></div>
           {lifecycle && <div className="lifecycle-grid">
             <label className="field"><span className="label">Name</span><input className="input" value={name} onChange={(event) => setName(event.target.value)} /></label>
             <label className="field"><span className="label">Working directory</span><input className="input mono" placeholder="Not required" value={workingDirectory} onChange={(event) => setWorkingDirectory(event.target.value)} /></label>
             {modelSettings && <>
-              <label className="field"><span className="label">Provider</span><input className="input" placeholder="Engine managed" value={provider} onChange={(event) => setProvider(event.target.value)} /></label>
-              <label className="field"><span className="label">Model</span><input className="input" placeholder="Engine default" value={model} onChange={(event) => setModel(event.target.value)} /></label>
+              <label className="field"><span className="label">Provider</span><input className="input" placeholder="Quixote default" value={provider} onChange={(event) => setProvider(event.target.value)} /></label>
+              <label className="field"><span className="label">Model</span><input className="input" placeholder="Default model" value={model} onChange={(event) => setModel(event.target.value)} /></label>
             </>}
           </div>}
           <div className="framing-divider"><span>Quixote prompt framing</span></div>
@@ -883,13 +883,13 @@ function McpManager(props: {
       <div className="marketplace-unavailable">
         <div className="marketplace-symbol">M</div>
         <h2>MCP management is unavailable</h2>
-        <p>The embedded AgentEngine has not exposed MCP management yet.</p>
+        <p>MCP management is not available in this Quixote setup.</p>
       </div>
     ) : <div className={`mcp-layout ${editing ? "editing" : ""}`}>
       <section className="mcp-list">
         {loading && <p className="muted">Loading MCP servers…</p>}
         {!loading && filtered.length === 0 && <div className="empty compact">No MCP servers match.</div>}
-        <div className="mcp-list-heading"><span>{filtered.length} configured server{filtered.length === 1 ? "" : "s"}</span><span className="muted">Status reflects saved engine configuration.</span></div>
+        <div className="mcp-list-heading"><span>{filtered.length} configured server{filtered.length === 1 ? "" : "s"}</span><span className="muted">Status reflects your saved configuration.</span></div>
         <div className="mcp-card-grid">
           {filtered.map((server) => <article className="mcp-card" key={server.id}>
             <div className="mcp-card-head">
@@ -961,7 +961,7 @@ function McpManager(props: {
               })}
             >@{agent.name}</button>)}
           </div>
-          <p className="muted small">Do not enter tokens, keys, passwords, headers, or environment secrets here. Credential setup stays in the AgentEngine&apos;s secure MCP flow.</p>
+          <p className="muted small">Do not enter tokens, keys, passwords, headers, or environment secrets here. Use the provider&apos;s secure setup flow for credentials.</p>
           <div className="row wrap"><button className="btn primary" disabled={!editing.name.trim() || !editing.endpoint.trim()} onClick={save}>{editing.id ? "Save" : "Add server"}</button><button className="btn" onClick={() => setEditing(null)}>Cancel</button></div>
       </aside>}
     </div>}
