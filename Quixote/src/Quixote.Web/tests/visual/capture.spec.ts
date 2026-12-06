@@ -491,6 +491,7 @@ test("exposes the semantic UI contract through roles, test IDs, and keyboard beh
   ).toBeGreaterThan(initialHeight);
   await input.press("Enter");
   await expect.poll(() => mocks.roomSendRequests.length).toBe(1);
+  await expect(input).toHaveValue("");
 
   await input.fill("Hello @");
   await expect(page.getByRole("listbox", { name: "Agent mentions" })).toBeVisible();
