@@ -443,7 +443,14 @@ function RoomView(props: {
           <option value="everyone">Everyone</option>
           {props.state.agents.map((agent) => <option key={agent.id} value={agent.id} disabled={agentStatus(agent, props.state.isAvailable, props.hasCapability("AgentLifecycle")) === "offline"}>@{agent.name}{agentStatus(agent, props.state.isAvailable, props.hasCapability("AgentLifecycle")) === "offline" ? " (offline)" : ""}</option>)}
         </select>
-        <textarea className="input grow" data-testid="room-message-input" aria-label="Room message" rows={2} value={props.draft} onChange={(event) => props.setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); props.send(); } }} placeholder="Message the room… Enter to send, Shift+Enter for a new line" />
+        <ChatComposerInput
+          dataTestId="room-message-input"
+          ariaLabel="Room message"
+          value={props.draft}
+          onChange={props.setDraft}
+          onSend={props.send}
+          placeholder="Message the room… Enter to send, Shift+Enter for a new line"
+        />
         <button className="btn primary" data-testid="room-send" disabled={props.busy || !props.draft.trim() || !props.state.agents.some((agent) => agentStatus(agent, props.state.isAvailable, props.hasCapability("AgentLifecycle")) !== "offline")} onClick={props.send}>Send</button>
       </footer>
     </section>
@@ -489,10 +496,51 @@ function DirectChat(props: {
       </section>)}
     </div>
     <footer className="composer">
-      <textarea className="input grow" aria-label={`Message ${props.agent.name}`} rows={2} value={props.draft} onChange={(event) => props.setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); props.send(); } }} placeholder={`Message @${props.agent.name}…`} />
+      <ChatComposerInput
+        ariaLabel={`Message ${props.agent.name}`}
+        value={props.draft}
+        onChange={props.setDraft}
+        onSend={props.send}
+        placeholder={`Message @${props.agent.name}…`}
+      />
       <button className="btn primary" disabled={props.busy || !props.draft.trim() || !props.available} onClick={props.send}>Send</button>
     </footer>
   </div>;
+}
+
+function ChatComposerInput(props: {
+  ariaLabel: string;
+  dataTestId?: string;
+  value: string;
+  onChange: (value: string) => void;
+  onSend: () => void;
+  placeholder: string;
+}) {
+  const input = useRef<HTMLTextAreaElement>(null);
+  const resize = () => {
+    if (!input.current) return;
+    input.current.style.height = "40px";
+    input.current.style.height = `${Math.min(input.current.scrollHeight, 160)}px`;
+  };
+
+  useEffect(resize, [props.value]);
+
+  return <textarea
+    ref={input}
+    className="input grow chat-composer-input"
+    data-testid={props.dataTestId}
+    aria-label={props.ariaLabel}
+    rows={1}
+    value={props.value}
+    onChange={(event) => props.onChange(event.target.value)}
+    onKeyDown={(event) => {
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        props.onSend();
+      }
+    }}
+    placeholder={props.placeholder}
+  />;
 }
 
 function AgentsView(props: {
