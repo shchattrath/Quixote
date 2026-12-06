@@ -83,7 +83,8 @@ export default function App() {
   const optimisticAgents = useRef(new Map<string, Agent>());
 
   const selected = state.agents.find((agent) => agent.id === profileId) ?? state.agents[0];
-  const chatAgent = state.agents.find((agent) => agent.id === chatId);
+  const messageTargets = state.agents.filter(isMessageTarget);
+  const chatAgent = messageTargets.find((agent) => agent.id === chatId);
   const hasCapability = (name: string) => state.capabilityNames.includes(name);
   const states = useMemo(
     () => new Map(state.deliveryStates.map((delivery) => [delivery.id, delivery])),
@@ -223,10 +224,10 @@ export default function App() {
     setBusy(true);
     try {
       if (agentId) {
-        if (!state.agents.some((agent) => agent.id === agentId)) return;
+        if (!messageTargets.some((agent) => agent.id === agentId)) return;
         await api.send(agentId, text);
       } else {
-        const recipients = state.agents.map((agent) => agent.id);
+        const recipients = messageTargets.map((agent) => agent.id);
         if (!recipients.length) return;
         await api.roomSend(recipients, text);
       }
@@ -302,9 +303,9 @@ export default function App() {
         </div>
         <div className="direct">
           <div className="rail-title">Direct chats</div>
-          {state.agents.length === 0
+          {messageTargets.length === 0
             ? <div className="rail-empty">No agents connected</div>
-            : state.agents.map((agent) => (
+            : messageTargets.map((agent) => (
               <button
                 className={`nav-item ${chatId === agent.id ? "active" : ""}`}
                 data-testid={`agent-row:${agent.id}`}
@@ -417,6 +418,7 @@ function RoomView(props: {
   run: (action: () => Promise<unknown>) => Promise<string | null>;
 }) {
   const list = useRef<HTMLDivElement>(null);
+  const messageTargets = props.state.agents.filter(isMessageTarget);
   const activeAgents = props.state.agents.filter((agent) =>
     isDeliveryActive(activeDeliveryFor(agent.id, props.messages, props.states)));
   useEffect(() => {
@@ -468,7 +470,7 @@ function RoomView(props: {
       </div>
       <footer className="composer" data-testid="room-composer">
         <RoomMentionInput
-          agents={props.state.agents}
+          agents={messageTargets}
           draft={props.draft}
           setDraft={props.setDraft}
           send={props.send}
@@ -476,7 +478,7 @@ function RoomView(props: {
         <button
           className="btn primary"
           data-testid="room-send"
-          disabled={props.busy || !props.draft.trim() || !props.state.isAvailable || props.state.agents.length === 0}
+          disabled={props.busy || !props.draft.trim() || !props.state.isAvailable || messageTargets.length === 0}
           onClick={props.send}
         >
           Send
@@ -1165,6 +1167,9 @@ function RoomMessage({ message, agents, states }: { message: Message; agents: Ag
 function Avatar({ agent, size }: { agent?: Agent; size: number }) {
   const name = agent?.name ?? "Q";
   return <span className="avatar" style={{ "--accent": accent(agent?.id ?? "quixote"), width: size, height: size } as CSSProperties}>{name.slice(0, 2).toUpperCase()}</span>;
+}
+function isMessageTarget(agent: Agent): boolean {
+  return agent.role?.toLowerCase() !== "lead";
 }
 function StatusPill({ agent, available, hasLifecycle = true }: { agent: Agent; available: boolean; hasLifecycle?: boolean }) {
   const status = agentStatus(agent, available, hasLifecycle);

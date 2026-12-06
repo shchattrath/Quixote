@@ -129,7 +129,7 @@ const MOCK_STATE = {
 const MOCK_ACTIVE_STATE = {
   ...MOCK_STATE,
   deliveryStates: MOCK_STATE.deliveryStates.map((delivery) =>
-    delivery.id === "delivery-2"
+    delivery.id === "delivery-3"
       ? { ...delivery, status: "Running", answer: null }
       : delivery),
 };
@@ -299,15 +299,15 @@ test("captures desktop and compact views with no console errors or horizontal ov
   await page.locator(".composer").getByRole("button", { name: "Send" }).click();
   await expect.poll(() => mocks.roomSendRequests.length).toBe(1);
   expect(mocks.roomSendRequests[0]).toEqual({
-    agentIds: ["agent-quixote", "agent-coder", "agent-reviewer"],
+    agentIds: ["agent-coder", "agent-reviewer"],
     text: "Send one room broadcast.",
   });
 
-  // 01-conversation.png (Direct chat with Quixote)
+  // 01-conversation.png (Direct chat with Coder)
   await page.locator(".direct .nav-item").first().click();
   await page.waitForTimeout(150);
-  await expect(page.locator(".bubble.user")).toHaveCount(2);
-  await expect(page.locator(".bubble.agent")).toHaveCount(2);
+  await expect(page.locator(".bubble.user")).toHaveCount(1);
+  await expect(page.locator(".bubble.agent")).toHaveCount(1);
   await expect(page.locator(".typing-indicator")).toHaveCount(0);
   const viewWidth = await page.locator(".view").evaluate((element) => element.getBoundingClientRect().width);
   const chatWidth = await page.locator(".agent-chat").evaluate((element) => element.getBoundingClientRect().width);
@@ -325,7 +325,7 @@ test("captures desktop and compact views with no console errors or horizontal ov
   await page.reload();
   await page.locator(".direct .nav-item").first().click();
   await expect(page.locator(".typing-indicator")).toBeVisible();
-  await expect(page.locator(".typing-indicator")).toContainText("Quixote is working");
+  await expect(page.locator(".typing-indicator")).toContainText("Coder is working");
   await page.waitForTimeout(300);
   const motionBox = await page.locator(".typing-indicator").boundingBox();
   await capture(page, "09-animations-active.png");
@@ -466,9 +466,9 @@ test("exposes the semantic UI contract through roles, test IDs, and keyboard beh
 
   await expect(page.getByRole("navigation", { name: "Primary" })).toBeVisible();
   await expect(page.getByRole("main")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Open chat with Quixote, Running" })).toBeVisible();
-  await expect(page.getByTestId("agent-row:agent-quixote")).toBeVisible();
-  await expect(page.getByTestId("agent-status:agent-quixote")).toHaveAttribute("aria-label", "Quixote: Running");
+  await expect(page.getByRole("button", { name: "Open chat with Coder, Starting" })).toBeVisible();
+  await expect(page.getByTestId("agent-row:agent-quixote")).toHaveCount(0);
+  await expect(page.getByTestId("agent-status:agent-coder")).toHaveAttribute("aria-label", "Coder: Starting");
   await expect(page.getByTestId("engine-status")).toHaveAttribute("data-state", "available");
 
   const composer = page.getByTestId("room-composer");
@@ -494,8 +494,7 @@ test("exposes the semantic UI contract through roles, test IDs, and keyboard beh
 
   await input.fill("Hello @");
   await expect(page.getByRole("listbox", { name: "Agent mentions" })).toBeVisible();
-  await expect(page.getByRole("option")).toHaveCount(3);
-  await input.press("ArrowDown");
+  await expect(page.getByRole("option")).toHaveCount(2);
   await input.press("Enter");
   await expect(input).toHaveValue("Hello @Coder ");
   await expect(page.getByRole("listbox", { name: "Agent mentions" })).toHaveCount(0);
@@ -504,9 +503,9 @@ test("exposes the semantic UI contract through roles, test IDs, and keyboard beh
   await input.press("Escape");
   await expect(page.getByRole("listbox", { name: "Agent mentions" })).toHaveCount(0);
 
-  await page.getByRole("button", { name: "Open chat with Quixote, Running" }).click();
-  await expect(page.getByTestId("agent-chat:agent-quixote")).toBeVisible();
-  await expect(page.getByTestId("typing-indicator:agent-quixote")).toHaveCount(0);
+  await page.getByRole("button", { name: "Open chat with Coder, Starting" }).click();
+  await expect(page.getByTestId("agent-chat:agent-coder")).toBeVisible();
+  await expect(page.getByTestId("typing-indicator:agent-coder")).toHaveCount(0);
   await expect(page.getByTestId("global-error")).toHaveCount(0);
   await expect(page.locator(".view-col")).not.toContainText(/\bengine\b/i);
 
@@ -515,9 +514,9 @@ test("exposes the semantic UI contract through roles, test IDs, and keyboard beh
 
   mocks.setState(MOCK_ACTIVE_STATE);
   await page.reload();
-  await page.getByRole("button", { name: "Open chat with Quixote, Running" }).click();
-  await expect(page.getByTestId("typing-indicator:agent-quixote")).toBeVisible();
-  await expect(page.getByLabel("Quixote is working")).toHaveAttribute("aria-live", "polite");
+  await page.getByRole("button", { name: "Open chat with Coder, Starting" }).click();
+  await expect(page.getByTestId("typing-indicator:agent-coder")).toBeVisible();
+  await expect(page.getByLabel("Coder is working")).toHaveAttribute("aria-live", "polite");
 
   const theme = page.getByTestId("theme-toggle");
   const wasDark = await theme.getAttribute("aria-pressed") === "true";
@@ -691,6 +690,7 @@ test("keeps send available for stopped and starting agents while Quixote is conn
   });
 
   await page.goto("/");
+  await expect(page.locator('[data-testid="agent-row:agent-quixote"]')).toHaveCount(0);
   await page.locator('[data-testid="agent-row:agent-reviewer"]').click();
   const directInput = page.getByRole("textbox", { name: "Message Reviewer" });
   await directInput.fill("Wake and handle this.");
@@ -703,12 +703,17 @@ test("keeps send available for stopped and starting agents while Quixote is conn
   });
 
   await page.getByRole("tab", { name: "Room", exact: true }).click();
+  await page.getByRole("textbox", { name: "Room message" }).fill("Ping @");
+  await expect(page.getByRole("listbox", { name: "Agent mentions" })).toBeVisible();
+  await expect(page.getByRole("option", { name: /Quixote/ })).toHaveCount(0);
+  await expect(page.getByRole("option", { name: /Coder/ })).toBeVisible();
+  await expect(page.getByRole("option", { name: /Reviewer/ })).toBeVisible();
+  await page.getByRole("textbox", { name: "Room message" }).press("Escape");
   await page.getByRole("textbox", { name: "Room message" }).fill("Broadcast to every known agent.");
   await expect(page.getByTestId("room-send")).toBeEnabled();
   await page.getByTestId("room-send").click();
   await expect.poll(() => mocks.roomSendRequests.length).toBe(1);
   expect(mocks.roomSendRequests[0].agentIds).toEqual([
-    "agent-quixote",
     "agent-coder",
     "agent-reviewer",
   ]);
