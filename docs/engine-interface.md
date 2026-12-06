@@ -6,7 +6,7 @@
 
 | Operation | Purpose | Capability flag |
 |---|---|---|
-| `GetStatusAsync` | Is the engine reachable? Returns a reason instead of throwing for "not running". | — |
+| `GetStatusAsync` | Is the engine reachable? A false status with no detail means startup is still in progress; an unavailable engine includes an error detail. | — |
 | `ListAgentsAsync` | Agents Quixote may control (`Id`, `Name`). | — |
 | `SendMessageAsync` | Queue text for an agent. `ClientMessageId` is a retry key: same id = same message. | `Messaging` |
 | `GetDeliveryAsync` | Delivery status (`Queued` … `Completed`/`Failed`/`Interrupted`/`Cancelled`) and final answer. | `DeliveryTracking` |

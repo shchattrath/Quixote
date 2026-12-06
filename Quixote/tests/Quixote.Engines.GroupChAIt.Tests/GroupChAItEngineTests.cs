@@ -88,6 +88,65 @@ public sealed class GroupChAItEngineTests
   }
 
   [Fact]
+  public async Task StateSnapshot_DistinguishesStartingHostFromUnavailableHost()
+  {
+    _handler.Respond(HttpStatusCode.OK, """
+      {
+        "hostReady": false,
+        "hostError": null,
+        "roster": [],
+        "profiles": [],
+        "acpSessions": []
+      }
+      """);
+    _handler.Respond(HttpStatusCode.OK, """
+      {
+        "hostReady": false,
+        "hostError": "The embedded host failed.",
+        "roster": [],
+        "profiles": [],
+        "acpSessions": []
+      }
+      """);
+    var engine = CreateEngine();
+
+    var starting = await ((IEngineStateSnapshot)engine).GetStateSnapshotAsync();
+    var unavailable = await ((IEngineStateSnapshot)engine).GetStateSnapshotAsync();
+
+    Assert.False(starting.Status.IsAvailable);
+    Assert.Null(starting.Status.Detail);
+    Assert.False(unavailable.Status.IsAvailable);
+    Assert.Equal("The embedded host failed.", unavailable.Status.Detail);
+  }
+
+  [Fact]
+  public async Task StateSnapshot_ReportsHostLeadOnlineWithoutAcpSession()
+  {
+    _handler.Respond(HttpStatusCode.OK, """
+      {
+        "hostReady": true,
+        "hostError": null,
+        "roster": [
+          { "profileId": "lead-1", "name": "Host" }
+        ],
+        "profiles": [{
+          "id": "lead-1", "displayName": "Host", "accent": "#6366F1",
+          "personalityPrompt": "lead", "role": "lead", "allowAllActions": false,
+          "quixoteFraming": null, "workingDirectory": null
+        }],
+        "acpSessions": []
+      }
+      """);
+
+    var snapshot = await ((IEngineStateSnapshot)CreateEngine()).GetStateSnapshotAsync();
+
+    Assert.True(snapshot.Status.IsAvailable);
+    Assert.Equal(
+      AgentRuntimeState.Running,
+      Assert.Single(snapshot.AgentDetails).RuntimeState);
+  }
+
+  [Fact]
   public async Task SendMessage_PostsRawTextRetryKeyTargetAndPerMessageFraming()
   {
     _handler.Respond(HttpStatusCode.OK, """{ "eventId": "event-1", "cursor": 9, "duplicate": false }""");

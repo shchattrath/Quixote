@@ -22,6 +22,8 @@ public sealed record EngineStatus(bool IsAvailable, string? Detail = null)
 {
   public static EngineStatus Available { get; } = new(true);
 
+  public static EngineStatus Starting { get; } = new(false);
+
   public static EngineStatus Unavailable(string detail) => new(false, detail);
 }
 

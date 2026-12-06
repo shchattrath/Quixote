@@ -379,11 +379,16 @@ public sealed class GroupChAItEngine :
     var state = await GetStateAsync(cancellationToken).ConfigureAwait(false);
     var status = state.HostReady
       ? EngineStatus.Available
-      : EngineStatus.Unavailable(state.HostError ?? "GroupChAIt is not ready.");
+      : string.IsNullOrWhiteSpace(state.HostError)
+        ? EngineStatus.Starting
+        : EngineStatus.Unavailable(state.HostError);
     var sessions = (state.AcpSessions ?? [])
       .ToDictionary(session => session.ProfileId, StringComparer.Ordinal);
     var agentDetails = (state.Profiles ?? [])
-      .Select(profile => ToLifecycleInfo(profile, sessions.GetValueOrDefault(profile.Id)))
+      .Select(profile => ToLifecycleInfo(
+        profile,
+        sessions.GetValueOrDefault(profile.Id),
+        state.HostReady))
       .ToList();
     var agents = (state.Roster ?? [])
       .Select(agent => new EngineAgent(agent.ProfileId, agent.Name))
@@ -421,7 +426,7 @@ public sealed class GroupChAItEngine :
       await SetAgentFramingAsync(created.Profile.Id, request.Framing, cancellationToken).ConfigureAwait(false);
     }
 
-    return ToLifecycleInfo(created.Profile, null);
+    return ToLifecycleInfo(created.Profile, null, hostReady: true);
   }
 
   public async Task<AgentLifecycleInfo> UpdateAgentAsync(
@@ -449,7 +454,7 @@ public sealed class GroupChAItEngine :
       await SetAgentFramingAsync(agentId, request.Framing, cancellationToken).ConfigureAwait(false);
     }
 
-    return ToLifecycleInfo(updated.Profile, null);
+    return ToLifecycleInfo(updated.Profile, null, hostReady: true);
   }
 
   public Task DeleteAgentAsync(string agentId, CancellationToken cancellationToken = default) =>
@@ -561,11 +566,18 @@ public sealed class GroupChAItEngine :
 
   private static AgentLifecycleInfo ToLifecycleInfo(
     ProfileDto profile,
-    AcpSessionSummaryDto? session) =>
+    AcpSessionSummaryDto? session,
+    bool hostReady) =>
     new(
       profile.Id,
       profile.DisplayName,
-      ParseRuntimeState(session?.Status),
+      session is not null
+        ? ParseRuntimeState(session.Status)
+        : profile.Role.Equals("lead", StringComparison.OrdinalIgnoreCase)
+          ? hostReady
+            ? AgentRuntimeState.Running
+            : AgentRuntimeState.Starting
+          : AgentRuntimeState.Stopped,
       session?.Cwd ?? profile.WorkingDirectory,
       Role: profile.Role,
       Detail: profile.QuixoteFraming is null ? null : "Quixote framing applied");
