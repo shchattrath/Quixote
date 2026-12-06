@@ -718,8 +718,46 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
   line-height: 1.45;
 }
 
-.composer .target { height: 40px; border-radius: 12px; }
 .composer .btn { min-width: 58px; height: 40px; border-radius: 999px; }
+
+.mention-input {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex: 1;
+}
+
+.mention-suggestions {
+  position: absolute;
+  z-index: 20;
+  right: 0;
+  bottom: calc(100% + 8px);
+  left: 0;
+  display: grid;
+  gap: 3px;
+  padding: 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface-strong);
+  box-shadow: var(--shadow);
+}
+
+.mention-suggestions button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 7px;
+  color: var(--ink);
+  background: transparent;
+  text-align: left;
+}
+
+.mention-suggestions button:hover,
+.mention-suggestions button.active {
+  background: var(--nav-active);
+}
 
 .btn {
   height: 34px;
@@ -1410,7 +1448,6 @@ select.input { width: auto; cursor: pointer; }
   .timeline, .chat-thread { padding-inline: 24px; }
   .bubble.agent { padding-inline: 15px; }
   .composer { padding-inline: 20px; }
-  .composer .target { max-width: 128px; }
   .mcp-topbar { align-items: stretch; flex-direction: column; gap: 12px; }
   .mcp-toolbar { width: 100%; flex-wrap: nowrap; }
   .mcp-toolbar .marketplace-search { min-width: 0; flex: 1; }
