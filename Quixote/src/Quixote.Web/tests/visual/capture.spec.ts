@@ -452,12 +452,19 @@ test("exposes the semantic UI contract through roles, test IDs, and keyboard beh
   await expect(composer).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Send to" })).toBeVisible();
   await expect(page.getByTestId("room-send")).toBeVisible();
+  const initialHeight = await input.evaluate((element) => element.getBoundingClientRect().height);
+  expect(initialHeight).toBe(40);
+  const sendHeight = await page.getByTestId("room-send").evaluate((element) => element.getBoundingClientRect().height);
+  expect(sendHeight).toBe(initialHeight);
 
   await input.focus();
   await input.press("k");
   await input.press("Shift+Enter");
   await input.type("keyboard path");
   await expect(input).toHaveValue("k\nkeyboard path");
+  await expect.poll(async () =>
+    input.evaluate((element) => element.getBoundingClientRect().height),
+  ).toBeGreaterThan(initialHeight);
   await input.press("Enter");
   await expect.poll(() => mocks.roomSendRequests.length).toBe(1);
 
