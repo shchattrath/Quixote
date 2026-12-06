@@ -401,6 +401,37 @@ public sealed class LocalWebApiServer : IAsyncDisposable
         return;
       }
 
+      case ["profiles", var id, "settings"] when method == "PUT":
+      {
+        var body = await ReadBodyAsync<ProfileSettingsBody>(request, ct);
+        var updated = await _options.Profiles.SetModelSettingsAsync(
+          id,
+          body.Model,
+          body.ReasoningEffort,
+          ct);
+        if (updated is null)
+        {
+          await WriteJsonAsync(response, 404, new { error = "Profile not found." });
+          return;
+        }
+
+        _options.Connections.UpdateProfile(updated);
+        _options.RoomChanged.Pulse();
+        await WriteJsonAsync(
+          response,
+          200,
+          new
+          {
+            id = updated.Id,
+            name = updated.DisplayName,
+            provider = "copilot",
+            model = updated.Model,
+            reasoningEffort = updated.ReasoningEffort,
+            providerAccountId = (string?)null,
+          });
+        return;
+      }
+
       case ["deliveries", var id] when method == "GET":
       {
         var profileId = request.QueryString["agentId"];
@@ -999,6 +1030,8 @@ public sealed class LocalWebApiServer : IAsyncDisposable
       allowAllActions = profile.AllowAllActions,
       quixoteFraming = profile.QuixoteFraming,
       workingDirectory = profile.WorkingDirectory,
+      model = profile.Model,
+      reasoningEffort = profile.ReasoningEffort,
       promptUpdatedAt = profile.PromptUpdatedAt,
       createdAt = profile.CreatedAt,
       configPath = connection.ConfigPath,
@@ -1662,6 +1695,12 @@ public sealed class LocalWebApiServer : IAsyncDisposable
     public string? PersonalityPrompt { get; set; }
     public bool? AllowAllActions { get; set; }
     public string? WorkingDirectory { get; set; }
+  }
+
+  private sealed class ProfileSettingsBody
+  {
+    public string? Model { get; set; }
+    public string? ReasoningEffort { get; set; }
   }
 
   private sealed class SendBody

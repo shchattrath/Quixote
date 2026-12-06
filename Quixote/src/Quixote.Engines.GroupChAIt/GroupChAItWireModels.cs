@@ -19,7 +19,9 @@ internal sealed record ProfileDto(
   string Role,
   bool AllowAllActions,
   AgentFramingDto? QuixoteFraming,
-  string? WorkingDirectory);
+  string? WorkingDirectory,
+  string? Model = null,
+  string? ReasoningEffort = null);
 
 internal sealed record AcpSessionSummaryDto(
   string ProfileId,
@@ -84,6 +86,8 @@ internal sealed record ProfileWriteDto(
 internal sealed record ProfileResponseDto(ProfileDto Profile);
 
 internal sealed record StartAgentRequestDto(string? Cwd);
+
+internal sealed record ProfileSettingsWriteDto(string? Model, string? ReasoningEffort);
 
 internal sealed record PauseResponseDto(bool RoomPaused);
 

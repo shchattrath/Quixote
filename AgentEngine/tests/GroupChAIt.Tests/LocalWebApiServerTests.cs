@@ -180,6 +180,34 @@ public sealed class LocalWebApiServerTests : IAsyncLifetime
   }
 
   [Fact]
+  public async Task ProfileSettings_PersistAndRejectInvalidReasoningEffort()
+  {
+    var create = await _http.PostAsJsonAsync(
+      "/api/profiles",
+      new { displayName = "Ada", accent = "#112233", personalityPrompt = "Be kind." });
+    var created = await create.Content.ReadFromJsonAsync<JsonElement>();
+    var id = created.GetProperty("profile").GetProperty("id").GetString()!;
+
+    var settings = await _http.PutAsJsonAsync(
+      $"/api/profiles/{id}/settings",
+      new { model = "gpt-5.6-sol", reasoningEffort = "high" });
+
+    Assert.Equal(HttpStatusCode.OK, settings.StatusCode);
+    var value = await settings.Content.ReadFromJsonAsync<JsonElement>();
+    Assert.Equal("copilot", value.GetProperty("provider").GetString());
+    Assert.Equal("gpt-5.6-sol", value.GetProperty("model").GetString());
+    var state = await GetJsonAsync("/api/state");
+    var profile = state.GetProperty("profiles").EnumerateArray().Single();
+    Assert.Equal("gpt-5.6-sol", profile.GetProperty("model").GetString());
+    Assert.Equal("high", profile.GetProperty("reasoningEffort").GetString());
+
+    var invalid = await _http.PutAsJsonAsync(
+      $"/api/profiles/{id}/settings",
+      new { model = "auto", reasoningEffort = "turbo" });
+    Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+  }
+
+  [Fact]
   public async Task SendParsesMentionsAndFlagsBroadcast()
   {
     var ada = await JoinAsync("Ada");

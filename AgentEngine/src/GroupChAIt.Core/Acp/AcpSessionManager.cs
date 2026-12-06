@@ -115,7 +115,13 @@ public sealed class AcpSessionManager(
         cancellationToken,
         session.Stop.Token);
       timeout.CancelAfter(StartTimeout);
-      await LaunchAsync(session, configPath, permissionMode, timeout.Token)
+      await LaunchAsync(
+        session,
+        configPath,
+        permissionMode,
+        profile.Model,
+        profile.ReasoningEffort,
+        timeout.Token)
         .ConfigureAwait(false);
     }
     catch (Exception error) when (error is not OutOfMemoryException)
@@ -440,6 +446,8 @@ public sealed class AcpSessionManager(
     AcpSession session,
     string configPath,
     AgentPermissionMode permissionMode,
+    string? model,
+    string? reasoningEffort,
     CancellationToken ct)
   {
     var runner = _runnerFactory.Create(new AcpSessionLaunch(
@@ -451,7 +459,9 @@ public sealed class AcpSessionManager(
       tool => OnTool(session, tool),
       type => OnSessionEvent(session, type),
       (request, token) => OnPermissionAsync(session, request, token),
-      _ => OnClosed(session)));
+      _ => OnClosed(session),
+      model,
+      reasoningEffort));
     session.Runner = runner;
     try
     {

@@ -55,6 +55,32 @@ public sealed class LeadWorkerAndProposalsTests : IDisposable
   }
 
   [Fact]
+  public async Task ModelSettings_PersistAcrossRepositoryReload_AndValidateEffort()
+  {
+    var dbPath = Path.Combine(_tempDir, "model-profiles.db");
+    var repo = new SqliteProfileRepository(dbPath);
+    await repo.InitializeAsync();
+    var profile = (await repo.CreateAsync(
+      new ProfileInput("Coder", "#10B981", "Write clean C#"))).Profile;
+
+    var updated = await repo.SetModelSettingsAsync(
+      profile.Id,
+      " gpt-5.6-sol ",
+      " HIGH ");
+    var reloaded = new SqliteProfileRepository(dbPath);
+    await reloaded.InitializeAsync();
+    var persisted = Assert.Single(
+      await reloaded.ListAsync(),
+      item => item.Id == profile.Id);
+
+    Assert.Equal("gpt-5.6-sol", updated!.Model);
+    Assert.Equal("high", persisted.ReasoningEffort);
+    var error = await Assert.ThrowsAsync<ProfileValidationException>(
+      () => repo.SetModelSettingsAsync(profile.Id, "auto", "turbo"));
+    Assert.Contains("Reasoning effort", error.Message, StringComparison.Ordinal);
+  }
+
+  [Fact]
   public async Task SqliteProfileRepository_MigratesLegacyProfilesTable()
   {
     Directory.CreateDirectory(_tempDir);

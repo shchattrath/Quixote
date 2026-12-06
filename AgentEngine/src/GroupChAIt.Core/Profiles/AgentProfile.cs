@@ -17,7 +17,9 @@ public sealed record AgentProfile(
   string? TempPrompt = null,
   bool AllowAllActions = false,
   AgentFraming? QuixoteFraming = null,
-  string? WorkingDirectory = null)
+  string? WorkingDirectory = null,
+  string? Model = null,
+  string? ReasoningEffort = null)
 {
   public string EffectivePrompt =>
     FormatFraming(string.IsNullOrWhiteSpace(TempPrompt) ? PersonalityPrompt : TempPrompt);
