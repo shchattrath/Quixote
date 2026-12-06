@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
-import { Activity, MessageSquare, Moon, Plug, Sun, Users } from "lucide-react";
+import { MessageSquare, Moon, Plug, Sun, Users } from "lucide-react";
 import { api } from "./api";
 import type { Agent, AppState, DeliveryState, Framing, McpServer, McpServerConfig, Message, PendingPrompt } from "./types";
 
-type Tab = "room" | "agents" | "mcp" | "health";
+type Tab = "room" | "agents" | "mcp";
 type Theme = "light" | "dark";
 
 const THEME_STORAGE_KEY = "quixote-theme";
@@ -24,14 +24,12 @@ const TAB_LABELS: Record<Tab, string> = {
   room: "Room",
   agents: "Agents",
   mcp: "MCP Manager",
-  health: "Health",
 };
 
 const TAB_ICONS: Record<Tab, typeof MessageSquare> = {
   room: MessageSquare,
   agents: Users,
   mcp: Plug,
-  health: Activity,
 };
 
 function statusDotClass(status: string | undefined): string {
@@ -252,7 +250,7 @@ export default function App() {
           </button>
         </div>
         <div className="tabs" role="tablist" aria-label="Workspace views">
-          {(["room", "agents", "mcp", "health"] as Tab[]).map((item) => {
+          {(["room", "agents", "mcp"] as Tab[]).map((item) => {
             const Icon = TAB_ICONS[item];
             const isActive = tab === item && !chatId;
             return (
@@ -360,7 +358,7 @@ export default function App() {
                   />
                 : tab === "mcp"
                   ? <McpManager state={state} hasCapability={hasCapability} run={run} />
-                  : <HealthView state={state} />}
+                  : null}
         </div>
       </main>
     </div>
@@ -844,84 +842,6 @@ function safeExternalLogoUrl(value: string | null): string | null {
   } catch {
     return null;
   }
-}
-
-
-
-function HealthView({ state }: { state: AppState }) {
-  const [serverCount, setServerCount] = useState<number | null>(null);
-  const [serverError, setServerError] = useState("");
-  const mcpSupported = state.capabilityNames.includes("McpManagement");
-  const hasLifecycle = state.capabilityNames.includes("AgentLifecycle");
-  useEffect(() => {
-    if (!mcpSupported || !state.isAvailable) {
-      setServerCount(null);
-      setServerError("");
-      return;
-    }
-    let current = true;
-    setServerCount(null);
-    setServerError("");
-    api.mcpServers()
-      .then((result) => current && setServerCount(result.items.length))
-      .catch((cause) => {
-        if (!current) return;
-        setServerCount(null);
-        setServerError(cause instanceof Error ? cause.message : String(cause));
-      });
-    return () => { current = false; };
-  }, [mcpSupported, state.isAvailable, state.engineId]);
-  const availableAgents = state.agents.filter((agent) => agentStatus(agent, state.isAvailable, hasLifecycle) !== "offline").length;
-  const diagnostics = [
-    state.error ? { tone: "danger", title: "Engine error", detail: state.error } : null,
-    serverError ? { tone: "danger", title: "MCP diagnostics", detail: serverError } : null,
-    ...state.deliveryStates.slice().reverse().slice(0, 8).map((delivery) => ({
-      tone: delivery.error ? "danger" : delivery.status === "Completed" ? "ready" : "working",
-      title: delivery.error ? "Delivery failed" : `Delivery ${delivery.status.toLowerCase()}`,
-      detail: delivery.error || delivery.turnId || delivery.id,
-    })),
-  ].filter((item): item is { tone: string; title: string; detail: string } => Boolean(item));
-  return <div className="health enter">
-    <header className="topbar"><div><h1>Health</h1><div className="muted small">Local host, engine capabilities, and current diagnostics.</div></div><span className={`pill status ${state.isAvailable ? "ready" : "offline"}`}><i className="dot" />{state.isAvailable ? "available" : "offline"}</span></header>
-    <main className="health-content">
-      <section className="card health-summary">
-        <div className="health-engine">
-          <span className="label">Agent engine</span>
-          <h2>Embedded AgentEngine</h2>
-          <code className="mono breakable">In-process · no external engine process</code>
-        </div>
-        <div className="health-stat-grid">
-          <div><span>Agents</span><b>{availableAgents}<small> / {state.agents.length}</small></b></div>
-          <div><span>MCP servers</span><b>{mcpSupported ? (serverError ? "—" : serverCount ?? "…") : "—"}</b></div>
-          <div><span>Pending</span><b>{state.agents.reduce((sum, agent) => sum + pendingCount(agent), 0)}</b></div>
-          <div><span>Retained messages</span><b>{state.messages.length}</b></div>
-        </div>
-        <div className="health-capabilities">
-          <span className="label">Capabilities</span>
-          <div className="capability-list">{state.capabilityNames.length ? state.capabilityNames.map((name) => <span className="pill soft" key={name}>{name}</span>) : <span className="muted small">None reported</span>}</div>
-        </div>
-      </section>
-      <section className="card diagnostics-card">
-        <div className="section-heading"><div><span className="label">Live events</span><h2>Diagnostics feed</h2></div><span className="muted small">{diagnostics.length} recent</span></div>
-        <div className="diagnostics-feed">
-          {diagnostics.map((item, index) => <article className="diagnostic-item" key={`${item.title}-${index}`}>
-            <i className={`diagnostic-dot ${item.tone}`} />
-            <div><b>{item.title}</b><span className="mono breakable">{item.detail}</span></div>
-          </article>)}
-          {!diagnostics.length && <div className="diagnostics-empty"><i className="diagnostic-dot ready" /><div><b>No diagnostics to report</b><span>The local host and active engine have not reported an error or delivery event.</span></div></div>}
-        </div>
-      </section>
-      <section className="card agent-health-card">
-        <div className="section-heading"><div><span className="label">Roster</span><h2>Agent lifecycle</h2></div><span className="muted small">{availableAgents} available</span></div>
-        <div className="agent-health-list">
-          {state.agents.map((agent) => <div className="agent-health-row" key={agent.id}>
-            <Avatar agent={agent} size={30} /><div className="grow"><b>{agent.name}</b><span>{agent.role || "No role reported"}</span></div><StatusPill agent={agent} available={state.isAvailable} hasLifecycle={hasLifecycle} />
-          </div>)}
-          {!state.agents.length && <div className="empty compact">No agents are available from the active engine.</div>}
-        </div>
-      </section>
-    </main>
-  </div>;
 }
 
 function RoomMessage({ message, agents, states }: { message: Message; agents: Agent[]; states: Map<string, DeliveryState> }) {
