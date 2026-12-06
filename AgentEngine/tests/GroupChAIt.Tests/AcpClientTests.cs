@@ -391,15 +391,16 @@ public sealed class AcpSessionManagerTests : IAsyncLifetime
     Path.GetTempPath(),
     "groupchait-acpmgr-" + Guid.NewGuid().ToString("N"));
   private AcpSessionManager _acp = null!;
+  private SqliteProfileRepository _profiles = null!;
   private string _profileId = "";
 
   public async Task InitializeAsync()
   {
     Directory.CreateDirectory(_root);
     var db = Path.Combine(_root, "room.db");
-    var profiles = new SqliteProfileRepository(db);
-    await profiles.InitializeAsync();
-    _profileId = (await profiles.CreateAsync(new ProfileInput("Ada", "#112233", "Be kind."))).Profile.Id;
+    _profiles = new SqliteProfileRepository(db);
+    await _profiles.InitializeAsync();
+    _profileId = (await _profiles.CreateAsync(new ProfileInput("Ada", "#112233", "Be kind."))).Profile.Id;
 
     var configWriter = new CopilotConnectionConfigWriter(Path.Combine(_root, "configs"));
     Directory.CreateDirectory(Path.Combine(_root, "configs"));
@@ -410,7 +411,7 @@ public sealed class AcpSessionManagerTests : IAsyncLifetime
       launcher,
       "@echo %*>>\"%~dp0args.txt\"\r\n" +
       "@powershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0agent.ps1\"\r\n");
-    _acp = new AcpSessionManager(profiles, configWriter, launcher);
+    _acp = new AcpSessionManager(_profiles, configWriter, launcher);
     await _acp.StartAsync(_profileId, _root, false);
     await WaitAsync(() => Snapshot().Messages.Any(message => message.Role == "assistant") && !Snapshot().IsWorking);
   }
@@ -466,6 +467,21 @@ public sealed class AcpSessionManagerTests : IAsyncLifetime
     Assert.Equal(2, launches.Length);
     Assert.DoesNotContain("--allow-tool", launches[^1]);
     Assert.DoesNotContain("--allow-all", launches[^1]);
+  }
+
+  [Fact]
+  public async Task ClearContext_ReappliesPersistedCopilotModel()
+  {
+    await _profiles.SetModelSettingsAsync(_profileId, "gpt-5.6-sol", "high");
+
+    await _acp.ClearContextAsync(_profileId);
+    await WaitAsync(() =>
+      Snapshot().Messages.Any(message => message.Role == "assistant") &&
+      !Snapshot().IsWorking);
+
+    var launches = File.ReadAllLines(Path.Combine(_root, "args.txt"));
+    Assert.Contains("--model gpt-5.6-sol", launches[^1], StringComparison.Ordinal);
+    Assert.Contains("--reasoning-effort high", launches[^1], StringComparison.Ordinal);
   }
 
   private AcpSessionSnapshot Snapshot() => _acp.GetSnapshot(_profileId);

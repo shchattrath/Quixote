@@ -32,6 +32,11 @@ never stops the agent.
   `SetRoomPausedAsync`), and cancel an active turn (`CancelTurnAsync`).
 - `AgentLifecycle` (`IAgentLifecycleEngine`): inspect runtime state and working directories
   (`ListAgentDetailsAsync`), create/update/delete agents, and start/stop agent runtimes.
+- `ModelSettings` (`IAgentEngine.UpdateSettingsAsync`): persist the provider-specific model and
+  reasoning-effort selection for one agent. `GroupChAItEngine` accepts only the `copilot` provider
+  and passes the stored values through Copilot CLI's native `--model` and `--reasoning-effort`
+  options. Copilot validates model availability for the signed-in account when a session starts;
+  Quixote does not maintain a hardcoded model catalog.
 - `McpManagement` (advertised via `EngineCapabilities.McpManagement`; currently exposed on
   `GroupChAItEngine` via `ListMcpServersAsync`, `UpsertMcpServerAsync`, and
   `DeleteMcpServerAsync`): manage engine-owned MCP server configurations while returning secret
@@ -41,7 +46,7 @@ never stops the agent.
 - Only advertise a capability flag when the engine adapter and backing runtime actually implement it.
   Currently `GroupChAItEngine` advertises `Messaging`, `DeliveryTracking`, `Approvals`,
   `ClearContext`, `PromptOverrides`, `LiveEvents`, `RoomControl`, `AgentLifecycle`, and
-  `McpManagement` (it does not advertise `PromptAnswers`, `ModelSettings`, or `Marketplace`).
+  `McpManagement`, and `ModelSettings` (it does not advertise `PromptAnswers` or `Marketplace`).
 
 ## Errors
 

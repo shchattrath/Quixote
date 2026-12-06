@@ -13,7 +13,9 @@ public sealed record AcpSessionLaunch(
   Action<AcpToolCallUpdate> ToolCall,
   Action<string> SessionEvent,
   Func<AcpPermissionRequest, CancellationToken, Task<string?>> PermissionRequested,
-  Action<Exception?> Closed);
+  Action<Exception?> Closed,
+  string? Model = null,
+  string? ReasoningEffort = null);
 
 public interface IAcpSessionRunnerFactory
 {
@@ -83,6 +85,16 @@ internal sealed class CopilotAcpSessionRunner : IAcpSessionRunner
       })
     {
       info.ArgumentList.Add(arg);
+    }
+    if (!string.IsNullOrWhiteSpace(_launch.Model))
+    {
+      info.ArgumentList.Add("--model");
+      info.ArgumentList.Add(_launch.Model);
+    }
+    if (!string.IsNullOrWhiteSpace(_launch.ReasoningEffort))
+    {
+      info.ArgumentList.Add("--reasoning-effort");
+      info.ArgumentList.Add(_launch.ReasoningEffort);
     }
     foreach (var arg in _configWriter.GetPermissionArgs(_launch.PermissionMode))
     {

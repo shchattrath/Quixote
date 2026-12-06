@@ -146,6 +146,24 @@ public sealed partial class SqliteProfileRepository(string databasePath)
         cancellationToken);
     }
 
+    if (!columns.Contains("model"))
+    {
+      await ExecuteAsync(
+        connection,
+        transaction,
+        "ALTER TABLE profiles ADD COLUMN model TEXT NULL;",
+        cancellationToken);
+    }
+
+    if (!columns.Contains("reasoning_effort"))
+    {
+      await ExecuteAsync(
+        connection,
+        transaction,
+        "ALTER TABLE profiles ADD COLUMN reasoning_effort TEXT NULL;",
+        cancellationToken);
+    }
+
     await ExecuteAsync(
       connection,
       transaction,
@@ -215,7 +233,7 @@ public sealed partial class SqliteProfileRepository(string databasePath)
       SELECT id, display_name, accent, personality_prompt,
              prompt_updated_at, created_at, role, temp_prompt, allow_all_actions,
              quixote_system_prompt, quixote_role, quixote_instructions,
-             working_directory
+             working_directory, model, reasoning_effort
       FROM profiles
       WHERE deleted_at IS NULL
       ORDER BY display_name COLLATE NOCASE;
@@ -400,7 +418,7 @@ public sealed partial class SqliteProfileRepository(string databasePath)
       SELECT id, display_name, accent, personality_prompt,
              prompt_updated_at, created_at, role, temp_prompt, allow_all_actions,
              quixote_system_prompt, quixote_role, quixote_instructions,
-             working_directory
+             working_directory, model, reasoning_effort
       FROM profiles
       WHERE token_hash = $tokenHash AND deleted_at IS NULL
       LIMIT 1;
@@ -490,6 +508,32 @@ public sealed partial class SqliteProfileRepository(string databasePath)
     Add(command, "$systemPrompt", systemPrompt);
     Add(command, "$role", role);
     Add(command, "$instructions", instructions);
+    return await command.ExecuteNonQueryAsync(cancellationToken) == 0
+      ? null
+      : await ReadAsync(connection, profileId, cancellationToken);
+  }
+
+  public async Task<AgentProfile?> SetModelSettingsAsync(
+    string profileId,
+    string? model,
+    string? reasoningEffort,
+    CancellationToken cancellationToken = default)
+  {
+    var normalizedModel = NormalizeModel(model);
+    var normalizedEffort = NormalizeReasoningEffort(reasoningEffort);
+
+    await using var connection = await OpenAsync(cancellationToken);
+    await using var command = connection.CreateCommand();
+    command.CommandText =
+      """
+      UPDATE profiles
+      SET model = $model,
+          reasoning_effort = $reasoningEffort
+      WHERE id = $id AND deleted_at IS NULL;
+      """;
+    Add(command, "$id", profileId);
+    Add(command, "$model", normalizedModel);
+    Add(command, "$reasoningEffort", normalizedEffort);
     return await command.ExecuteNonQueryAsync(cancellationToken) == 0
       ? null
       : await ReadAsync(connection, profileId, cancellationToken);
@@ -794,7 +838,9 @@ public sealed partial class SqliteProfileRepository(string databasePath)
           reader.GetString(9),
           reader.IsDBNull(10) ? null : reader.GetString(10),
           reader.IsDBNull(11) ? null : reader.GetString(11)),
-      reader.IsDBNull(12) ? null : reader.GetString(12));
+      reader.IsDBNull(12) ? null : reader.GetString(12),
+      reader.IsDBNull(13) ? null : reader.GetString(13),
+      reader.IsDBNull(14) ? null : reader.GetString(14));
   }
 
   private static async Task<AgentProfile?> ReadAsync(
@@ -808,7 +854,7 @@ public sealed partial class SqliteProfileRepository(string databasePath)
       SELECT id, display_name, accent, personality_prompt,
              prompt_updated_at, created_at, role, temp_prompt, allow_all_actions,
              quixote_system_prompt, quixote_role, quixote_instructions,
-             working_directory
+             working_directory, model, reasoning_effort
       FROM profiles
       WHERE id = $id AND deleted_at IS NULL;
       """;
@@ -818,6 +864,38 @@ public sealed partial class SqliteProfileRepository(string databasePath)
     return await reader.ReadAsync(cancellationToken)
       ? ReadProfile(reader)
       : null;
+  }
+
+  private static string? NormalizeModel(string? model)
+  {
+    var normalized = string.IsNullOrWhiteSpace(model) ? null : model.Trim();
+    if (normalized is null)
+    {
+      return null;
+    }
+    if (normalized.Length > 200 ||
+        !Regex.IsMatch(normalized, @"^[A-Za-z0-9][A-Za-z0-9._:/+-]*$"))
+    {
+      throw new ProfileValidationException("Copilot model must be a valid model identifier.");
+    }
+    return normalized;
+  }
+
+  private static string? NormalizeReasoningEffort(string? reasoningEffort)
+  {
+    var normalized = string.IsNullOrWhiteSpace(reasoningEffort)
+      ? null
+      : reasoningEffort.Trim().ToLowerInvariant();
+    if (normalized is null)
+    {
+      return null;
+    }
+    if (normalized is not ("none" or "minimal" or "low" or "medium" or "high" or "xhigh" or "max"))
+    {
+      throw new ProfileValidationException(
+        "Reasoning effort must be none, minimal, low, medium, high, xhigh, or max.");
+    }
+    return normalized;
   }
 
   private async Task<SqliteConnection> OpenAsync(

@@ -42,6 +42,12 @@ public interface IProfileRepository
     AgentFraming framing,
     CancellationToken cancellationToken = default);
 
+  Task<AgentProfile?> SetModelSettingsAsync(
+    string profileId,
+    string? model,
+    string? reasoningEffort,
+    CancellationToken cancellationToken = default);
+
   Task<ProfileProposal> CreateProposalAsync(
     string kind,
     string? targetProfileId,

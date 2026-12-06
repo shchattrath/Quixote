@@ -46,6 +46,7 @@ public sealed class GroupChAItEngine :
     | EngineCapabilities.RoomControl
     | EngineCapabilities.AgentLifecycle
     | EngineCapabilities.McpManagement
+    | EngineCapabilities.ModelSettings
     | EngineCapabilities.StateSnapshot;
 
   public async Task<EngineStatus> GetStatusAsync(CancellationToken cancellationToken = default)
@@ -229,9 +230,28 @@ public sealed class GroupChAItEngine :
   public Task<AgentModelSettings> UpdateSettingsAsync(
     string agentId,
     AgentSettingsUpdate update,
-    CancellationToken cancellationToken = default) =>
-    Task.FromException<AgentModelSettings>(
-      Unsupported("GroupChAIt does not expose per-agent model settings."));
+    CancellationToken cancellationToken = default)
+  {
+    ArgumentException.ThrowIfNullOrEmpty(agentId);
+    ArgumentNullException.ThrowIfNull(update);
+    if (update.Provider is not null &&
+        !update.Provider.Equals("copilot", StringComparison.OrdinalIgnoreCase))
+    {
+      throw new ArgumentException("GroupChAIt model provider must be 'copilot'.", nameof(update));
+    }
+    if (update.ProviderAccountId is not null)
+    {
+      throw new ArgumentException(
+        "Provider account selection is not part of the Copilot CLI agent contract.",
+        nameof(update));
+    }
+
+    return SendAsync<AgentModelSettings>(
+      HttpMethod.Put,
+      ProfilePath(agentId, "settings"),
+      new ProfileSettingsWriteDto(update.Model, update.ReasoningEffort),
+      cancellationToken);
+  }
 
   public Task ClearContextAsync(string agentId, CancellationToken cancellationToken = default) =>
     SendAsync<JsonElement>(
@@ -579,6 +599,8 @@ public sealed class GroupChAItEngine :
             : AgentRuntimeState.Starting
           : AgentRuntimeState.Stopped,
       session?.Cwd ?? profile.WorkingDirectory,
+      Provider: "copilot",
+      Model: profile.Model,
       Role: profile.Role,
       Detail: profile.QuixoteFraming is null ? null : "Quixote framing applied");
 

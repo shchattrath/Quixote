@@ -23,6 +23,7 @@ public sealed class GroupChAItEngineTests
       EngineCapabilities.RoomControl |
       EngineCapabilities.AgentLifecycle |
       EngineCapabilities.McpManagement |
+      EngineCapabilities.ModelSettings |
       EngineCapabilities.StateSnapshot,
       CreateEngine().Capabilities);
     Assert.Equal("groupchait", CreateEngine().EngineId);
@@ -60,7 +61,8 @@ public sealed class GroupChAItEngineTests
         "profiles": [{
           "id": "agent-1", "displayName": "Ada", "accent": "#6366F1",
           "personalityPrompt": "base", "role": "worker", "allowAllActions": false,
-          "quixoteFraming": null, "workingDirectory": "C:\\work"
+          "quixoteFraming": null, "workingDirectory": "C:\\work",
+          "model": "gpt-5.6-sol", "reasoningEffort": "high"
         }],
         "acpSessions": [
           {
@@ -82,6 +84,8 @@ public sealed class GroupChAItEngineTests
     Assert.Equal(new EngineAgent("agent-1", "Ada"), Assert.Single(snapshot.Agents));
     var detail = Assert.Single(snapshot.AgentDetails);
     Assert.Equal(AgentRuntimeState.Running, detail.RuntimeState);
+    Assert.Equal("copilot", detail.Provider);
+    Assert.Equal("gpt-5.6-sol", detail.Model);
     var approval = Assert.Single(snapshot.PendingByAgent["agent-1"].Approvals);
     Assert.Equal("permission-1", approval.RequestId);
     Assert.Equal("/api/state", Assert.Single(_handler.Requests).Uri.AbsolutePath);
@@ -306,13 +310,58 @@ public sealed class GroupChAItEngineTests
   {
     var engine = CreateEngine();
 
-    var settings = await Assert.ThrowsAsync<EngineException>(
-      () => engine.UpdateSettingsAsync("worker-1", new AgentSettingsUpdate(Model: "x")));
     var prompt = await Assert.ThrowsAsync<EngineException>(
       () => engine.AnswerPromptAsync("worker-1", "prompt-1", new Dictionary<string, IReadOnlyList<string>>()));
 
-    Assert.Equal(EngineErrorKind.Protocol, settings.Kind);
     Assert.Equal(EngineErrorKind.Protocol, prompt.Kind);
+    Assert.Empty(_handler.Requests);
+  }
+
+  [Fact]
+  public async Task UpdateSettings_PersistsCopilotModelAndReasoningEffort()
+  {
+    _handler.Respond(HttpStatusCode.OK, """
+      {
+        "id": "worker-1",
+        "name": "Ada",
+        "provider": "copilot",
+        "model": "gpt-5.6-sol",
+        "reasoningEffort": "high",
+        "providerAccountId": null
+      }
+      """);
+
+    var settings = await CreateEngine().UpdateSettingsAsync(
+      "worker-1",
+      new AgentSettingsUpdate(
+        Provider: "copilot",
+        Model: "gpt-5.6-sol",
+        ReasoningEffort: "high"));
+
+    Assert.Equal("copilot", settings.Provider);
+    Assert.Equal("gpt-5.6-sol", settings.Model);
+    Assert.Equal("high", settings.ReasoningEffort);
+    var request = Assert.Single(_handler.Requests);
+    Assert.Equal(HttpMethod.Put, request.Method);
+    Assert.Equal("/api/profiles/worker-1/settings", request.Uri.AbsolutePath);
+    using var body = JsonDocument.Parse(request.Body!);
+    Assert.Equal("gpt-5.6-sol", body.RootElement.GetProperty("model").GetString());
+    Assert.Equal("high", body.RootElement.GetProperty("reasoningEffort").GetString());
+  }
+
+  [Fact]
+  public async Task UpdateSettings_RejectsNonCopilotProviderAndProviderAccount()
+  {
+    var engine = CreateEngine();
+
+    await Assert.ThrowsAsync<ArgumentException>(
+      () => engine.UpdateSettingsAsync(
+        "worker-1",
+        new AgentSettingsUpdate(Provider: "other")));
+    await Assert.ThrowsAsync<ArgumentException>(
+      () => engine.UpdateSettingsAsync(
+        "worker-1",
+        new AgentSettingsUpdate(ProviderAccountId: "account-1")));
     Assert.Empty(_handler.Requests);
   }
 
