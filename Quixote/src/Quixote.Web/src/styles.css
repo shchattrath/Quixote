@@ -1174,7 +1174,7 @@ select.input { width: auto; cursor: pointer; }
 }
 
 .lead-framing-card {
-  margin-top: 18px;
+  margin-top: 0;
   padding: 24px;
   background: color-mix(in srgb, var(--rail) 42%, var(--surface));
 }
@@ -1465,7 +1465,29 @@ select.input { width: auto; cursor: pointer; }
   .nav { padding-inline: 10px; }
   .room, .agents { grid-template-columns: 1fr; }
   .roster { display: none; }
-  .agents-roster { display: none; }
+  .agents {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .agents-roster {
+    display: flex;
+    padding: 14px 18px;
+    overflow: visible;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .agents-roster-head { padding-bottom: 10px; }
+  .agents-roster .agent-list {
+    flex: none;
+    flex-direction: row;
+    padding-bottom: 4px;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .agents-roster .agent-list-item {
+    min-width: 190px;
+    flex: 0 0 auto;
+  }
+  .agents-roster .agent-engine-note { display: none; }
   .agents-workspace { padding: 20px; }
   .agent-actions, .agents-heading { align-items: stretch; flex-direction: column; }
   .agent-profile-card, .lead-framing-card { padding: 18px; }

@@ -7,6 +7,7 @@ type Tab = "room" | "agents" | "mcp";
 type Theme = "light" | "dark";
 
 const THEME_STORAGE_KEY = "quixote-theme";
+const LEAD_PROFILE_ID = "quixote-lead";
 
 function readInitialTheme(): Theme {
   if (typeof window === "undefined") return "light";
@@ -98,9 +99,11 @@ export default function App() {
       setChatId((current) =>
         current && next.agents.some((agent) => agent.id === current) ? current : "");
       setProfileId((current) =>
-        current && next.agents.some((agent) => agent.id === current)
+        current === LEAD_PROFILE_ID
           ? current
-          : next.agents[0]?.id ?? "");
+          : current && next.agents.some((agent) => agent.id === current)
+          ? current
+          : LEAD_PROFILE_ID);
       setError("");
     } catch (cause) {
       if (requestId !== refreshRequestId.current) return;
@@ -338,7 +341,7 @@ export default function App() {
               : tab === "agents"
                 ? <AgentsView
                     state={state}
-                    selectedId={selected?.id ?? ""}
+                    selectedId={profileId || LEAD_PROFILE_ID}
                     onSelect={setProfileId}
                     framing={framing}
                     setFraming={setFraming}
@@ -655,7 +658,13 @@ function AgentsView(props: {
   hasCapability: (name: string) => boolean;
   run: (action: () => Promise<unknown>) => Promise<void>;
 }) {
-  const selected = props.state.agents.find((agent) => agent.id === props.selectedId) ?? props.state.agents[0];
+  const ordinaryAgents = props.state.agents.filter(
+    (agent) => agent.role?.toLowerCase() !== "lead",
+  );
+  const selectedLead = props.selectedId === LEAD_PROFILE_ID;
+  const selected = selectedLead
+    ? undefined
+    : ordinaryAgents.find((agent) => agent.id === props.selectedId) ?? ordinaryAgents[0];
   const lifecycle = props.hasCapability("AgentLifecycle");
   const modelSettings = props.hasCapability("ModelSettings");
   const [creating, setCreating] = useState(false);
@@ -706,7 +715,7 @@ function AgentsView(props: {
   return <div className="agents">
     <aside className="agents-roster">
       <div className="agents-roster-head">
-        <div><span className="label">Profiles</span><h2>{props.state.agents.length} agents</h2></div>
+        <div><span className="label">Profiles</span><h2>{ordinaryAgents.length + 1} agents</h2></div>
         {lifecycle && <button className="btn small" onClick={() => {
           setCreating(true);
           setName("");
@@ -721,7 +730,20 @@ function AgentsView(props: {
         }}>+ New</button>}
       </div>
       <div className="agent-list">
-        {props.state.agents.map((agent) => <button
+        <button
+          className={`agent-list-item ${!creating && selectedLead ? "active" : ""}`}
+          onClick={() => { setCreating(false); props.onSelect(LEAD_PROFILE_ID); }}
+        >
+          <Avatar size={38} />
+          <span className="agent-list-copy">
+            <b>{props.state.lead.name || "Quixote"}</b>
+            <span className="agent-role-pill">Lead</span>
+          </span>
+          <span className={`pill ${props.state.isAvailable ? "soft" : "status offline"}`}>
+            {props.state.isAvailable ? "Connected" : "Offline"}
+          </span>
+        </button>
+        {ordinaryAgents.map((agent) => <button
           className={`agent-list-item ${!creating && selected?.id === agent.id ? "active" : ""}`}
           style={{ "--accent": accent(agent.id) } as CSSProperties}
           key={agent.id}
@@ -734,7 +756,7 @@ function AgentsView(props: {
           </span>
           <StatusPill agent={agent} available={props.state.isAvailable} hasLifecycle={lifecycle} />
         </button>)}
-        {!props.state.agents.length && <div className="agent-list-empty">No agents are available yet.</div>}
+        {!ordinaryAgents.length && <div className="agent-list-empty">No worker agents yet. Create one when you need it.</div>}
       </div>
       <div className="agent-engine-note">
         <span className={`live ${props.state.isAvailable ? "on" : ""}`}><i className="dot" />{props.state.isAvailable ? "Quixote connected" : "Quixote offline"}</span>
@@ -743,11 +765,30 @@ function AgentsView(props: {
     </aside>
     <section className="agents-workspace">
       <header className="agents-heading">
-        <div><h1>Agents</h1><p>Profiles, runtime, and Quixote-owned prompt framing.</p></div>
+        <div>
+          <h1>{selectedLead && !creating ? "Lead agent" : "Agents"}</h1>
+          <p>{selectedLead && !creating ? "Quixote-owned coordination and prompt framing." : "Profiles, runtime, and Quixote-owned prompt framing."}</p>
+        </div>
         {!creating && selected && <StatusPill agent={selected} available={props.state.isAvailable} hasLifecycle={lifecycle} />}
       </header>
-      {!creating && !selected && <div className="card agent-empty">No agents are available to edit.</div>}
-      {(creating || selected) && <article className="card agent-profile-card">
+      {selectedLead && !creating && <section className="card agent-profile-card lead-framing-card" data-testid="lead-framing-editor">
+        <header className="agent-profile-head">
+          <Avatar size={52} />
+          <div className="grow">
+            <span className="label">Selected profile</span>
+            <h2>{props.state.lead.name || "Quixote"}</h2>
+            <p>Lead agent · Coordinates the team and owns Quixote prompt framing.</p>
+          </div>
+        </header>
+        <div className="agent-form-section">
+          <div className="section-heading"><div><h3>Lead framing</h3><p>These instructions apply when Quixote coordinates the team.</p></div></div>
+          <label className="field"><span className="label">System prompt</span><textarea className="input framing-system" rows={6} value={props.leadFraming.systemPrompt} onChange={(event) => { props.setLeadFraming({ ...props.leadFraming, systemPrompt: event.target.value }); props.leadDirty.current = true; }} /></label>
+          <label className="field"><span className="label">Instructions</span><textarea className="input" rows={4} value={props.leadFraming.instructions ?? ""} onChange={(event) => { props.setLeadFraming({ ...props.leadFraming, instructions: event.target.value }); props.leadDirty.current = true; }} /></label>
+          <button className="btn primary" disabled={props.busy || !props.leadFraming.systemPrompt.trim()} onClick={() => void props.run(async () => { props.setLeadFraming(await api.leadFraming(props.leadFraming)); props.leadDirty.current = false; })}>Save lead framing</button>
+        </div>
+      </section>}
+      {!creating && !selectedLead && !selected && <div className="card agent-empty">Select an agent or create a new one.</div>}
+      {(creating || (!selectedLead && selected)) && <article className="card agent-profile-card" data-testid="agent-framing-editor">
         <header className="agent-profile-head">
           <Avatar agent={creating ? undefined : selected} size={52} />
           <div className="grow">
@@ -788,12 +829,6 @@ function AgentsView(props: {
           </div>
         </div>
       </article>}
-      <section className="card lead-framing-card">
-        <div className="section-heading"><div><span className="label">Quixote</span><h2>Lead framing</h2></div><span className="pill soft">Local UI ownership</span></div>
-        <label className="field"><span className="label">System prompt</span><textarea className="input framing-system" rows={6} value={props.leadFraming.systemPrompt} onChange={(event) => { props.setLeadFraming({ ...props.leadFraming, systemPrompt: event.target.value }); props.leadDirty.current = true; }} /></label>
-        <label className="field"><span className="label">Instructions</span><textarea className="input" rows={4} value={props.leadFraming.instructions ?? ""} onChange={(event) => { props.setLeadFraming({ ...props.leadFraming, instructions: event.target.value }); props.leadDirty.current = true; }} /></label>
-        <button className="btn primary" onClick={() => void props.run(async () => { props.setLeadFraming(await api.leadFraming(props.leadFraming)); props.leadDirty.current = false; })}>Save lead framing</button>
-      </section>
     </section>
   </div>;
 }
