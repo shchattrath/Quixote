@@ -83,7 +83,8 @@ export default function App() {
   const optimisticAgents = useRef(new Map<string, Agent>());
 
   const selected = state.agents.find((agent) => agent.id === profileId) ?? state.agents[0];
-  const chatAgent = state.agents.find((agent) => agent.id === chatId);
+  const messageTargets = state.agents.filter(isMessageTarget);
+  const chatAgent = messageTargets.find((agent) => agent.id === chatId);
   const hasCapability = (name: string) => state.capabilityNames.includes(name);
   const states = useMemo(
     () => new Map(state.deliveryStates.map((delivery) => [delivery.id, delivery])),
@@ -219,15 +220,14 @@ export default function App() {
 
   async function sendMessage(agentId?: string) {
     const text = draft.trim();
-    if (!text) return;
+    if (!text || !state.isAvailable) return;
     setBusy(true);
     try {
       if (agentId) {
+        if (!messageTargets.some((agent) => agent.id === agentId)) return;
         await api.send(agentId, text);
       } else {
-        const recipients = state.agents
-          .filter((agent) => agentStatus(agent, state.isAvailable, hasCapability("AgentLifecycle")) !== "offline")
-          .map((agent) => agent.id);
+        const recipients = messageTargets.map((agent) => agent.id);
         if (!recipients.length) return;
         await api.roomSend(recipients, text);
       }
@@ -303,9 +303,9 @@ export default function App() {
         </div>
         <div className="direct">
           <div className="rail-title">Direct chats</div>
-          {state.agents.length === 0
+          {messageTargets.length === 0
             ? <div className="rail-empty">No agents connected</div>
-            : state.agents.map((agent) => (
+            : messageTargets.map((agent) => (
               <button
                 className={`nav-item ${chatId === agent.id ? "active" : ""}`}
                 data-testid={`agent-row:${agent.id}`}
@@ -347,7 +347,7 @@ export default function App() {
                 draft={draft}
                 setDraft={setDraft}
                 busy={busy}
-                available={state.isAvailable && agentStatus(chatAgent, state.isAvailable, hasCapability("AgentLifecycle")) !== "offline"}
+                available={state.isAvailable}
                 hasCapability={hasCapability}
                 send={() => void sendMessage(chatAgent.id)}
                 clear={() => void run(() => api.clear(chatAgent.id))}
@@ -418,6 +418,7 @@ function RoomView(props: {
   run: (action: () => Promise<unknown>) => Promise<string | null>;
 }) {
   const list = useRef<HTMLDivElement>(null);
+  const messageTargets = props.state.agents.filter(isMessageTarget);
   const activeAgents = props.state.agents.filter((agent) =>
     isDeliveryActive(activeDeliveryFor(agent.id, props.messages, props.states)));
   useEffect(() => {
@@ -469,12 +470,19 @@ function RoomView(props: {
       </div>
       <footer className="composer" data-testid="room-composer">
         <RoomMentionInput
-          agents={props.state.agents}
+          agents={messageTargets}
           draft={props.draft}
           setDraft={props.setDraft}
           send={props.send}
         />
-        <button className="btn primary" data-testid="room-send" disabled={props.busy || !props.draft.trim() || !props.state.agents.some((agent) => agentStatus(agent, props.state.isAvailable, props.hasCapability("AgentLifecycle")) !== "offline")} onClick={props.send}>Send</button>
+        <button
+          className="btn primary"
+          data-testid="room-send"
+          disabled={props.busy || !props.draft.trim() || !props.state.isAvailable || messageTargets.length === 0}
+          onClick={props.send}
+        >
+          Send
+        </button>
       </footer>
     </section>
   </div>;
@@ -619,7 +627,7 @@ function DirectChat(props: {
         {props.hasCapability("ClearContext") && <button className="btn danger" onClick={props.clear}>Clear context</button>}
       </div>
     </header>
-    {!props.available && <div className="engine-notice" role="status"><b>Agent offline.</b> Wait for Quixote to reconnect to continue this conversation.</div>}
+    {!props.available && <div className="engine-notice" role="status"><b>Quixote offline.</b> Reconnect to continue this conversation.</div>}
     <div className="chat-thread" data-testid={`agent-chat:${props.agent.id}`}>
       {!props.messages.length && <div className="empty">Session ready. Say hello below.</div>}
       {props.messages.map((message) => <RoomMessage key={message.id} message={message} agents={[props.agent]} states={props.states} />)}
@@ -1159,6 +1167,9 @@ function RoomMessage({ message, agents, states }: { message: Message; agents: Ag
 function Avatar({ agent, size }: { agent?: Agent; size: number }) {
   const name = agent?.name ?? "Q";
   return <span className="avatar" style={{ "--accent": accent(agent?.id ?? "quixote"), width: size, height: size } as CSSProperties}>{name.slice(0, 2).toUpperCase()}</span>;
+}
+function isMessageTarget(agent: Agent): boolean {
+  return agent.role?.toLowerCase() !== "lead";
 }
 function StatusPill({ agent, available, hasLifecycle = true }: { agent: Agent; available: boolean; hasLifecycle?: boolean }) {
   const status = agentStatus(agent, available, hasLifecycle);

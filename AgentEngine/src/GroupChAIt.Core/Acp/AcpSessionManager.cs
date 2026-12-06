@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using System.Threading.Channels;
 using GroupChAIt.Core.Connections;
@@ -35,6 +36,8 @@ public sealed class AcpSessionManager(
 
   private readonly object _gate = new();
   private readonly Dictionary<string, AcpSession> _sessions = new(StringComparer.Ordinal);
+  private readonly ConcurrentDictionary<string, Lazy<Task<AcpSessionSnapshot>>> _coldStarts =
+    new(StringComparer.Ordinal);
   private readonly IAcpSessionRunnerFactory _runnerFactory =
     runnerFactory ?? new CopilotAcpSessionRunnerFactory(configWriter, copilotPath);
   private volatile bool _disposed;
@@ -217,6 +220,54 @@ public sealed class AcpSessionManager(
     });
   }
 
+  public async Task<bool> TryWakeAsync(
+    string profileId,
+    string prompt,
+    CancellationToken cancellationToken = default)
+  {
+    var session = await EnsureReadyAsync(profileId, cancellationToken).ConfigureAwait(false);
+    cancellationToken.ThrowIfCancellationRequested();
+    return session.Status == "ready" && TryEnqueueWake(profileId, prompt);
+  }
+
+  public Task<AcpSessionSnapshot> EnsureReadyAsync(
+    string profileId,
+    CancellationToken cancellationToken = default)
+  {
+    ObjectDisposedException.ThrowIf(_disposed, this);
+    var existing = Find(profileId);
+    if (existing is not null)
+    {
+      lock (existing)
+      {
+        if (existing.Status == "ready")
+        {
+          return Task.FromResult(BuildSnapshot(existing));
+        }
+      }
+    }
+
+    var start = _coldStarts.GetOrAdd(
+      profileId,
+      id => new Lazy<Task<AcpSessionSnapshot>>(
+        () => StartColdAsync(id),
+        LazyThreadSafetyMode.ExecutionAndPublication));
+    var task = start.Value;
+    _ = task.ContinueWith(
+      _ =>
+      {
+        if (_coldStarts.TryGetValue(profileId, out var current) &&
+          ReferenceEquals(current, start))
+        {
+          _coldStarts.TryRemove(profileId, out var removed);
+        }
+      },
+      CancellationToken.None,
+      TaskContinuationOptions.ExecuteSynchronously,
+      TaskScheduler.Default);
+    return task.WaitAsync(cancellationToken);
+  }
+
   public bool IsSessionWorking(string profileId)
   {
     var session = Find(profileId);
@@ -253,6 +304,71 @@ public sealed class AcpSessionManager(
 
     RaiseChanged(session);
     return true;
+  }
+
+  private async Task<AcpSessionSnapshot> StartColdAsync(string profileId)
+  {
+    var profile = (await profiles.ListAsync(CancellationToken.None).ConfigureAwait(false))
+      .FirstOrDefault(item => item.Id == profileId) ??
+      throw new AcpSessionException("Profile not found.", AcpErrorKind.NotFound);
+    if (profile.Role == ProfileRoles.Lead)
+    {
+      throw new AcpSessionException("The host lead is managed by Quixote, not an ACP session.");
+    }
+    if (!IsValidCwd(profile.WorkingDirectory))
+    {
+      var error = new AcpSessionException(
+        "This agent needs a valid working directory before it can start. " +
+        "Open Agent Management, set its workspace, then retry.");
+      RecordColdStartError(profile, error);
+      throw error;
+    }
+
+    try
+    {
+      return await StartAsync(
+        profileId,
+        profile.WorkingDirectory!,
+        allowGroupChaitTool: true,
+        CancellationToken.None).ConfigureAwait(false);
+    }
+    catch (Exception error) when (error is not OutOfMemoryException)
+    {
+      RecordColdStartError(profile, error);
+      throw;
+    }
+  }
+
+  private void RecordColdStartError(AgentProfile profile, Exception error)
+  {
+    var failed = new AcpSession(
+      profile.Id,
+      profile.WorkingDirectory ?? "",
+      allowGroupChaitTool: true,
+      profile.AllowAllActions)
+    {
+      Status = "error",
+      Error = error.Message,
+      UpdatedAt = DateTimeOffset.UtcNow,
+    };
+    AcpSession? previous = null;
+    lock (_gate)
+    {
+      if (_sessions.TryGetValue(profile.Id, out var current))
+      {
+        lock (current)
+        {
+          if (current.Status is "starting" or "ready" or "error")
+          {
+            return;
+          }
+        }
+        previous = current;
+      }
+      _sessions[profile.Id] = failed;
+    }
+    previous?.Dispose();
+    RaiseChanged(failed);
   }
 
   public Task<AcpSessionSnapshot> SendPromptAsync(string profileId, string text)

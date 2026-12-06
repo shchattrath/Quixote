@@ -12,7 +12,10 @@ public interface IAcpWakeTarget
 
   bool IsSessionWorking(string profileId);
 
-  bool TryEnqueueWake(string profileId, string prompt);
+  Task<bool> TryWakeAsync(
+    string profileId,
+    string prompt,
+    CancellationToken cancellationToken = default);
 }
 
 // Wakes idle ACP-hosted agents in-process when the room signal says they have unread activity.
@@ -30,6 +33,7 @@ public sealed class RoomWakeCoordinator : IDisposable
   private readonly Dictionary<string, long> _lastWokenSeq = new(StringComparer.Ordinal);
   private readonly Dictionary<string, AgentFraming?> _pendingFraming = new(StringComparer.Ordinal);
   private readonly HashSet<string> _delayed = new(StringComparer.Ordinal);
+  private readonly HashSet<string> _waking = new(StringComparer.Ordinal);
   private readonly CancellationTokenSource _stop = new();
   private readonly long _baselineSeq;
   private bool _disposed;
@@ -70,7 +74,9 @@ public sealed class RoomWakeCoordinator : IDisposable
 
   private void OnWritten(RoomSignal signal)
   {
-    foreach (var profileId in _acp.ListReadyProfileIds())
+    foreach (var profileId in signal.TargetProfileIds
+      .Concat(_acp.ListReadyProfileIds())
+      .Distinct(StringComparer.Ordinal))
     {
       Evaluate(profileId, signal, allowDelay: true);
     }
@@ -203,6 +209,17 @@ public sealed class RoomWakeCoordinator : IDisposable
 
   private void Wake(string profileId, long seq)
   {
+    CancellationToken token;
+    lock (_gate)
+    {
+      if (_disposed || !_waking.Add(profileId))
+      {
+        return;
+      }
+
+      token = _stop.Token;
+    }
+
     var prepping = _connections.GetRespondingNames(excludeProfileId: profileId);
     AgentFraming? framing;
     lock (_gate)
@@ -218,17 +235,64 @@ public sealed class RoomWakeCoordinator : IDisposable
       prompt = $"{prompt} Currently preparing a response: {string.Join(", ", prepping)}.";
     }
 
-    if (!_acp.TryEnqueueWake(profileId, prompt))
+    _ = WakeAsync(profileId, seq, prompt, token);
+  }
+
+  private async Task WakeAsync(
+    string profileId,
+    long seq,
+    string prompt,
+    CancellationToken cancellationToken)
+  {
+    var woken = false;
+    try
     {
-      return;
+      if (!await _acp.TryWakeAsync(profileId, prompt, cancellationToken).ConfigureAwait(false))
+      {
+        return;
+      }
+
+      _connections.MarkResponding(profileId);
+      woken = true;
+
+      lock (_gate)
+      {
+        if (_disposed)
+        {
+          return;
+        }
+
+        _lastWokenSeq[profileId] = Math.Max(_lastWokenSeq.GetValueOrDefault(profileId), seq);
+        _pendingFraming.Remove(profileId);
+      }
     }
-
-    _connections.MarkResponding(profileId);
-
-    lock (_gate)
+    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
     {
-      _lastWokenSeq[profileId] = Math.Max(_lastWokenSeq.GetValueOrDefault(profileId), seq);
-      _pendingFraming.Remove(profileId);
+    }
+    catch (Exception error) when (error is not OutOfMemoryException)
+    {
+      Console.Error.WriteLine(error);
+    }
+    finally
+    {
+      var retry = false;
+      lock (_gate)
+      {
+        _waking.Remove(profileId);
+        if (woken &&
+          !_disposed &&
+          _signals.Current?.LastTargetedSeq is { } targetedSeqs &&
+          targetedSeqs.TryGetValue(profileId, out var latestSeq) &&
+          latestSeq > _lastWokenSeq.GetValueOrDefault(profileId, _baselineSeq))
+        {
+          retry = true;
+        }
+      }
+
+      if (retry && _signals.Current is { } current)
+      {
+        Evaluate(profileId, current, allowDelay: false);
+      }
     }
   }
 

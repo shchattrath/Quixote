@@ -400,7 +400,8 @@ public sealed class AcpSessionManagerTests : IAsyncLifetime
     var db = Path.Combine(_root, "room.db");
     _profiles = new SqliteProfileRepository(db);
     await _profiles.InitializeAsync();
-    _profileId = (await _profiles.CreateAsync(new ProfileInput("Ada", "#112233", "Be kind."))).Profile.Id;
+    _profileId = (await _profiles.CreateAsync(
+      new ProfileInput("Ada", "#112233", "Be kind.", WorkingDirectory: _root))).Profile.Id;
 
     var configWriter = new CopilotConnectionConfigWriter(Path.Combine(_root, "configs"));
     Directory.CreateDirectory(Path.Combine(_root, "configs"));
@@ -482,6 +483,51 @@ public sealed class AcpSessionManagerTests : IAsyncLifetime
     var launches = File.ReadAllLines(Path.Combine(_root, "args.txt"));
     Assert.Contains("--model gpt-5.6-sol", launches[^1], StringComparison.Ordinal);
     Assert.Contains("--reasoning-effort high", launches[^1], StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task ColdWake_DeduplicatesConcurrentStartsAndQueuesOneRead()
+  {
+    await _acp.StopAsync(_profileId);
+    var launchCount = File.ReadAllLines(Path.Combine(_root, "args.txt")).Length;
+
+    var accepted = await Task.WhenAll(
+      Enumerable.Range(0, 6)
+        .Select(_ => _acp.TryWakeAsync(_profileId, "read pending")));
+
+    await WaitAsync(() => !Snapshot().IsWorking);
+    var launches = File.ReadAllLines(Path.Combine(_root, "args.txt"));
+
+    Assert.Single(accepted, value => value);
+    Assert.Equal(launchCount + 1, launches.Length);
+    Assert.Equal("ready", Snapshot().Status);
+    Assert.Equal(
+      1,
+      ReadPrompts().Count(text => text == "read pending"));
+  }
+
+  [Fact]
+  public async Task ColdWake_ConfigurationFailureBecomesObservableError()
+  {
+    await _acp.StopAsync(_profileId);
+    var missingLater = Path.Combine(_root, "cold-cwd");
+    Directory.CreateDirectory(missingLater);
+    await _profiles.UpdateAsync(
+      _profileId,
+      new ProfileInput(
+        "Ada",
+        "#112233",
+        "Be kind.",
+        WorkingDirectory: missingLater));
+    Directory.Delete(missingLater);
+
+    var error = await Assert.ThrowsAsync<AcpSessionException>(
+      () => _acp.TryWakeAsync(_profileId, "read pending"));
+
+    Assert.Contains("working directory", error.Message, StringComparison.OrdinalIgnoreCase);
+    var snapshot = Snapshot();
+    Assert.Equal("error", snapshot.Status);
+    Assert.Contains("retry", snapshot.Error, StringComparison.OrdinalIgnoreCase);
   }
 
   private AcpSessionSnapshot Snapshot() => _acp.GetSnapshot(_profileId);
@@ -572,6 +618,22 @@ public sealed class RoomWakeCoordinatorTests : IDisposable
     Ready("a");
 
     Send(["a"], broadcast: false);
+
+    Assert.Equal(["a"], _acp.Wakes);
+  }
+
+  [Fact]
+  public async Task DirectMentionColdStartsAgentNotPresentInReadyList()
+  {
+    Start(() => TimeSpan.FromMinutes(1));
+
+    Send(["a"], broadcast: false);
+
+    var deadline = DateTime.UtcNow.AddSeconds(5);
+    while (_acp.Wakes.Count == 0 && DateTime.UtcNow < deadline)
+    {
+      await Task.Delay(20);
+    }
 
     Assert.Equal(["a"], _acp.Wakes);
   }
@@ -744,11 +806,15 @@ public sealed class RoomWakeCoordinatorTests : IDisposable
 
     public bool IsSessionWorking(string profileId) => Working.Contains(profileId);
 
-    public bool TryEnqueueWake(string profileId, string prompt)
+    public Task<bool> TryWakeAsync(
+      string profileId,
+      string prompt,
+      CancellationToken cancellationToken = default)
     {
+      cancellationToken.ThrowIfCancellationRequested();
       if (!Accept(profileId))
       {
-        return false;
+        return Task.FromResult(false);
       }
 
       lock (_gate)
@@ -757,7 +823,7 @@ public sealed class RoomWakeCoordinatorTests : IDisposable
         Prompts.Add(prompt);
       }
 
-      return true;
+      return Task.FromResult(true);
     }
 
     public void RaiseIdle(string profileId) => SessionBecameIdle?.Invoke(profileId);
