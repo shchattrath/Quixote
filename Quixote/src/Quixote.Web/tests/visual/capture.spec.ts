@@ -288,7 +288,16 @@ test("captures desktop and compact views with no console errors or horizontal ov
   await expect(page.locator(".bubble.user")).toHaveCount(2);
   await expect(page.locator(".bubble.agent")).toHaveCount(2);
   await expect(page.locator(".typing-indicator")).toHaveCount(0);
+  const viewWidth = await page.locator(".view").evaluate((element) => element.getBoundingClientRect().width);
+  const chatWidth = await page.locator(".agent-chat").evaluate((element) => element.getBoundingClientRect().width);
+  expect(chatWidth).toBe(viewWidth);
   await capture(page, "01-conversation.png");
+
+  await page.setViewportSize({ width: 900, height: 1200 });
+  const compactViewWidth = await page.locator(".view").evaluate((element) => element.getBoundingClientRect().width);
+  const compactChatWidth = await page.locator(".agent-chat").evaluate((element) => element.getBoundingClientRect().width);
+  expect(compactChatWidth).toBe(compactViewWidth);
+  await page.setViewportSize({ width: 1536, height: 1024 });
 
   // 09-animations-active.png: real in-progress delivery drives the indicator.
   mocks.setState(MOCK_ACTIVE_STATE);
