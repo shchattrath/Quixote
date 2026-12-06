@@ -343,16 +343,8 @@ test("captures desktop and compact views with no console errors or horizontal ov
   await page.getByRole("button", { name: "Close form" }).click();
   await capture(page, "04-mcp.png");
 
-  // 05-health.png
-  await page.getByRole("tab", { name: "Health" }).click();
-  await page.waitForTimeout(200);
-  await expect(page.locator(".health-summary")).toBeVisible();
-  await expect(page.locator(".diagnostics-feed")).toBeVisible();
-  await expect(page.locator(".agent-health-row")).toHaveCount(3);
-  await expect(page.locator(".health-summary")).toContainText("2 / 3");
-  await expect(page.locator(".health-summary")).toContainText("Embedded AgentEngine");
+  await expect(page.getByRole("tab", { name: "Health" })).toHaveCount(0);
   await expect(page.locator(".engine-control")).toContainText("Embedded · Connected");
-  await capture(page, "05-health.png");
 
   // Compact viewport matching the reference render ratio (1024x1536)
   await page.setViewportSize({ width: 1024, height: 1536 });
@@ -373,15 +365,9 @@ test("captures desktop and compact views with no console errors or horizontal ov
   await expect(page.locator(".mcp-card")).toHaveCount(3);
   await capture(page, "07-compact-mcp.png");
 
-  await page.getByRole("tab", { name: "Health" }).click();
-  await page.waitForTimeout(150);
-  await expect(page.locator(".health-summary")).toBeVisible();
-  await expect(page.locator(".diagnostics-feed")).toBeVisible();
-  await capture(page, "08-compact-health.png");
-
-  // Narrow desktop sweep for the same four views.
+  // Narrow desktop sweep for the primary views.
   await page.setViewportSize({ width: 900, height: 1200 });
-  for (const name of ["Room", "Agents", "MCP Manager", "Health"]) {
+  for (const name of ["Room", "Agents", "MCP Manager"]) {
     await page.getByRole("tab", { name, exact: true }).click();
     await page.waitForTimeout(100);
     await expectNoHorizontalOverflow(page);
