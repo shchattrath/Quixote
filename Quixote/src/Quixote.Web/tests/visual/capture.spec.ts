@@ -450,7 +450,7 @@ test("exposes the semantic UI contract through roles, test IDs, and keyboard beh
   const composer = page.getByTestId("room-composer");
   const input = page.getByRole("textbox", { name: "Room message" });
   await expect(composer).toBeVisible();
-  await expect(page.getByRole("combobox", { name: "Send to" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Send to" })).toHaveCount(0);
   await expect(page.getByTestId("room-send")).toBeVisible();
   const initialHeight = await input.evaluate((element) => element.getBoundingClientRect().height);
   expect(initialHeight).toBe(40);
@@ -467,6 +467,18 @@ test("exposes the semantic UI contract through roles, test IDs, and keyboard beh
   ).toBeGreaterThan(initialHeight);
   await input.press("Enter");
   await expect.poll(() => mocks.roomSendRequests.length).toBe(1);
+
+  await input.fill("Hello @");
+  await expect(page.getByRole("listbox", { name: "Agent mentions" })).toBeVisible();
+  await expect(page.getByRole("option")).toHaveCount(3);
+  await input.press("ArrowDown");
+  await input.press("Enter");
+  await expect(input).toHaveValue("Hello @Coder ");
+  await expect(page.getByRole("listbox", { name: "Agent mentions" })).toHaveCount(0);
+  await input.fill("Review with @re");
+  await expect(page.getByRole("option", { name: /Reviewer/ })).toBeVisible();
+  await input.press("Escape");
+  await expect(page.getByRole("listbox", { name: "Agent mentions" })).toHaveCount(0);
 
   await page.getByRole("button", { name: "Open chat with Quixote, Running" }).click();
   await expect(page.getByTestId("agent-chat:agent-quixote")).toBeVisible();
