@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using GroupChAIt.Core.Acp;
 using GroupChAIt.Core.Connections;
 using GroupChAIt.Core.Profiles;
 using GroupChAIt.Core.Rooms;
@@ -205,6 +206,67 @@ public sealed class LocalWebApiServerTests : IAsyncLifetime
       $"/api/profiles/{id}/settings",
       new { model = "auto", reasoningEffort = "turbo" });
     Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+  }
+
+  [Fact]
+  public async Task SendToDisconnectedProfileQueuesMessageBeforeWakeFailure()
+  {
+    var create = await _http.PostAsJsonAsync(
+      "/api/profiles",
+      new
+      {
+        displayName = "Ada",
+        accent = "#112233",
+        personalityPrompt = "Be kind.",
+        workingDirectory = _root,
+      });
+    var profile = await create.Content.ReadFromJsonAsync<JsonElement>();
+    var profileId = profile.GetProperty("profile").GetProperty("id").GetString()!;
+    var failingWake = new FailingWakeTarget();
+    using var coordinator = new RoomWakeCoordinator(
+      _signals,
+      _connections,
+      failingWake,
+      () => TimeSpan.Zero);
+
+    var sent = await PostJsonAsync(
+      "/api/room/send",
+      new
+      {
+        body = "hello while sleeping",
+        clientMessageId = "cold-start-message",
+        targetProfileIds = new[] { profileId },
+      });
+
+    var eventId = sent.GetProperty("eventId").GetString()!;
+    Assert.Equal(
+      [profileId],
+      sent.GetProperty("targetProfileIds").EnumerateArray().Select(item => item.GetString()));
+    var delivery = await GetJsonAsync(
+      $"/api/deliveries/{eventId}?agentId={Uri.EscapeDataString(profileId)}");
+    Assert.False(delivery.GetProperty("delivered").GetBoolean());
+    Assert.False(delivery.GetProperty("acknowledged").GetBoolean());
+    Assert.Equal(JsonValueKind.Null, delivery.GetProperty("answer").ValueKind);
+
+    var replay = await PostJsonAsync(
+      "/api/room/send",
+      new
+      {
+        body = "hello while sleeping",
+        clientMessageId = "cold-start-message",
+        targetProfileIds = new[] { profileId },
+      });
+    Assert.True(replay.GetProperty("duplicate").GetBoolean());
+    Assert.Equal(eventId, replay.GetProperty("eventId").GetString());
+    await Task.Delay(100);
+    Assert.Equal([profileId], failingWake.WakeAttempts);
+
+    var reopened = new SqliteRoomRepository(Path.Combine(_root, "room.db"));
+    await reopened.InitializeAsync();
+    var persisted = await reopened.GetDeliveryAsync(eventId, profileId);
+    Assert.NotNull(persisted);
+    Assert.False(persisted!.Delivered);
+    Assert.False(persisted.Acknowledged);
   }
 
   [Fact]
@@ -685,5 +747,26 @@ public sealed class LocalWebApiServerTests : IAsyncLifetime
     return JsonDocument.Parse(File.ReadAllText(configPath)).RootElement
       .GetProperty("mcpServers").GetProperty("groupchait")
       .GetProperty("env").GetProperty("GROUPCHAIT_PROFILE_TOKEN").GetString()!;
+  }
+
+  private sealed class FailingWakeTarget : IAcpWakeTarget
+  {
+    public event Action<string>? SessionBecameIdle
+    {
+      add { }
+      remove { }
+    }
+    public List<string> WakeAttempts { get; } = [];
+    public IReadOnlyList<string> ListReadyProfileIds() => [];
+    public bool IsSessionWorking(string profileId) => false;
+
+    public Task<bool> TryWakeAsync(
+      string profileId,
+      string prompt,
+      CancellationToken cancellationToken = default)
+    {
+      WakeAttempts.Add(profileId);
+      throw new AcpSessionException("Copilot failed to start.");
+    }
   }
 }

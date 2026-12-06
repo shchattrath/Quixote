@@ -66,12 +66,23 @@ public sealed class GoldenMessageScenarioTests
         $"Instructions: {leadFraming.instructions}");
       replay.SetWakePrompt($"{framingPrompt}\n\n{RoomWakeCoordinator.WakePrompt}");
 
+      using var created = await http.PostAsJsonAsync(
+        "/api/agents",
+        new
+        {
+          name = "ReplayWorker",
+          workingDirectory = root,
+          provider = (string?)null,
+          model = (string?)null,
+          framing = (object?)null,
+        });
+      Assert.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
       using var initialState = JsonDocument.Parse(
         await http.GetStringAsync("/api/state"));
       var agent = initialState.RootElement
         .GetProperty("agents")
         .EnumerateArray()
-        .Single();
+        .Single(item => item.GetProperty("role").GetString() == "worker");
       var agentId = agent.GetProperty("id").GetString()!;
       actualCapabilities = ParseCapabilities(
         initialState.RootElement.GetProperty("capabilityNames"));
@@ -82,22 +93,10 @@ public sealed class GoldenMessageScenarioTests
         "host-ready",
         $"agent={agentId};engine=groupchait");
 
-      var startAt = DateTimeOffset.UtcNow;
-      var started = await http.PostAsJsonAsync(
-        $"/api/agents/{Uri.EscapeDataString(agentId)}/start",
-        new { workingDirectory = root });
-      started.EnsureSuccessStatusCode();
-      await replay.WaitForJoinAsync(definition.Timeout);
-      report.AddStep(
-        "start-agent",
-        ProductTestStatus.Passed,
-        startAt,
-        DateTimeOffset.UtcNow - startAt);
-
       using var sse = await http.GetStreamAsync("/api/events");
       using var reader = new StreamReader(sse);
 
-      startAt = DateTimeOffset.UtcNow;
+      var startAt = DateTimeOffset.UtcNow;
       var sent = await http.PostAsJsonAsync(
         "/api/room/messages",
         new
@@ -119,6 +118,13 @@ public sealed class GoldenMessageScenarioTests
       Assert.Equal(
         1,
         message.RootElement.GetProperty("deliveries").GetArrayLength());
+
+      await replay.WaitForJoinAsync(definition.Timeout);
+      report.AddStep(
+        "cold-start-agent",
+        ProductTestStatus.Passed,
+        startAt,
+        DateTimeOffset.UtcNow - startAt);
 
       var sseTrace = await ReadUntilAcpAsync(
         reader,
@@ -395,9 +401,8 @@ internal sealed class GoldenMessageReplay :
         RoomToolNames.Command,
         new { input = "/read" },
         cancellationToken);
-      var eventId = read.Payload!.Value
-        .GetProperty("events")
-        .EnumerateArray()
+      var eventId = read.Payload!.Value.GetProperty("events").EnumerateArray()
+        .Concat(read.Payload.Value.GetProperty("pending").EnumerateArray())
         .Where(item =>
           item.GetProperty("kind").GetString() == RoomEventKinds.Message &&
           item.GetProperty("authorProfileId").ValueKind != JsonValueKind.String)

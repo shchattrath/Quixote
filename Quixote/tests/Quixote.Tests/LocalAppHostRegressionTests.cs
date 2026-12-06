@@ -55,11 +55,22 @@ public sealed class LocalAppHostRegressionTests
     await using var session = await QuixoteHostSession.StartAsync(options);
     using var http = new HttpClient { BaseAddress = new Uri(session.WebUiUrl) };
 
+    using var created = await http.PostAsJsonAsync(
+      "/api/agents",
+      new
+      {
+        name = "ReplayWorker",
+        workingDirectory = options.AgentEngineDataDirectory,
+        provider = (string?)null,
+        model = (string?)null,
+        framing = (object?)null,
+      });
+    Assert.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
     using var initialState = JsonDocument.Parse(await http.GetStringAsync("/api/state"));
     var agent = initialState.RootElement
       .GetProperty("agents")
       .EnumerateArray()
-      .Single();
+      .Single(item => item.GetProperty("role").GetString() == "worker");
     var agentId = agent
       .GetProperty("id")
       .GetString()!;
@@ -73,21 +84,18 @@ public sealed class LocalAppHostRegressionTests
       $"Instructions: {leadFraming.GetProperty("instructions").GetString()}",
       RoomWakeCoordinator.WakePrompt));
 
-    using var started = await http.PostAsJsonAsync(
-      $"/api/agents/{Uri.EscapeDataString(agentId)}/start",
-      new { workingDirectory = options.AgentEngineDataDirectory });
-    started.EnsureSuccessStatusCode();
-    await replay.WaitForJoinAsync(TimeSpan.FromSeconds(10));
-
     for (var index = 0; index < 201; index++)
     {
       using var send = await http.PostAsJsonAsync(
         "/api/room/messages",
         new { agentIds = new[] { agentId }, text = $"message-{index}" });
-      send.EnsureSuccessStatusCode();
+      Assert.True(
+        send.IsSuccessStatusCode,
+        await send.Content.ReadAsStringAsync());
 
       if (index == 0)
       {
+        await replay.WaitForJoinAsync(TimeSpan.FromSeconds(10));
         using var firstState = await http.GetAsync("/api/state");
         Assert.True(
           firstState.IsSuccessStatusCode,

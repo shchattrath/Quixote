@@ -19,6 +19,11 @@
 `AgentEngineExtensions.WaitForDeliveryAsync` polls a delivery until it ends. Cancelling the wait
 never stops the agent.
 
+Runtime state is informational for known agents: `SendMessageAsync` and `SendRoomMessageAsync` must
+accept stopped/cold targets and return a queued receipt. The engine persists the message, starts one
+session if needed, and advances `DeliveryStatus` to `Running`/`Completed`; a startup error remains a
+failed lifecycle state while the queued event is retained for retry.
+
 ## Optional capabilities
 
 - `PromptOverrides` (`IAgentFramingEngine` + optional `AgentMessage.Framing`): lets Quixote push

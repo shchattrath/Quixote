@@ -1189,7 +1189,9 @@ public sealed class LocalWebApiServer : IAsyncDisposable
       message = parsedMessage;
     }
 
-    var joined = _options.Connections.GetJoinedConnections();
+    var profiles = (await _options.Profiles.ListAsync(ct).ConfigureAwait(false))
+      .Where(profile => profile.Role == ProfileRoles.Worker)
+      .ToDictionary(profile => profile.Id, StringComparer.Ordinal);
     var targets = new List<RoomTargetInput>();
     var seen = new HashSet<string>(StringComparer.Ordinal);
 
@@ -1205,42 +1207,49 @@ public sealed class LocalWebApiServer : IAsyncDisposable
     {
       foreach (var targetId in body.TargetProfileIds)
       {
-        var match = joined.FirstOrDefault(item => item.Profile.Id == targetId);
-        if (match is null)
+        if (!profiles.TryGetValue(targetId, out var profile))
         {
-          await WriteJsonAsync(response, 400, new { error = $"Target profile '{targetId}' is not connected." });
+          await WriteJsonAsync(response, 400, new { error = $"Target profile '{targetId}' was not found." });
           return;
         }
 
-        AddTarget(match.Profile);
+        AddTarget(profile);
       }
     }
     else
     {
       if (message.MentionsEveryone)
       {
-        foreach (var item in joined)
+        foreach (var profile in profiles.Values)
         {
-          AddTarget(item.Profile);
+          AddTarget(profile);
         }
       }
 
       foreach (var handle in message.MentionedHandles)
       {
-        var match = joined.FirstOrDefault(item =>
-          string.Equals(item.Profile.DisplayName, handle, StringComparison.OrdinalIgnoreCase));
+        var match = profiles.Values.FirstOrDefault(profile =>
+          string.Equals(profile.DisplayName, handle, StringComparison.OrdinalIgnoreCase));
         if (match is not null)
         {
-          AddTarget(match.Profile);
+          AddTarget(match);
+        }
+      }
+
+      if (message.MentionedHandles.Count == 0 && !message.MentionsEveryone)
+      {
+        foreach (var profile in profiles.Values)
+        {
+          AddTarget(profile);
         }
       }
     }
 
-    var allConnected = joined.Count > 0 && joined.All(item => seen.Contains(item.Profile.Id));
+    var allProfiles = profiles.Count > 0 && profiles.Keys.All(seen.Contains);
     // An unknown @handle names someone, so it must not wake the whole room.
     var isBroadcast = body.TargetProfileIds is { Count: > 0 }
-      ? allConnected
-      : message.MentionsEveryone || message.MentionedHandles.Count == 0 || allConnected;
+      ? allProfiles
+      : message.MentionsEveryone || message.MentionedHandles.Count == 0 || allProfiles;
     if (body.ClientMessageId is null)
     {
       await WriteJsonAsync(response, 400, new { error = "clientMessageId is required." });
@@ -1251,8 +1260,7 @@ public sealed class LocalWebApiServer : IAsyncDisposable
     var framing = ToFraming(body.Framing);
     if (framing is null && targets.Count == 1)
     {
-      framing = joined.First(item => item.Profile.Id == targets[0].ProfileId)
-        .Profile.QuixoteFraming;
+      framing = profiles[targets[0].ProfileId].QuixoteFraming;
     }
 
     var sent = await _options.Rooms.SendAsync(

@@ -351,10 +351,14 @@ public sealed class AttachmentsAndRespondingTests : IDisposable
     public IReadOnlyList<string> ListReadyProfileIds() => ready;
     public bool IsSessionWorking(string profileId) => false;
 
-    public bool TryEnqueueWake(string profileId, string prompt)
+    public Task<bool> TryWakeAsync(
+      string profileId,
+      string prompt,
+      CancellationToken cancellationToken = default)
     {
+      cancellationToken.ThrowIfCancellationRequested();
       Wakes.Add((profileId, prompt));
-      return true;
+      return Task.FromResult(true);
     }
 
     public void RaiseIdle(string profileId) => SessionBecameIdle?.Invoke(profileId);
