@@ -219,15 +219,14 @@ export default function App() {
 
   async function sendMessage(agentId?: string) {
     const text = draft.trim();
-    if (!text) return;
+    if (!text || !state.isAvailable) return;
     setBusy(true);
     try {
       if (agentId) {
+        if (!state.agents.some((agent) => agent.id === agentId)) return;
         await api.send(agentId, text);
       } else {
-        const recipients = state.agents
-          .filter((agent) => agentStatus(agent, state.isAvailable, hasCapability("AgentLifecycle")) !== "offline")
-          .map((agent) => agent.id);
+        const recipients = state.agents.map((agent) => agent.id);
         if (!recipients.length) return;
         await api.roomSend(recipients, text);
       }
@@ -347,7 +346,7 @@ export default function App() {
                 draft={draft}
                 setDraft={setDraft}
                 busy={busy}
-                available={state.isAvailable && agentStatus(chatAgent, state.isAvailable, hasCapability("AgentLifecycle")) !== "offline"}
+                available={state.isAvailable}
                 hasCapability={hasCapability}
                 send={() => void sendMessage(chatAgent.id)}
                 clear={() => void run(() => api.clear(chatAgent.id))}
@@ -474,7 +473,14 @@ function RoomView(props: {
           setDraft={props.setDraft}
           send={props.send}
         />
-        <button className="btn primary" data-testid="room-send" disabled={props.busy || !props.draft.trim() || !props.state.agents.some((agent) => agentStatus(agent, props.state.isAvailable, props.hasCapability("AgentLifecycle")) !== "offline")} onClick={props.send}>Send</button>
+        <button
+          className="btn primary"
+          data-testid="room-send"
+          disabled={props.busy || !props.draft.trim() || !props.state.isAvailable || props.state.agents.length === 0}
+          onClick={props.send}
+        >
+          Send
+        </button>
       </footer>
     </section>
   </div>;
@@ -619,7 +625,7 @@ function DirectChat(props: {
         {props.hasCapability("ClearContext") && <button className="btn danger" onClick={props.clear}>Clear context</button>}
       </div>
     </header>
-    {!props.available && <div className="engine-notice" role="status"><b>Agent offline.</b> Wait for Quixote to reconnect to continue this conversation.</div>}
+    {!props.available && <div className="engine-notice" role="status"><b>Quixote offline.</b> Reconnect to continue this conversation.</div>}
     <div className="chat-thread" data-testid={`agent-chat:${props.agent.id}`}>
       {!props.messages.length && <div className="empty">Session ready. Say hello below.</div>}
       {props.messages.map((message) => <RoomMessage key={message.id} message={message} agents={[props.agent]} states={props.states} />)}

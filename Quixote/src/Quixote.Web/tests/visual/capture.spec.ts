@@ -182,6 +182,7 @@ const MOCK_MCP_SERVERS = [
 async function installApiMocks(page: Page) {
   let currentState: typeof MOCK_STATE = MOCK_STATE;
   const roomSendRequests: Array<{ agentIds: string[]; text: string }> = [];
+  const directSendRequests: Array<{ agentId: string; text: string }> = [];
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
     const pathname = url.pathname;
@@ -207,6 +208,25 @@ async function installApiMocks(page: Page) {
         },
       });
     }
+    if (pathname === "/api/messages") {
+      const request = route.request().postDataJSON() as { agentId: string; text: string };
+      directSendRequests.push(request);
+      return route.fulfill({
+        json: {
+          id: `direct-message-${directSendRequests.length}`,
+          engineId: "groupchait",
+          agentId: request.agentId,
+          text: request.text,
+          createdAt: "2026-04-12T10:30:00Z",
+          deliveries: [{
+            id: `direct-message-${directSendRequests.length}::${request.agentId}`,
+            recipientAgentId: request.agentId,
+            status: "Queued",
+            position: 0,
+          }],
+        },
+      });
+    }
     if (pathname === "/api/mcp/servers") {
       return route.fulfill({ json: { items: MOCK_MCP_SERVERS } });
     }
@@ -221,6 +241,7 @@ async function installApiMocks(page: Page) {
   });
   return {
     roomSendRequests,
+    directSendRequests,
     setState(state: typeof MOCK_STATE) {
       currentState = state;
     },
@@ -278,7 +299,7 @@ test("captures desktop and compact views with no console errors or horizontal ov
   await page.locator(".composer").getByRole("button", { name: "Send" }).click();
   await expect.poll(() => mocks.roomSendRequests.length).toBe(1);
   expect(mocks.roomSendRequests[0]).toEqual({
-    agentIds: ["agent-quixote", "agent-coder"],
+    agentIds: ["agent-quixote", "agent-coder", "agent-reviewer"],
     text: "Send one room broadcast.",
   });
 
@@ -658,6 +679,51 @@ test("reconciles a lost create response without hiding a real conflict", async (
   await expect(page.locator(".agent-lifecycle-error")).toContainText("already exists");
   await expect(page.locator(".agent-profile-card h2")).toHaveText("Create agent");
   await expect(page.locator(".agent-list-item.active")).toHaveCount(0);
+});
+
+test("keeps send available for stopped and starting agents while Quixote is connected", async ({ page }) => {
+  const mocks = await installApiMocks(page);
+  mocks.setState({
+    ...MOCK_STATE,
+    agents: MOCK_STATE.agents.map((agent) => agent.id === "agent-reviewer"
+      ? { ...agent, runtimeState: "Sleeping" }
+      : agent),
+  });
+
+  await page.goto("/");
+  await page.locator('[data-testid="agent-row:agent-reviewer"]').click();
+  const directInput = page.getByRole("textbox", { name: "Message Reviewer" });
+  await directInput.fill("Wake and handle this.");
+  await expect(page.locator(".agent-chat .composer").getByRole("button", { name: "Send" })).toBeEnabled();
+  await page.locator(".agent-chat .composer").getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => mocks.directSendRequests.length).toBe(1);
+  expect(mocks.directSendRequests[0]).toEqual({
+    agentId: "agent-reviewer",
+    text: "Wake and handle this.",
+  });
+
+  await page.getByRole("tab", { name: "Room", exact: true }).click();
+  await page.getByRole("textbox", { name: "Room message" }).fill("Broadcast to every known agent.");
+  await expect(page.getByTestId("room-send")).toBeEnabled();
+  await page.getByTestId("room-send").click();
+  await expect.poll(() => mocks.roomSendRequests.length).toBe(1);
+  expect(mocks.roomSendRequests[0].agentIds).toEqual([
+    "agent-quixote",
+    "agent-coder",
+    "agent-reviewer",
+  ]);
+
+  mocks.setState({
+    ...MOCK_STATE,
+    isAvailable: false,
+    error: "Reconnecting",
+  });
+  await page.reload();
+  await page.getByRole("textbox", { name: "Room message" }).fill("Wait for Quixote.");
+  await expect(page.getByTestId("room-send")).toBeDisabled();
+  await page.locator('[data-testid="agent-row:agent-reviewer"]').click();
+  await page.getByRole("textbox", { name: "Message Reviewer" }).fill("Wait for Quixote.");
+  await expect(page.locator(".agent-chat .composer").getByRole("button", { name: "Send" })).toBeDisabled();
 });
 
 test("restricts MCP logo schemes and retries after a URL change", async ({ page }) => {
