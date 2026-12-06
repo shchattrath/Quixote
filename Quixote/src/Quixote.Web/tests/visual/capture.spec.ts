@@ -326,9 +326,9 @@ test("captures desktop and compact views with no console errors or horizontal ov
   await page.waitForTimeout(150);
   await expect(page.locator(".agents-roster")).toBeVisible();
   await expect(page.locator(".agent-profile-card")).toBeVisible();
-  await expect(page.locator(".agent-list-item .pill.status")).toHaveText(["ready", "working", "offline"]);
-  await expect(page.locator(".agent-metadata")).toContainText("Managed by Quixote");
-  await expect(page.locator(".agent-profile-head")).toContainText("No description yet");
+  await expect(page.locator(".agent-list-item")).toHaveCount(3);
+  await expect(page.getByTestId("lead-framing-editor")).toBeVisible();
+  await expect(page.getByTestId("agent-framing-editor")).toHaveCount(0);
   await expect(page.locator(".view-col")).not.toContainText(/\bengine\b/i);
   expect(await page.locator(".agent-list-item.active").count()).toBe(1);
   await capture(page, "02-agents.png");
@@ -505,6 +505,51 @@ test("exposes the semantic UI contract through roles, test IDs, and keyboard beh
   await expect(theme).toHaveAttribute("aria-pressed", wasDark ? "false" : "true");
 
   expect(errors).toEqual([]);
+});
+
+test("selects one agent editor and keeps the selector available at compact widths", async ({ page }) => {
+  const mocks = await installApiMocks(page);
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Agents" }).click();
+
+  const lead = page.locator(".agent-list-item").filter({ hasText: "Quixote" });
+  const coder = page.locator(".agent-list-item").filter({ hasText: "Coder" });
+  await expect(lead).toHaveAttribute("class", /active/);
+  await expect(page.getByTestId("lead-framing-editor")).toHaveCount(1);
+  await expect(page.getByTestId("agent-framing-editor")).toHaveCount(0);
+
+  await coder.focus();
+  await coder.press("Enter");
+  await expect(coder).toHaveAttribute("class", /active/);
+  await expect(page.getByTestId("lead-framing-editor")).toHaveCount(0);
+  await expect(page.getByTestId("agent-framing-editor")).toHaveCount(1);
+  await expect(page.locator(".agent-profile-card")).toContainText("Coder");
+
+  await page.getByRole("button", { name: "+ New" }).click();
+  await expect(page.getByTestId("lead-framing-editor")).toHaveCount(0);
+  await expect(page.getByTestId("agent-framing-editor")).toHaveCount(1);
+  await expect(page.locator(".agent-profile-card h2")).toHaveText("Create agent");
+
+  await lead.click();
+  await expect(page.getByTestId("lead-framing-editor")).toHaveCount(1);
+  await expect(page.getByTestId("agent-framing-editor")).toHaveCount(0);
+
+  mocks.setState({
+    ...MOCK_STATE,
+    agents: [],
+  });
+  await page.reload();
+  await page.getByRole("tab", { name: "Agents" }).click();
+  await expect(lead).toBeVisible();
+  await expect(page.locator(".agent-list-empty")).toContainText("No worker agents yet");
+  await expect(page.getByTestId("lead-framing-editor")).toHaveCount(1);
+
+  await page.setViewportSize({ width: 700, height: 1100 });
+  await expect(page.locator(".agents-roster")).toBeVisible();
+  await expect(lead).toBeVisible();
+  await expect(page.getByTestId("lead-framing-editor")).toBeVisible();
+  await expectNoHorizontalOverflow(page);
 });
 
 test("restricts MCP logo schemes and retries after a URL change", async ({ page }) => {
