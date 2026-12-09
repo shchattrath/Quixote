@@ -67,12 +67,6 @@ internal sealed class EmbeddedAgentEngineHost : IAsyncDisposable
 
   public async Task StartAsync(CancellationToken cancellationToken = default)
   {
-    if (!OperatingSystem.IsWindows())
-    {
-      throw new PlatformNotSupportedException(
-        "The embedded AgentEngine named-pipe host requires Windows.");
-    }
-
     Directory.CreateDirectory(_options.DataDirectory);
     try
     {
@@ -163,11 +157,19 @@ internal sealed class EmbeddedAgentEngineHost : IAsyncDisposable
         seededLead.Profile.Id,
         _options.McpBridgePath,
         seededLead.RawToken,
-        cancellationToken).ConfigureAwait(false);
+        cancellationToken,
+        _options.PipeName,
+        _signals.SignalPath).ConfigureAwait(false);
     }
     foreach (var profile in
       await _profiles.ListAsync(cancellationToken).ConfigureAwait(false))
     {
+      await configWriter.RefreshBridgeConfigAsync(
+        profile.Id,
+        _options.McpBridgePath,
+        _options.PipeName,
+        _signals.SignalPath,
+        cancellationToken).ConfigureAwait(false);
       await _mcpServers.SyncProfileAsync(
         profile.Id,
         cancellationToken).ConfigureAwait(false);
@@ -176,7 +178,9 @@ internal sealed class EmbeddedAgentEngineHost : IAsyncDisposable
     _acp = new AcpSessionManager(
       _profiles,
       configWriter,
-      runnerFactory: _options.AcpSessionRunnerFactory);
+      runnerFactory: _options.AcpSessionRunnerFactory,
+      pipeName: _options.PipeName,
+      signalPath: _signals.SignalPath);
     _wake = new RoomWakeCoordinator(_signals, Connections, _acp);
     _webServer = new LocalWebApiServer(new LocalWebApiOptions(
       _options.AgentEngineWwwRootPath,

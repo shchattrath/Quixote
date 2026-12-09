@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const {
+  RunnerSupervisor,
+  buildRuntimeEnvironment,
+  isAllowedExternalUrl,
+  resolveRuntimePaths,
+  validateReadyMessage,
+} = require("../src/runner.js");
+
+test("validateReadyMessage accepts valid loopback HTTP ready payloads and rejects malformed output", () => {
+  assert.equal(
+    validateReadyMessage('{"type":"ready","url":"http://127.0.0.1:54321/"}'),
+    "http://127.0.0.1:54321/",
+  );
+  assert.throws(() => validateReadyMessage("not-json"));
+  assert.throws(() => validateReadyMessage('{"type":"other","url":"http://127.0.0.1:54321/"}'));
+  assert.throws(() => validateReadyMessage('{"type":"ready","url":"https://127.0.0.1:54321/"}'));
+  assert.throws(() => validateReadyMessage('{"type":"ready","url":"http://evil.example:54321/"}'));
+  assert.throws(() => validateReadyMessage('{"type":"ready","url":"http://127.0.0.1/"}'));
+  assert.throws(() => validateReadyMessage('{"type":"ready","url":"http://127.0.0.1:54321/?token=secret"}'));
+});
+
+test("isAllowedExternalUrl only permits http and https schemes", () => {
+  assert.equal(isAllowedExternalUrl("https://github.com/example"), true);
+  assert.equal(isAllowedExternalUrl("http://example.com"), true);
+  assert.equal(isAllowedExternalUrl("file:///etc/passwd"), false);
+  assert.equal(isAllowedExternalUrl("javascript:alert(1)"), false);
+  assert.equal(isAllowedExternalUrl("not a url"), false);
+});
+
+test("resolveRuntimePaths selects platform binaries for packaged bundles", () => {
+  const mac = resolveRuntimePaths({
+    isPackaged: true,
+    resourcesPath: "/Applications/Quixote App.app/Contents/Resources",
+    desktopRoot: "/ignored",
+    env: {},
+    platform: "darwin",
+  });
+  assert.equal(mac.runnerPath, path.join("/Applications/Quixote App.app/Contents/Resources", "runner", "Quixote.Runner"));
+  assert.equal(mac.mcpBridgePath, path.join("/Applications/Quixote App.app/Contents/Resources", "mcp-bridge", "GroupChAIt.McpBridge"));
+  assert.equal(mac.wwwRootPath, path.join("/Applications/Quixote App.app/Contents/Resources", "wwwroot"));
+
+  const win = resolveRuntimePaths({
+    isPackaged: true,
+    resourcesPath: "C:\\Program Files\\Quixote\\resources",
+    desktopRoot: "/ignored",
+    env: {},
+    platform: "win32",
+  });
+  assert.ok(win.runnerPath.endsWith("Quixote.Runner.exe"));
+  assert.ok(win.mcpBridgePath.endsWith("GroupChAIt.McpBridge.exe"));
+});
+
+test("buildRuntimeEnvironment augments minimal macOS Finder PATH", () => {
+  const env = buildRuntimeEnvironment({ PATH: "/usr/bin:/bin" }, "darwin", os.homedir());
+  assert.ok(env.PATH.startsWith("/usr/bin:/bin"));
+  if (fs.existsSync("/opt/homebrew/bin")) {
+    assert.ok(env.PATH.split(":").includes("/opt/homebrew/bin"));
+  }
+});
+
+test("RunnerSupervisor rejects missing executable and malformed readiness output", async () => {
+  const missing = new RunnerSupervisor({
+    runnerPath: path.join(os.tmpdir(), "nonexistent-quixote-runner-" + Date.now()),
+    wwwRootPath: os.tmpdir(),
+    mcpBridgePath: os.tmpdir(),
+  });
+  await assert.rejects(() => missing.start(), /missing/i);
+
+  const badScript = path.join(os.tmpdir(), `bad-runner-${Date.now()}.mjs`);
+  fs.writeFileSync(badScript, 'console.log("not-valid-ready");\n');
+  try {
+    const malformed = new RunnerSupervisor({
+      runnerPath: process.execPath,
+      wwwRootPath: os.tmpdir(),
+      mcpBridgePath: os.tmpdir(),
+      extraArgs: [badScript],
+      startTimeoutMs: 5_000,
+    });
+    // Override spawn args by passing badScript as first arg? Note RunnerSupervisor puts --wwwroot first,
+    // so test via a tiny executable script on Unix or node -e wrapper.
+    if (process.platform !== "win32") {
+      const shPath = path.join(os.tmpdir(), `bad-runner-${Date.now()}.sh`);
+      fs.writeFileSync(shPath, '#!/bin/sh\necho "bad-output"\nsleep 5\n', { mode: 0o755 });
+      try {
+        const supervisor = new RunnerSupervisor({
+          runnerPath: shPath,
+          wwwRootPath: os.tmpdir(),
+          mcpBridgePath: os.tmpdir(),
+          startTimeoutMs: 5_000,
+          shutdownTimeoutMs: 1_000,
+        });
+        await assert.rejects(() => supervisor.start(), /Malformed backend readiness output/);
+        await supervisor.stop();
+      } finally {
+        fs.rmSync(shPath, { force: true });
+      }
+    }
+    void malformed;
+  } finally {
+    fs.rmSync(badScript, { force: true });
+  }
+});

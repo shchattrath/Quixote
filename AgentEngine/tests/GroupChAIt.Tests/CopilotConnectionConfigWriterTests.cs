@@ -59,10 +59,13 @@ public sealed class CopilotConnectionConfigWriterTests
       var writer = new CopilotConnectionConfigWriter(directory);
       var profileId = Guid.NewGuid().ToString("N");
 
+      var bridgePath = Path.Combine(directory, "GroupChAIt.McpBridge.exe");
       var result = await writer.WriteAsync(
         profileId,
-        @"C:\GroupChAIt\GroupChAIt.McpBridge.exe",
-        "runtime-secret");
+        bridgePath,
+        "runtime-secret",
+        pipeName: "groupchait-v1-test",
+        signalPath: Path.Combine(directory, "signals", "room.json"));
       using var document = JsonDocument.Parse(
         await File.ReadAllTextAsync(result.ConfigPath));
       var server = document.RootElement
@@ -70,7 +73,7 @@ public sealed class CopilotConnectionConfigWriterTests
         .GetProperty("groupchait");
 
       Assert.Equal(
-        @"C:\GroupChAIt\GroupChAIt.McpBridge.exe",
+        Path.GetFullPath(bridgePath),
         server.GetProperty("command").GetString());
       Assert.Equal(
         "copilot-cli",
@@ -78,6 +81,12 @@ public sealed class CopilotConnectionConfigWriterTests
       Assert.Equal(
         "runtime-secret",
         server.GetProperty("env").GetProperty("GROUPCHAIT_PROFILE_TOKEN").GetString());
+      Assert.Equal(
+        "groupchait-v1-test",
+        server.GetProperty("env").GetProperty("GROUPCHAIT_PIPE_NAME").GetString());
+      Assert.Equal(
+        Path.Combine(directory, "signals", "room.json"),
+        server.GetProperty("env").GetProperty("GROUPCHAIT_SIGNAL_PATH").GetString());
       Assert.Contains(
         $"@{result.ConfigPath}",
         result.Command,
@@ -333,6 +342,50 @@ public sealed class CopilotConnectionConfigWriterTests
 
       Assert.Empty(servers);
       Assert.True(File.Exists(storagePath + ".corrupt"));
+    }
+    finally
+    {
+      Directory.Delete(directory, true);
+    }
+  }
+
+  [Fact]
+  public async Task RefreshBridgeConfig_updates_moved_bundle_paths_without_clobbering_token_or_user_servers()
+  {
+    var directory = CreateTempDirectory();
+    try
+    {
+      var writer = new CopilotConnectionConfigWriter(directory);
+      var profileId = Guid.NewGuid().ToString("N");
+      var oldBridge = Path.Combine(directory, "old", "GroupChAIt.McpBridge");
+      var newBridge = Path.Combine(directory, "moved bundle", "GroupChAIt.McpBridge");
+      await writer.WriteAsync(profileId, oldBridge, "keep-this-secret", pipeName: "old-pipe");
+      using var manager = new McpServerManager(Path.Combine(directory, "mcp.json"), writer);
+      await manager.UpsertAsync(new McpServerInput(
+        "custom",
+        "Custom",
+        "User server",
+        null,
+        "http",
+        true,
+        [profileId],
+        Url: "https://example.test/mcp",
+        Headers: new Dictionary<string, string> { ["Authorization"] = "Bearer user-secret" }));
+
+      await writer.RefreshBridgeConfigAsync(
+        profileId,
+        newBridge,
+        pipeName: "new-pipe",
+        signalPath: Path.Combine(directory, "signals", "room.json"));
+
+      using var document = JsonDocument.Parse(await File.ReadAllTextAsync(writer.GetPath(profileId)));
+      var servers = document.RootElement.GetProperty("mcpServers");
+      var bridge = servers.GetProperty("groupchait");
+      Assert.Equal(Path.GetFullPath(newBridge), bridge.GetProperty("command").GetString());
+      Assert.Equal("keep-this-secret", bridge.GetProperty("env").GetProperty("GROUPCHAIT_PROFILE_TOKEN").GetString());
+      Assert.Equal("new-pipe", bridge.GetProperty("env").GetProperty("GROUPCHAIT_PIPE_NAME").GetString());
+      Assert.Equal(Path.Combine(directory, "signals", "room.json"), bridge.GetProperty("env").GetProperty("GROUPCHAIT_SIGNAL_PATH").GetString());
+      Assert.Equal("Bearer user-secret", servers.GetProperty("custom").GetProperty("headers").GetProperty("Authorization").GetString());
     }
     finally
     {

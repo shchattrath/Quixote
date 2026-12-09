@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.Runtime.Versioning;
 using System.Text;
 using GroupChAIt.Core.Connections;
+using GroupChAIt.Core.Protocol;
 
 namespace GroupChAIt.Core.Acp;
 
@@ -15,7 +17,9 @@ public sealed record AcpSessionLaunch(
   Func<AcpPermissionRequest, CancellationToken, Task<string?>> PermissionRequested,
   Action<Exception?> Closed,
   string? Model = null,
-  string? ReasoningEffort = null);
+  string? ReasoningEffort = null,
+  string? PipeName = null,
+  string? SignalPath = null);
 
 public interface IAcpSessionRunnerFactory
 {
@@ -35,6 +39,11 @@ public sealed class CopilotAcpSessionRunnerFactory(
 {
   public IAcpSessionRunner Create(AcpSessionLaunch launch) =>
     new CopilotAcpSessionRunner(launch, configWriter, copilotPath);
+
+  public static string? ResolveCopilot(
+    string? pathEnvironment = null,
+    IEnumerable<string>? fallbackDirectories = null) =>
+    CopilotAcpSessionRunner.ResolveCopilot(pathEnvironment, fallbackDirectories);
 }
 
 internal sealed class CopilotAcpSessionRunner : IAcpSessionRunner
@@ -63,7 +72,7 @@ internal sealed class CopilotAcpSessionRunner : IAcpSessionRunner
   {
     ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
     var executable = _copilotPath ?? ResolveCopilot() ??
-      throw new AcpSessionException("The copilot CLI was not found on PATH.");
+      throw new AcpSessionException(MissingCopilotMessage());
     var info = new ProcessStartInfo(executable)
     {
       RedirectStandardInput = true,
@@ -76,6 +85,18 @@ internal sealed class CopilotAcpSessionRunner : IAcpSessionRunner
       StandardOutputEncoding = Encoding.UTF8,
       StandardErrorEncoding = Encoding.UTF8
     };
+    if (!string.IsNullOrWhiteSpace(_launch.PipeName))
+    {
+      info.Environment[GroupChAItProtocol.PipeNameEnvironmentVariable] = _launch.PipeName;
+    }
+    if (!string.IsNullOrWhiteSpace(_launch.SignalPath))
+    {
+      info.Environment[GroupChAItProtocol.SignalPathEnvironmentVariable] = _launch.SignalPath;
+    }
+    if (!OperatingSystem.IsWindows())
+    {
+      EnsureUnixToolPath(info, Path.GetDirectoryName(executable));
+    }
     foreach (var arg in new[]
       {
         "--acp",
@@ -220,27 +241,94 @@ internal sealed class CopilotAcpSessionRunner : IAcpSessionRunner
   private string RequireSessionId() =>
     _sessionId ?? throw new InvalidOperationException("The ACP runner has no session.");
 
-  private static string? ResolveCopilot()
+  internal static string? ResolveCopilot(
+    string? pathEnvironment = null,
+    IEnumerable<string>? fallbackDirectories = null)
   {
-    var directories = (Environment.GetEnvironmentVariable("PATH") ?? "")
-      .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-    foreach (var name in new[] { "copilot.exe", "copilot.cmd", "copilot.bat", "copilot" })
+    var rawPath = pathEnvironment ?? Environment.GetEnvironmentVariable("PATH") ?? "";
+    var directories = rawPath
+      .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+      .Concat(fallbackDirectories ?? DefaultFallbackDirectories())
+      .Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    var names = OperatingSystem.IsWindows()
+      ? new[] { "copilot.exe", "copilot.cmd", "copilot.bat", "copilot" }
+      : new[] { "copilot" };
+    foreach (var name in names)
     {
       foreach (var directory in directories)
       {
         try
         {
           var candidate = Path.Combine(directory, name);
-          if (File.Exists(candidate))
+          if (File.Exists(candidate) && (OperatingSystem.IsWindows() || IsUnixExecutable(candidate)))
           {
             return candidate;
           }
         }
-        catch (ArgumentException)
+        catch (Exception error) when (error is ArgumentException or IOException or UnauthorizedAccessException)
         {
         }
       }
     }
     return null;
   }
+
+  private static IEnumerable<string> DefaultFallbackDirectories()
+  {
+    if (OperatingSystem.IsWindows())
+    {
+      return [];
+    }
+
+    var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    var dirs = new List<string> { "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin" };
+    if (!string.IsNullOrWhiteSpace(home))
+    {
+      dirs.Add(Path.Combine(home, ".local", "bin"));
+      dirs.Add(Path.Combine(home, ".npm-global", "bin"));
+      dirs.Add(Path.Combine(home, ".volta", "bin"));
+      dirs.Add(Path.Combine(home, ".asdf", "shims"));
+      dirs.Add(Path.Combine(home, ".nvm", "current", "bin"));
+    }
+    return dirs;
+  }
+
+  [UnsupportedOSPlatform("windows")]
+  private static bool IsUnixExecutable(string path)
+  {
+    var mode = File.GetUnixFileMode(path);
+    return (mode & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0;
+  }
+
+  private static void EnsureUnixToolPath(ProcessStartInfo info, string? executableDirectory)
+  {
+    var existing = (info.Environment.TryGetValue("PATH", out var value) ? value : Environment.GetEnvironmentVariable("PATH")) ?? "";
+    var parts = existing
+      .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+      .ToList();
+    var seen = new HashSet<string>(parts, StringComparer.Ordinal);
+
+    void AddIfPresent(string? dir)
+    {
+      if (!string.IsNullOrWhiteSpace(dir) && seen.Add(dir) && Directory.Exists(dir))
+      {
+        parts.Add(dir);
+      }
+    }
+
+    AddIfPresent(executableDirectory);
+    foreach (var dir in DefaultFallbackDirectories())
+    {
+      AddIfPresent(dir);
+    }
+
+    if (parts.Count > 0)
+    {
+      info.Environment["PATH"] = string.Join(Path.PathSeparator, parts);
+    }
+  }
+
+  private static string MissingCopilotMessage() => OperatingSystem.IsWindows()
+    ? "The copilot CLI was not found on PATH. Install GitHub Copilot CLI and sign in with 'copilot', then try again."
+    : "The copilot CLI was not found on PATH or standard install directories (/opt/homebrew/bin, /usr/local/bin, ~/.local/bin). Install GitHub Copilot CLI and sign in with 'copilot', then try again.";
 }

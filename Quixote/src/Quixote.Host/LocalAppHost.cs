@@ -574,7 +574,10 @@ internal sealed class LocalAppHost : IAsyncDisposable
 
     var relative = path == "/" ? "index.html" : path.TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
     var file = Path.GetFullPath(Path.Combine(_wwwroot, relative));
-    if (!file.StartsWith(_wwwroot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+    var pathComparison = OperatingSystem.IsWindows()
+      ? StringComparison.OrdinalIgnoreCase
+      : StringComparison.Ordinal;
+    if (!file.StartsWith(_wwwroot + Path.DirectorySeparatorChar, pathComparison) ||
         !File.Exists(file))
     {
       file = Path.Combine(_wwwroot, "index.html");

@@ -14,7 +14,7 @@
 Use one primary category (or `[A/B]` only when a change is tightly coupled across two):
 
 - `[UI]` — `Quixote.Web` React UI, styling, and client state
-- `[HOST]` — `Quixote.App` WinUI shell and `Quixote.Host` local HTTP/SSE host, framing, notes, and routing
+- `[HOST]` — `Quixote.Desktop` Electron shell, `Quixote.Runner` backend entry point, and `Quixote.Host` local HTTP/SSE host, framing, notes, and routing
 - `[ENGINE]` — `Quixote.Engine` shared contracts, capabilities, and framing
 - `[ADAPTER]` — `Quixote.Engines.GroupChAIt` adapter
 - `[AGENT-ENGINE]` — `AgentEngine/` (`GroupChAIt.Core` and `GroupChAIt.McpBridge`)
@@ -48,7 +48,7 @@ If no new tests were added, explain why under `# Testing` and list the exact che
   - `Quixote.Engines.GroupChAIt` adapts `AgentEngine/`'s loopback HTTP/SSE API to `Quixote.Engine`.
   - `Quixote.Host` embeds `AgentEngine/` (`EmbeddedAgentEngineHost`), serves the local HTTP/SSE UI
     API, and owns Quixote agent framing (`AgentFramingService`) and room notes (`RoomNotesService`).
-  - `Quixote.App` owns the WinUI shell; `Quixote.Web` owns the React UI.
+  - `Quixote.Desktop` owns the Electron window shell and supervises `Quixote.Runner` (which delegates backend lifecycle to `Quixote.Host`); `Quixote.Web` owns the React UI.
   - Keep runtime calls to `AgentEngine/` behind the `Quixote.Engine` `IAgentEngine` boundary (note:
     `McpManagement` is currently advertised in `EngineCapabilities` and dispatched through
     `GroupChAItEngine` methods until promoted to a shared interface).

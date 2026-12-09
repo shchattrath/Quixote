@@ -345,7 +345,9 @@ public sealed class LocalWebApiServer : IAsyncDisposable
             created.Profile.Id,
             _options.BridgePath,
             created.RawToken,
-            ct);
+            ct,
+            _options.PipeName,
+            _options.Signals.SignalPath);
           if (_options.McpServers is not null)
           {
             await _options.McpServers.SyncProfileAsync(created.Profile.Id, ct);
@@ -502,7 +504,13 @@ public sealed class LocalWebApiServer : IAsyncDisposable
           await _options.Acp.StopAsync(id);
         }
 
-        await _options.ConfigWriter.WriteAsync(id, _options.BridgePath, token, ct);
+        await _options.ConfigWriter.WriteAsync(
+          id,
+          _options.BridgePath,
+          token,
+          ct,
+          _options.PipeName,
+          _options.Signals.SignalPath);
         if (_options.McpServers is not null)
         {
           await _options.McpServers.SyncProfileAsync(id, ct);
@@ -764,7 +772,9 @@ public sealed class LocalWebApiServer : IAsyncDisposable
           created.Profile.Id,
           _options.BridgePath,
           created.RawToken,
-          ct);
+          ct,
+          _options.PipeName,
+          _options.Signals.SignalPath);
       }
       catch
       {
@@ -1498,7 +1508,10 @@ public sealed class LocalWebApiServer : IAsyncDisposable
     try
     {
       var full = Path.GetFullPath(Path.Combine(_wwwRoot, relative));
-      return full.StartsWith(_wwwRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+      var comparison = OperatingSystem.IsWindows()
+        ? StringComparison.OrdinalIgnoreCase
+        : StringComparison.Ordinal;
+      return full.StartsWith(_wwwRoot + Path.DirectorySeparatorChar, comparison)
         ? full
         : null;
     }
@@ -1519,7 +1532,33 @@ public sealed class LocalWebApiServer : IAsyncDisposable
 
   private static Task OpenInExplorerAsync(string cwd)
   {
-    Process.Start(new ProcessStartInfo("explorer.exe", $"\"{cwd}\"") { UseShellExecute = true })?.Dispose();
+    ProcessStartInfo psi;
+    if (OperatingSystem.IsWindows())
+    {
+      psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
+      psi.ArgumentList.Add(cwd);
+    }
+    else if (OperatingSystem.IsMacOS())
+    {
+      psi = new ProcessStartInfo("/usr/bin/open") { UseShellExecute = false };
+      psi.ArgumentList.Add(cwd);
+    }
+    else
+    {
+      psi = new ProcessStartInfo("xdg-open") { UseShellExecute = false };
+      psi.ArgumentList.Add(cwd);
+    }
+
+    try
+    {
+      using var process = Process.Start(psi)
+        ?? throw new InvalidOperationException($"Could not launch folder viewer for '{cwd}'.");
+    }
+    catch (System.ComponentModel.Win32Exception error)
+    {
+      throw new InvalidOperationException($"Could not open folder '{cwd}': {error.Message}", error);
+    }
+
     return Task.CompletedTask;
   }
 

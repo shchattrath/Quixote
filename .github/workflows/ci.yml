@@ -16,8 +16,18 @@ concurrency:
 
 jobs:
   dotnet-tests:
-    name: .NET Headless Tests (Release)
-    runs-on: windows-latest
+    name: .NET Headless Tests (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: Windows x64
+            shell: pwsh
+          - os: macos-15
+            label: macOS ARM64
+            shell: bash
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -28,15 +38,15 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Test GroupChAIt Engine
-        shell: pwsh
+        shell: ${{ matrix.shell }}
         run: >
           dotnet test AgentEngine/tests/GroupChAIt.Tests/GroupChAIt.Tests.csproj
           -c Release
           --results-directory TestResults/dotnet
           --logger "trx;LogFileName=GroupChAIt.Tests.trx"
 
-      - name: Test Quixote Core, Host & ProductTesting
-        shell: pwsh
+      - name: Test Quixote Core, Host & Runner
+        shell: ${{ matrix.shell }}
         run: >
           dotnet test Quixote/tests/Quixote.Tests/Quixote.Tests.csproj
           -c Release
@@ -44,7 +54,7 @@ jobs:
           --logger "trx;LogFileName=Quixote.Tests.trx"
 
       - name: Test GroupChAIt Engine Adapter
-        shell: pwsh
+        shell: ${{ matrix.shell }}
         run: >
           dotnet test Quixote/tests/Quixote.Engines.GroupChAIt.Tests/Quixote.Engines.GroupChAIt.Tests.csproj
           -c Release
@@ -55,20 +65,30 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: dotnet-test-results
+          name: dotnet-test-results-${{ matrix.os }}
           path: |
             TestResults/dotnet
             **/test-report.json
           if-no-files-found: ignore
 
   web-ui:
-    name: Web Build & Playwright Contract
-    runs-on: windows-latest
+    name: Web Build & Playwright Contract (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: Windows x64
+            shell: pwsh
+          - os: macos-15
+            label: macOS ARM64
+            shell: bash
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:
       run:
         working-directory: Quixote/src/Quixote.Web
-        shell: pwsh
+        shell: ${{ matrix.shell }}
     steps:
       - uses: actions/checkout@v4
 
@@ -82,6 +102,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Install Playwright Chromium
+        run: npx playwright install chromium
+
       - name: Type-check & build web UI
         run: npm run build
 
@@ -92,6 +115,57 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: web-ui-test-results
+          name: web-ui-test-results-${{ matrix.os }}
           path: Quixote/src/Quixote.Web/test-results
           if-no-files-found: ignore
+
+  desktop-package:
+    name: Desktop Package & Smoke (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: Windows x64
+            shell: pwsh
+            rid: win-x64
+          - os: macos-15
+            label: macOS ARM64
+            shell: bash
+            rid: osx-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: Quixote/src/Quixote.Desktop
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            Quixote/src/Quixote.Web/package-lock.json
+            Quixote/src/Quixote.Desktop/package-lock.json
+
+      - name: Install desktop dependencies
+        run: npm ci
+
+      - name: Run desktop unit tests
+        run: npm run test:unit
+
+      - name: Package local desktop app
+        env:
+          QUIXOTE_RID: ${{ matrix.rid }}
+        run: npm run package
+
+      - name: Run packaged desktop smoke suite
+        run: npm run test:smoke

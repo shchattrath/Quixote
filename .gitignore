@@ -24,8 +24,10 @@ publish/
 !.env.example
 automation/
 
-# Web frontend
+# Web frontend & desktop shell
 node_modules/
 dist/
 test-results/
 playwright-report/
+staged-resources/
+Quixote/src/Quixote.Desktop/out/

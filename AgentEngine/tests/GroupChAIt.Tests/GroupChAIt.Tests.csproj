@@ -21,6 +21,14 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\GroupChAIt.Core\GroupChAIt.Core.csproj" />
     <ProjectReference Include="..\..\src\GroupChAIt.McpBridge\GroupChAIt.McpBridge.csproj" />
+    <ProjectReference Include="..\FakeAcpAgent\FakeAcpAgent.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
+
+  <Target Name="CopyFakeAcpAgent" AfterTargets="Build">
+    <ItemGroup>
+      <FakeAcpAgentFiles Include="..\FakeAcpAgent\bin\$(Configuration)\$(TargetFramework)\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(FakeAcpAgentFiles)" DestinationFolder="$(OutDir)fake-acp-agent\%(RecursiveDir)" SkipUnchangedFiles="true" />
+  </Target>
 
 </Project>

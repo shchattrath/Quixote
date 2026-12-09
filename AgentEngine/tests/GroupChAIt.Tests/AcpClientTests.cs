@@ -363,29 +363,10 @@ public sealed class AcpSessionManagerTests : IAsyncLifetime
 {
   private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 
-  // Fake agent: records each prompt in its own file, echoes it as a chunk and ends the turn, except "hold*" prompts, which wait for session/cancel.
-  private const string AgentScript = """
-    $hold = $null
-    function Send($s) { [Console]::Out.WriteLine($s); [Console]::Out.Flush() }
-    while ($null -ne ($line = [Console]::In.ReadLine())) {
-      $m = $line | ConvertFrom-Json
-      if ($m.method -eq 'initialize') {
-        Send ('{"jsonrpc":"2.0","id":' + $m.id + ',"result":{"protocolVersion":1}}')
-      } elseif ($m.method -eq 'session/new') {
-        Send ('{"jsonrpc":"2.0","id":' + $m.id + ',"result":{"sessionId":"s-1"}}')
-      } elseif ($m.method -eq 'session/prompt') {
-        $text = $m.params.prompt[0].text
-        Set-Content -Path (Join-Path $PSScriptRoot ('prompt-' + [guid]::NewGuid().ToString('N') + '.txt')) -Value $text
-        if ($text -like 'hold*') { $hold = $m.id; continue }
-        $chunk = ('echo: ' + $text) | ConvertTo-Json -Compress
-        Send ('{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":' + $chunk + '}}}}')
-        Send ('{"jsonrpc":"2.0","id":' + $m.id + ',"result":{"stopReason":"end_turn"}}')
-      } elseif ($m.method -eq 'session/cancel' -and $null -ne $hold) {
-        Send ('{"jsonrpc":"2.0","id":' + $hold + ',"result":{"stopReason":"cancelled"}}')
-        $hold = $null
-      }
-    }
-    """;
+  internal static string FakeAgentExecutablePath => Path.Combine(
+    AppContext.BaseDirectory,
+    "fake-acp-agent",
+    OperatingSystem.IsWindows() ? "FakeAcpAgent.exe" : "FakeAcpAgent");
 
   private readonly string _root = Path.Combine(
     Path.GetTempPath(),
@@ -406,13 +387,8 @@ public sealed class AcpSessionManagerTests : IAsyncLifetime
     var configWriter = new CopilotConnectionConfigWriter(Path.Combine(_root, "configs"));
     Directory.CreateDirectory(Path.Combine(_root, "configs"));
     File.WriteAllText(configWriter.GetPath(_profileId), "{}");
-    File.WriteAllText(Path.Combine(_root, "agent.ps1"), AgentScript);
-    var launcher = Path.Combine(_root, "agent.cmd");
-    File.WriteAllText(
-      launcher,
-      "@echo %*>>\"%~dp0args.txt\"\r\n" +
-      "@powershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0agent.ps1\"\r\n");
-    _acp = new AcpSessionManager(_profiles, configWriter, launcher);
+    Assert.True(File.Exists(FakeAgentExecutablePath), $"Missing portable fake ACP agent at '{FakeAgentExecutablePath}'.");
+    _acp = new AcpSessionManager(_profiles, configWriter, FakeAgentExecutablePath);
     await _acp.StartAsync(_profileId, _root, false);
     await WaitAsync(() => Snapshot().Messages.Any(message => message.Role == "assistant") && !Snapshot().IsWorking);
   }
@@ -559,18 +535,14 @@ public sealed class ChildProcessJobTests
   [Fact]
   public async Task DisposingJobKillsAssignedProcess()
   {
-    if (!OperatingSystem.IsWindows())
-    {
-      return;
-    }
+    var psi = OperatingSystem.IsWindows()
+      ? new System.Diagnostics.ProcessStartInfo("ping", "-n 30 127.0.0.1")
+      : new System.Diagnostics.ProcessStartInfo("/bin/sleep", "30");
+    psi.CreateNoWindow = true;
+    psi.UseShellExecute = false;
+    psi.RedirectStandardOutput = true;
 
-    using var process = System.Diagnostics.Process.Start(
-      new System.Diagnostics.ProcessStartInfo("ping", "-n 30 127.0.0.1")
-      {
-        CreateNoWindow = true,
-        UseShellExecute = false,
-        RedirectStandardOutput = true
-      })!;
+    using var process = System.Diagnostics.Process.Start(psi)!;
     var job = new ChildProcessJob();
     Assert.True(job.IsActive);
     Assert.True(job.TryAssign(process));
@@ -580,6 +552,87 @@ public sealed class ChildProcessJobTests
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
     await process.WaitForExitAsync(timeout.Token);
     Assert.True(process.HasExited);
+  }
+
+  [Fact]
+  public async Task OwnerDeathKillsAssignedChildAndGrandchildOnUnix()
+  {
+    if (OperatingSystem.IsWindows())
+    {
+      return;
+    }
+
+    var psi = new System.Diagnostics.ProcessStartInfo(AcpSessionManagerTests.FakeAgentExecutablePath)
+    {
+      RedirectStandardInput = true,
+      RedirectStandardOutput = true,
+      UseShellExecute = false,
+      CreateNoWindow = true
+    };
+    psi.ArgumentList.Add("--owner-death-helper");
+
+    using var owner = System.Diagnostics.Process.Start(psi)!;
+    var pidsLine = await owner.StandardOutput.ReadLineAsync()
+      .WaitAsync(TimeSpan.FromSeconds(10));
+    Assert.False(string.IsNullOrWhiteSpace(pidsLine));
+    var parts = pidsLine!.Split('|');
+    var childPid = int.Parse(parts[0]);
+    var grandchildPid = int.Parse(parts[1]);
+
+    // Simulate an ungraceful host crash (SIGKILL) with no DisposeAsync opportunity.
+    owner.Kill(entireProcessTree: false);
+    await owner.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+    var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(5);
+    while (DateTimeOffset.UtcNow < deadline &&
+           (IsUnixProcessAlive(childPid) || IsUnixProcessAlive(grandchildPid)))
+    {
+      await Task.Delay(50);
+    }
+
+    Assert.False(IsUnixProcessAlive(childPid), $"Child PID {childPid} survived owner SIGKILL.");
+    Assert.False(IsUnixProcessAlive(grandchildPid), $"Grandchild PID {grandchildPid} survived owner SIGKILL.");
+  }
+
+  [Fact]
+  public void ResolveCopilot_FindsExecutableInFallbackDirectoryUnderMinimalPath()
+  {
+    var tempDir = Path.Combine(Path.GetTempPath(), "groupchait-resolve-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(tempDir);
+    try
+    {
+      var binName = OperatingSystem.IsWindows() ? "copilot.cmd" : "copilot";
+      var binPath = Path.Combine(tempDir, binName);
+      File.WriteAllText(binPath, "#!/bin/sh\n");
+
+      if (!OperatingSystem.IsWindows())
+      {
+        // Non-executable file must be ignored on Unix.
+        File.SetUnixFileMode(binPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        Assert.Null(CopilotAcpSessionRunnerFactory.ResolveCopilot("", [tempDir]));
+
+        File.SetUnixFileMode(binPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+      }
+
+      Assert.Equal(binPath, CopilotAcpSessionRunnerFactory.ResolveCopilot("/usr/bin:/bin", [tempDir]));
+    }
+    finally
+    {
+      Directory.Delete(tempDir, true);
+    }
+  }
+
+  private static bool IsUnixProcessAlive(int pid)
+  {
+    try
+    {
+      using var process = System.Diagnostics.Process.GetProcessById(pid);
+      return !process.HasExited;
+    }
+    catch (ArgumentException)
+    {
+      return false;
+    }
   }
 }
 

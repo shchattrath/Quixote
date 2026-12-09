@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using GroupChAIt.Core.Protocol;
 
 namespace GroupChAIt.Core.Connections;
 
@@ -23,7 +24,9 @@ public sealed class CopilotConnectionConfigWriter(string configDirectory)
     string profileId,
     string bridgePath,
     string rawToken,
-    CancellationToken cancellationToken = default)
+    CancellationToken cancellationToken = default,
+    string? pipeName = null,
+    string? signalPath = null)
   {
     ValidateProfileId(profileId);
     ArgumentException.ThrowIfNullOrWhiteSpace(bridgePath);
@@ -31,6 +34,20 @@ public sealed class CopilotConnectionConfigWriter(string configDirectory)
 
     Directory.CreateDirectory(configDirectory);
     var configPath = GetPath(profileId);
+    var env = new Dictionary<string, string>
+    {
+      [GroupChAItProtocol.ClientKindEnvironmentVariable] = ClientKind,
+      [GroupChAItProtocol.ProfileTokenEnvironmentVariable] = rawToken
+    };
+    if (!string.IsNullOrWhiteSpace(pipeName))
+    {
+      env[GroupChAItProtocol.PipeNameEnvironmentVariable] = pipeName;
+    }
+    if (!string.IsNullOrWhiteSpace(signalPath))
+    {
+      env[GroupChAItProtocol.SignalPathEnvironmentVariable] = signalPath;
+    }
+
     var config = new
     {
       mcpServers = new Dictionary<string, object>
@@ -40,11 +57,7 @@ public sealed class CopilotConnectionConfigWriter(string configDirectory)
           type = "local",
           command = Path.GetFullPath(bridgePath),
           args = Array.Empty<string>(),
-          env = new Dictionary<string, string>
-          {
-            ["GROUPCHAIT_CLI_KIND"] = ClientKind,
-            ["GROUPCHAIT_PROFILE_TOKEN"] = rawToken
-          }
+          env
         }
       }
     };
@@ -60,6 +73,79 @@ public sealed class CopilotConnectionConfigWriter(string configDirectory)
       configPath,
       $"copilot --experimental --additional-mcp-config \"@{configPath}\"",
       ClientKind);
+  }
+
+  /// <summary>
+  /// Refreshes only app-managed bridge executable/endpoint settings in an existing profile config
+  /// (e.g. after moving an app bundle) while preserving the profile token and user-owned MCP servers.
+  /// </summary>
+  public async Task RefreshBridgeConfigAsync(
+    string profileId,
+    string bridgePath,
+    string? pipeName = null,
+    string? signalPath = null,
+    CancellationToken cancellationToken = default)
+  {
+    ValidateProfileId(profileId);
+    ArgumentException.ThrowIfNullOrWhiteSpace(bridgePath);
+
+    var path = GetPath(profileId);
+    if (!File.Exists(path))
+    {
+      return;
+    }
+
+    SecretFile.RestrictExisting(path);
+    var root = JsonNode.Parse(await File.ReadAllTextAsync(path, cancellationToken))?.AsObject();
+    if (root?["mcpServers"] is not JsonObject mcpServers ||
+        mcpServers[BuiltInBridgeServerId] is not JsonObject bridge)
+    {
+      return;
+    }
+
+    var changed = false;
+    var fullBridgePath = Path.GetFullPath(bridgePath);
+    if (!string.Equals(bridge["command"]?.GetValue<string>(), fullBridgePath, StringComparison.Ordinal))
+    {
+      bridge["command"] = fullBridgePath;
+      changed = true;
+    }
+
+    if (bridge["env"] is not JsonObject env)
+    {
+      env = new JsonObject();
+      bridge["env"] = env;
+      changed = true;
+    }
+
+    changed |= UpdateOptionalEnv(env, GroupChAItProtocol.PipeNameEnvironmentVariable, pipeName);
+    changed |= UpdateOptionalEnv(env, GroupChAItProtocol.SignalPathEnvironmentVariable, signalPath);
+
+    if (!changed)
+    {
+      return;
+    }
+
+    await SecretFile.WriteAllTextAsync(
+      path,
+      root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }),
+      cancellationToken);
+  }
+
+  private static bool UpdateOptionalEnv(JsonObject env, string key, string? value)
+  {
+    if (string.IsNullOrWhiteSpace(value))
+    {
+      return false;
+    }
+
+    if (string.Equals(env[key]?.GetValue<string>(), value, StringComparison.Ordinal))
+    {
+      return false;
+    }
+
+    env[key] = value;
+    return true;
   }
 
   public string GetPath(string profileId)

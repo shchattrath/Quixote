@@ -1,9 +1,8 @@
 using System.Collections.Concurrent;
 using System.IO.Pipes;
-using System.Runtime.InteropServices;
-using System.Text.Json;
+using System.Net.Sockets;
+using System.Threading.Channels;
 using GroupChAIt.Core.Protocol;
-using Microsoft.Win32.SafeHandles;
 
 namespace GroupChAIt.Core.Transport;
 
@@ -17,9 +16,12 @@ public sealed class GroupChAItPipeHost(
 {
   private readonly ConcurrentDictionary<Task, byte> _connections = new();
   private readonly SemaphoreSlim _connectionSlots = new(16, 16);
+  private readonly string _resolvedPipeName = PipeNameProvider.ResolveEndpoint(pipeName);
 
   public async Task RunAsync(CancellationToken cancellationToken)
   {
+    TryRemoveStaleUnixSocket(_resolvedPipeName);
+
     while (!cancellationToken.IsCancellationRequested)
     {
       await _connectionSlots.WaitAsync(cancellationToken);
@@ -71,11 +73,38 @@ public sealed class GroupChAItPipeHost(
   private NamedPipeServerStream CreateServer()
   {
     return new NamedPipeServerStream(
-      pipeName,
+      _resolvedPipeName,
       PipeDirection.InOut,
       16,
       PipeTransmissionMode.Byte,
       PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+  }
+
+  private static void TryRemoveStaleUnixSocket(string socketPath)
+  {
+    if (OperatingSystem.IsWindows() || !Path.Exists(socketPath))
+    {
+      return;
+    }
+
+    try
+    {
+      using var probe = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+      probe.Connect(new UnixDomainSocketEndPoint(socketPath));
+    }
+    catch (SocketException error) when (error.SocketErrorCode == SocketError.ConnectionRefused)
+    {
+      try
+      {
+        File.Delete(socketPath);
+      }
+      catch (IOException)
+      {
+      }
+    }
+    catch (SocketException)
+    {
+    }
   }
 
   private async Task HandleClientAsync(
@@ -115,63 +144,70 @@ public sealed class GroupChAItPipeHost(
 
         connectionObserver?.OnConnected(connection);
 
-        while (!cancellationToken.IsCancellationRequested)
+        // One reader loop owns all stream reads so EOF cancels an active waiting command on every OS
+        // without competing readers stealing framed protocol bytes.
+        using var clientGone =
+          CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var incoming = Channel.CreateBounded<PipeReadItem>(new BoundedChannelOptions(4)
         {
-          PipeCommand command;
-          try
+          SingleReader = true,
+          SingleWriter = true,
+          FullMode = BoundedChannelFullMode.Wait
+        });
+        var readerTask = ReadCommandsAsync(stream, incoming.Writer, clientGone);
+
+        try
+        {
+          await foreach (var item in incoming.Reader.ReadAllAsync(cancellationToken))
           {
-            command = await PipeFrameCodec.ReadAsync<PipeCommand>(
-              stream,
-              cancellationToken);
-          }
-          catch (PipeProtocolException error)
-          {
-            await WriteFailureAsync(stream, string.Empty, error, cancellationToken);
-            // An invalid length leaves unread payload bytes, so the stream cannot be resynchronized.
-            if (error.ErrorCode == RoomErrorCodes.TooLarge)
+            if (item.Error is not null)
             {
-              return;
+              await WriteFailureAsync(stream, string.Empty, item.Error, cancellationToken);
+              // An invalid length leaves unread payload bytes, so the stream cannot be resynchronized.
+              if (item.Error.ErrorCode == RoomErrorCodes.TooLarge)
+              {
+                return;
+              }
+
+              continue;
             }
 
-            continue;
-          }
-
-          try
-          {
-            using var clientGone =
-              CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var monitor = CancelWhenClientDisconnectsAsync(stream, clientGone);
-            PipeCommandResult response;
+            var command = item.Command!;
             try
             {
-              response = await commandHandler.HandleAsync(
-                connection,
-                command,
-                clientGone.Token);
-            }
-            catch (OperationCanceledException) when (
-              clientGone.IsCancellationRequested &&
-              !cancellationToken.IsCancellationRequested)
-            {
-              // The bridge died mid-command; return so the profile is released immediately.
-              return;
-            }
-            finally
-            {
-              clientGone.Cancel();
-              await monitor;
-            }
+              PipeCommandResult response;
+              try
+              {
+                response = await commandHandler.HandleAsync(
+                  connection,
+                  command,
+                  clientGone.Token);
+              }
+              catch (OperationCanceledException) when (
+                clientGone.IsCancellationRequested &&
+                !cancellationToken.IsCancellationRequested)
+              {
+                // The bridge died mid-command; return so the profile is released immediately.
+                return;
+              }
 
-            await PipeFrameCodec.WriteAsync(stream, response, cancellationToken);
+              await PipeFrameCodec.WriteAsync(stream, response, cancellationToken);
+            }
+            catch (PipeProtocolException error)
+            {
+              await WriteFailureAsync(
+                stream,
+                command.RequestId,
+                error,
+                cancellationToken);
+            }
           }
-          catch (PipeProtocolException error)
-          {
-            await WriteFailureAsync(
-              stream,
-              command.RequestId,
-              error,
-              cancellationToken);
-          }
+        }
+        finally
+        {
+          clientGone.Cancel();
+          stream.Dispose();
+          await readerTask;
         }
       }
     }
@@ -199,60 +235,50 @@ public sealed class GroupChAItPipeHost(
     }
   }
 
-  private static async Task CancelWhenClientDisconnectsAsync(
+  private static async Task ReadCommandsAsync(
     NamedPipeServerStream stream,
+    ChannelWriter<PipeReadItem> writer,
     CancellationTokenSource clientGone)
   {
-    if (!OperatingSystem.IsWindows())
-    {
-      return;
-    }
-
+    var token = clientGone.Token;
     try
     {
-      while (!clientGone.IsCancellationRequested)
+      while (!token.IsCancellationRequested)
       {
-        if (IsClientBroken(stream))
+        PipeCommand command;
+        try
         {
-          clientGone.Cancel();
-          return;
+          command = await PipeFrameCodec.ReadAsync<PipeCommand>(stream, token);
+        }
+        catch (PipeProtocolException error)
+        {
+          await writer.WriteAsync(new PipeReadItem(null, error), token);
+          if (error.ErrorCode == RoomErrorCodes.TooLarge)
+          {
+            return;
+          }
+
+          continue;
         }
 
-        await Task.Delay(TimeSpan.FromMilliseconds(250), clientGone.Token);
+        await writer.WriteAsync(new PipeReadItem(command, null), token);
       }
+    }
+    catch (Exception error) when (
+      error is EndOfStreamException or IOException or ObjectDisposedException)
+    {
+      clientGone.Cancel();
     }
     catch (OperationCanceledException)
     {
     }
-    catch (ObjectDisposedException)
+    finally
     {
+      writer.TryComplete();
     }
   }
 
-  // PeekNamedPipe reads nothing, so it can probe a quiet pipe for a closed client.
-  private static bool IsClientBroken(NamedPipeServerStream stream)
-  {
-    return !PeekNamedPipe(
-        stream.SafePipeHandle,
-        IntPtr.Zero,
-        0,
-        IntPtr.Zero,
-        out _,
-        IntPtr.Zero) &&
-      Marshal.GetLastWin32Error() == ErrorBrokenPipe;
-  }
-
-  private const int ErrorBrokenPipe = 109;
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  [return: MarshalAs(UnmanagedType.Bool)]
-  private static extern bool PeekNamedPipe(
-    SafePipeHandle hNamedPipe,
-    IntPtr lpBuffer,
-    uint nBufferSize,
-    IntPtr lpBytesRead,
-    out uint lpTotalBytesAvail,
-    IntPtr lpBytesLeftThisMessage);
+  private readonly record struct PipeReadItem(PipeCommand? Command, PipeProtocolException? Error);
 
   private static Task WriteFailureAsync(
     Stream stream,
