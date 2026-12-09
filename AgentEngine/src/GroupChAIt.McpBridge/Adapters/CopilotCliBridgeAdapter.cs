@@ -2,11 +2,10 @@ using GroupChAIt.Core.Protocol;
 
 namespace GroupChAIt.McpBridge.Adapters;
 
-public sealed class CopilotCliBridgeAdapter : ICliBridgeAdapter
+public abstract class CliBridgeAdapterBase : ICliBridgeAdapter
 {
-  public const string ClientKind = "copilot-cli";
-
-  public string Id => ClientKind;
+  public abstract string Id { get; }
+  protected virtual string? ClientVersionEnvironmentVariable => null;
 
   public BridgeConnectionSettings ReadConnectionSettings(
     Func<string, string?> getEnvironmentVariable,
@@ -21,11 +20,31 @@ public sealed class CopilotCliBridgeAdapter : ICliBridgeAdapter
         $"Missing {GroupChAItProtocol.ProfileTokenEnvironmentVariable}.");
     }
 
+    var clientVersion = ClientVersionEnvironmentVariable is null
+      ? null
+      : getEnvironmentVariable(ClientVersionEnvironmentVariable);
+
     return new BridgeConnectionSettings(
-      ClientKind,
+      Id,
       bridgeVersion,
-      getEnvironmentVariable("COPILOT_CLI_VERSION"),
+      clientVersion,
       token,
       getEnvironmentVariable(GroupChAItProtocol.PipeNameEnvironmentVariable));
   }
+}
+
+public sealed class CopilotCliBridgeAdapter : CliBridgeAdapterBase
+{
+  public const string ClientKind = "copilot-cli";
+
+  public override string Id => ClientKind;
+  protected override string? ClientVersionEnvironmentVariable => "COPILOT_CLI_VERSION";
+}
+
+public sealed class AntigravityCliBridgeAdapter : CliBridgeAdapterBase
+{
+  public const string ClientKind = "antigravity-cli";
+
+  public override string Id => ClientKind;
+  protected override string? ClientVersionEnvironmentVariable => "ANTIGRAVITY_CLI_VERSION";
 }

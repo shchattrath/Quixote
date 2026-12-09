@@ -6,6 +6,31 @@ public static class ProfileRoles
   public const string Worker = "worker";
 }
 
+public static class AgentProviders
+{
+  public const string Copilot = "copilot";
+  public const string Antigravity = "antigravity";
+
+  public static bool IsSupported(string? provider) =>
+    string.IsNullOrWhiteSpace(provider) ||
+    provider.Trim().Equals(Copilot, StringComparison.OrdinalIgnoreCase) ||
+    provider.Trim().Equals(Antigravity, StringComparison.OrdinalIgnoreCase);
+
+  public static string Normalize(string? provider)
+  {
+    if (string.IsNullOrWhiteSpace(provider))
+    {
+      return Copilot;
+    }
+
+    var trimmed = provider.Trim().ToLowerInvariant();
+    return trimmed is Copilot or Antigravity
+      ? trimmed
+      : throw new ProfileValidationException(
+        $"Provider must be '{Copilot}' or '{Antigravity}'.");
+  }
+}
+
 public sealed record AgentProfile(
   string Id,
   string DisplayName,
@@ -19,7 +44,8 @@ public sealed record AgentProfile(
   AgentFraming? QuixoteFraming = null,
   string? WorkingDirectory = null,
   string? Model = null,
-  string? ReasoningEffort = null)
+  string? ReasoningEffort = null,
+  string Provider = AgentProviders.Copilot)
 {
   public string EffectivePrompt =>
     FormatFraming(string.IsNullOrWhiteSpace(TempPrompt) ? PersonalityPrompt : TempPrompt);

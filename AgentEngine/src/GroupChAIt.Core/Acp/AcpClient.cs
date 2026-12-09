@@ -91,11 +91,12 @@ public sealed class AcpClient(TextReader reader, TextWriter writer) : IAsyncDisp
 
   public async Task<string> NewSessionAsync(
     string cwd,
-    CancellationToken cancellationToken = default)
+    CancellationToken cancellationToken = default,
+    JsonArray? mcpServers = null)
   {
     var result = await SendRequestAsync(
       "session/new",
-      new JsonObject { ["cwd"] = cwd, ["mcpServers"] = new JsonArray() },
+      new JsonObject { ["cwd"] = cwd, ["mcpServers"] = mcpServers ?? new JsonArray() },
       cancellationToken).ConfigureAwait(false);
     if (result.ValueKind == JsonValueKind.Object &&
       result.TryGetProperty("sessionId", out var id) &&
@@ -106,6 +107,23 @@ public sealed class AcpClient(TextReader reader, TextWriter writer) : IAsyncDisp
     }
 
     throw new InvalidDataException("session/new did not return a sessionId.");
+  }
+
+  public Task<JsonElement> SetSessionConfigOptionAsync(
+    string sessionId,
+    string configId,
+    string value,
+    CancellationToken cancellationToken = default)
+  {
+    return SendRequestAsync(
+      "session/set_config_option",
+      new JsonObject
+      {
+        ["sessionId"] = sessionId,
+        ["configId"] = configId,
+        ["value"] = value
+      },
+      cancellationToken);
   }
 
   // Completes when the turn ends; returns the stop reason.

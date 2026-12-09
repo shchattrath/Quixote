@@ -235,21 +235,24 @@ public sealed class GroupChAItEngine :
     ArgumentException.ThrowIfNullOrEmpty(agentId);
     ArgumentNullException.ThrowIfNull(update);
     if (update.Provider is not null &&
-        !update.Provider.Equals("copilot", StringComparison.OrdinalIgnoreCase))
+        !update.Provider.Equals("copilot", StringComparison.OrdinalIgnoreCase) &&
+        !update.Provider.Equals("antigravity", StringComparison.OrdinalIgnoreCase))
     {
-      throw new ArgumentException("GroupChAIt model provider must be 'copilot'.", nameof(update));
+      throw new ArgumentException(
+        "GroupChAIt model provider must be 'copilot' or 'antigravity'.",
+        nameof(update));
     }
     if (update.ProviderAccountId is not null)
     {
       throw new ArgumentException(
-        "Provider account selection is not part of the Copilot CLI agent contract.",
+        "Provider account selection is not part of the GroupChAIt agent contract.",
         nameof(update));
     }
 
     return SendAsync<AgentModelSettings>(
       HttpMethod.Put,
       ProfilePath(agentId, "settings"),
-      new ProfileSettingsWriteDto(update.Model, update.ReasoningEffort),
+      new ProfileSettingsWriteDto(update.Model, update.ReasoningEffort, update.Provider),
       cancellationToken);
   }
 
@@ -599,7 +602,7 @@ public sealed class GroupChAItEngine :
             : AgentRuntimeState.Starting
           : AgentRuntimeState.Stopped,
       session?.Cwd ?? profile.WorkingDirectory,
-      Provider: "copilot",
+      Provider: string.IsNullOrWhiteSpace(profile.Provider) ? "copilot" : profile.Provider,
       Model: profile.Model,
       Role: profile.Role,
       Detail: profile.QuixoteFraming is null ? null : "Quixote framing applied");

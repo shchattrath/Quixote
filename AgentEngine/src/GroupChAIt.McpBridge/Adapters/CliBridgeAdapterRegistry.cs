@@ -13,7 +13,10 @@ public sealed class CliBridgeAdapterRegistry
 
   public static CliBridgeAdapterRegistry CreateDefault()
   {
-    return new CliBridgeAdapterRegistry([new CopilotCliBridgeAdapter()]);
+    return new CliBridgeAdapterRegistry([
+      new CopilotCliBridgeAdapter(),
+      new AntigravityCliBridgeAdapter()
+    ]);
   }
 
   public ICliBridgeAdapter Resolve(Func<string, string?> getEnvironmentVariable)

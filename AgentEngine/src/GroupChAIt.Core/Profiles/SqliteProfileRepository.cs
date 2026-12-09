@@ -164,6 +164,15 @@ public sealed partial class SqliteProfileRepository(string databasePath)
         cancellationToken);
     }
 
+    if (!columns.Contains("provider"))
+    {
+      await ExecuteAsync(
+        connection,
+        transaction,
+        "ALTER TABLE profiles ADD COLUMN provider TEXT NOT NULL DEFAULT 'copilot';",
+        cancellationToken);
+    }
+
     await ExecuteAsync(
       connection,
       transaction,
@@ -233,7 +242,7 @@ public sealed partial class SqliteProfileRepository(string databasePath)
       SELECT id, display_name, accent, personality_prompt,
              prompt_updated_at, created_at, role, temp_prompt, allow_all_actions,
              quixote_system_prompt, quixote_role, quixote_instructions,
-             working_directory, model, reasoning_effort
+             working_directory, model, reasoning_effort, provider
       FROM profiles
       WHERE deleted_at IS NULL
       ORDER BY display_name COLLATE NOCASE;
@@ -418,7 +427,7 @@ public sealed partial class SqliteProfileRepository(string databasePath)
       SELECT id, display_name, accent, personality_prompt,
              prompt_updated_at, created_at, role, temp_prompt, allow_all_actions,
              quixote_system_prompt, quixote_role, quixote_instructions,
-             working_directory, model, reasoning_effort
+             working_directory, model, reasoning_effort, provider
       FROM profiles
       WHERE token_hash = $tokenHash AND deleted_at IS NULL
       LIMIT 1;
@@ -517,23 +526,36 @@ public sealed partial class SqliteProfileRepository(string databasePath)
     string profileId,
     string? model,
     string? reasoningEffort,
-    CancellationToken cancellationToken = default)
+    CancellationToken cancellationToken = default,
+    string? provider = null)
   {
     var normalizedModel = NormalizeModel(model);
     var normalizedEffort = NormalizeReasoningEffort(reasoningEffort);
+    var normalizedProvider = provider is null ? null : AgentProviders.Normalize(provider);
 
     await using var connection = await OpenAsync(cancellationToken);
     await using var command = connection.CreateCommand();
-    command.CommandText =
-      """
-      UPDATE profiles
-      SET model = $model,
-          reasoning_effort = $reasoningEffort
-      WHERE id = $id AND deleted_at IS NULL;
-      """;
+    command.CommandText = normalizedProvider is null
+      ? """
+        UPDATE profiles
+        SET model = $model,
+            reasoning_effort = $reasoningEffort
+        WHERE id = $id AND deleted_at IS NULL;
+        """
+      : """
+        UPDATE profiles
+        SET model = $model,
+            reasoning_effort = $reasoningEffort,
+            provider = $provider
+        WHERE id = $id AND deleted_at IS NULL;
+        """;
     Add(command, "$id", profileId);
     Add(command, "$model", normalizedModel);
     Add(command, "$reasoningEffort", normalizedEffort);
+    if (normalizedProvider is not null)
+    {
+      Add(command, "$provider", normalizedProvider);
+    }
     return await command.ExecuteNonQueryAsync(cancellationToken) == 0
       ? null
       : await ReadAsync(connection, profileId, cancellationToken);
@@ -840,7 +862,8 @@ public sealed partial class SqliteProfileRepository(string databasePath)
           reader.IsDBNull(11) ? null : reader.GetString(11)),
       reader.IsDBNull(12) ? null : reader.GetString(12),
       reader.IsDBNull(13) ? null : reader.GetString(13),
-      reader.IsDBNull(14) ? null : reader.GetString(14));
+      reader.IsDBNull(14) ? null : reader.GetString(14),
+      reader.IsDBNull(15) ? AgentProviders.Copilot : reader.GetString(15));
   }
 
   private static async Task<AgentProfile?> ReadAsync(
@@ -854,7 +877,7 @@ public sealed partial class SqliteProfileRepository(string databasePath)
       SELECT id, display_name, accent, personality_prompt,
              prompt_updated_at, created_at, role, temp_prompt, allow_all_actions,
              quixote_system_prompt, quixote_role, quixote_instructions,
-             working_directory, model, reasoning_effort
+             working_directory, model, reasoning_effort, provider
       FROM profiles
       WHERE id = $id AND deleted_at IS NULL;
       """;

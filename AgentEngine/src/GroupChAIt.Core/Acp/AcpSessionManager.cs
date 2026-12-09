@@ -126,6 +126,7 @@ public sealed class AcpSessionManager(
         permissionMode,
         profile.Model,
         profile.ReasoningEffort,
+        profile.Provider,
         timeout.Token)
         .ConfigureAwait(false);
     }
@@ -566,6 +567,7 @@ public sealed class AcpSessionManager(
     AgentPermissionMode permissionMode,
     string? model,
     string? reasoningEffort,
+    string provider,
     CancellationToken ct)
   {
     var runner = _runnerFactory.Create(new AcpSessionLaunch(
@@ -581,7 +583,8 @@ public sealed class AcpSessionManager(
       model,
       reasoningEffort,
       pipeName,
-      signalPath));
+      signalPath,
+      provider));
     session.Runner = runner;
     try
     {

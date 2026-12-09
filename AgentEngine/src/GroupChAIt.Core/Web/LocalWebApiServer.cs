@@ -410,7 +410,8 @@ public sealed class LocalWebApiServer : IAsyncDisposable
           id,
           body.Model,
           body.ReasoningEffort,
-          ct);
+          ct,
+          body.Provider);
         if (updated is null)
         {
           await WriteJsonAsync(response, 404, new { error = "Profile not found." });
@@ -426,7 +427,7 @@ public sealed class LocalWebApiServer : IAsyncDisposable
           {
             id = updated.Id,
             name = updated.DisplayName,
-            provider = "copilot",
+            provider = updated.Provider,
             model = updated.Model,
             reasoningEffort = updated.ReasoningEffort,
             providerAccountId = (string?)null,
@@ -1040,6 +1041,7 @@ public sealed class LocalWebApiServer : IAsyncDisposable
       allowAllActions = profile.AllowAllActions,
       quixoteFraming = profile.QuixoteFraming,
       workingDirectory = profile.WorkingDirectory,
+      provider = profile.Provider,
       model = profile.Model,
       reasoningEffort = profile.ReasoningEffort,
       promptUpdatedAt = profile.PromptUpdatedAt,
@@ -1746,6 +1748,7 @@ public sealed class LocalWebApiServer : IAsyncDisposable
 
   private sealed class ProfileSettingsBody
   {
+    public string? Provider { get; set; }
     public string? Model { get; set; }
     public string? ReasoningEffort { get; set; }
   }

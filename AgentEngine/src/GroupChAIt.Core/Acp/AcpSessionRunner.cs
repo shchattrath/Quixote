@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.Runtime.Versioning;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using GroupChAIt.Core.Connections;
+using GroupChAIt.Core.Profiles;
 using GroupChAIt.Core.Protocol;
 
 namespace GroupChAIt.Core.Acp;
@@ -19,7 +22,8 @@ public sealed record AcpSessionLaunch(
   string? Model = null,
   string? ReasoningEffort = null,
   string? PipeName = null,
-  string? SignalPath = null);
+  string? SignalPath = null,
+  string Provider = AgentProviders.Copilot);
 
 public interface IAcpSessionRunnerFactory
 {
@@ -35,22 +39,46 @@ public interface IAcpSessionRunner : IAsyncDisposable
 
 public sealed class CopilotAcpSessionRunnerFactory(
   CopilotConnectionConfigWriter configWriter,
-  string? copilotPath = null) : IAcpSessionRunnerFactory
+  string? copilotPath = null,
+  string? antigravityPath = null) : IAcpSessionRunnerFactory
 {
-  public IAcpSessionRunner Create(AcpSessionLaunch launch) =>
-    new CopilotAcpSessionRunner(launch, configWriter, copilotPath);
+  private readonly IReadOnlyDictionary<string, Func<AcpSessionLaunch, IAcpSessionRunner>> _providers =
+    new Dictionary<string, Func<AcpSessionLaunch, IAcpSessionRunner>>(StringComparer.OrdinalIgnoreCase)
+    {
+      [AgentProviders.Copilot] = launch => new CopilotAcpSessionRunner(launch, configWriter, copilotPath),
+      [AgentProviders.Antigravity] = launch => new AntigravityAcpSessionRunner(launch, antigravityPath)
+    };
+
+  public IAcpSessionRunner Create(AcpSessionLaunch launch)
+  {
+    var provider = string.IsNullOrWhiteSpace(launch.Provider)
+      ? AgentProviders.Copilot
+      : launch.Provider.Trim();
+
+    return _providers.TryGetValue(provider, out var create)
+      ? create(launch)
+      : throw new AcpSessionException($"Unsupported ACP provider '{provider}'.");
+  }
 
   public static string? ResolveCopilot(
     string? pathEnvironment = null,
     IEnumerable<string>? fallbackDirectories = null) =>
-    CopilotAcpSessionRunner.ResolveCopilot(pathEnvironment, fallbackDirectories);
+    AcpSessionRunnerBase.ResolveExecutable(
+      CopilotAcpSessionRunner.ExecutableNames,
+      pathEnvironment,
+      fallbackDirectories);
+
+  public static string? ResolveAntigravity(
+    string? pathEnvironment = null,
+    IEnumerable<string>? fallbackDirectories = null) =>
+    AcpSessionRunnerBase.ResolveExecutable(
+      AntigravityAcpSessionRunner.ExecutableNames,
+      pathEnvironment,
+      fallbackDirectories);
 }
 
-internal sealed class CopilotAcpSessionRunner : IAcpSessionRunner
+public abstract class AcpSessionRunnerBase : IAcpSessionRunner
 {
-  private readonly AcpSessionLaunch _launch;
-  private readonly CopilotConnectionConfigWriter _configWriter;
-  private readonly string? _copilotPath;
   private readonly ChildProcessJob _job = new();
   private readonly StringBuilder _stderr = new();
   private Process? _process;
@@ -58,21 +86,31 @@ internal sealed class CopilotAcpSessionRunner : IAcpSessionRunner
   private string? _sessionId;
   private int _disposed;
 
-  public CopilotAcpSessionRunner(
-    AcpSessionLaunch launch,
-    CopilotConnectionConfigWriter configWriter,
-    string? copilotPath)
+  protected AcpSessionRunnerBase(AcpSessionLaunch launch, string? executablePath)
   {
-    _launch = launch;
-    _configWriter = configWriter;
-    _copilotPath = copilotPath;
+    Launch = launch;
+    ExecutablePath = executablePath;
   }
+
+  protected AcpSessionLaunch Launch { get; }
+  protected string? ExecutablePath { get; }
+  protected abstract string DisplayName { get; }
+  protected abstract string[] CandidateExecutableNames { get; }
+  protected abstract string MissingExecutableMessage();
+  protected abstract void ConfigureArguments(ProcessStartInfo info);
+
+  protected virtual JsonArray? BuildMcpServersForSession() => null;
+
+  protected virtual Task ApplySessionOptionsAsync(
+    AcpClient client,
+    string sessionId,
+    CancellationToken cancellationToken) => Task.CompletedTask;
 
   public async Task<string> StartAsync(CancellationToken cancellationToken)
   {
     ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-    var executable = _copilotPath ?? ResolveCopilot() ??
-      throw new AcpSessionException(MissingCopilotMessage());
+    var executable = ExecutablePath ?? ResolveExecutable(CandidateExecutableNames) ??
+      throw new AcpSessionException(MissingExecutableMessage());
     var info = new ProcessStartInfo(executable)
     {
       RedirectStandardInput = true,
@@ -80,56 +118,34 @@ internal sealed class CopilotAcpSessionRunner : IAcpSessionRunner
       RedirectStandardError = true,
       UseShellExecute = false,
       CreateNoWindow = true,
-      WorkingDirectory = _launch.Cwd,
+      WorkingDirectory = Launch.Cwd,
       StandardInputEncoding = new UTF8Encoding(false),
       StandardOutputEncoding = Encoding.UTF8,
       StandardErrorEncoding = Encoding.UTF8
     };
-    if (!string.IsNullOrWhiteSpace(_launch.PipeName))
+    if (!string.IsNullOrWhiteSpace(Launch.PipeName))
     {
-      info.Environment[GroupChAItProtocol.PipeNameEnvironmentVariable] = _launch.PipeName;
+      info.Environment[GroupChAItProtocol.PipeNameEnvironmentVariable] = Launch.PipeName;
     }
-    if (!string.IsNullOrWhiteSpace(_launch.SignalPath))
+    if (!string.IsNullOrWhiteSpace(Launch.SignalPath))
     {
-      info.Environment[GroupChAItProtocol.SignalPathEnvironmentVariable] = _launch.SignalPath;
+      info.Environment[GroupChAItProtocol.SignalPathEnvironmentVariable] = Launch.SignalPath;
     }
     if (!OperatingSystem.IsWindows())
     {
       EnsureUnixToolPath(info, Path.GetDirectoryName(executable));
     }
-    foreach (var arg in new[]
-      {
-        "--acp",
-        "--stdio",
-        "--additional-mcp-config",
-        "@" + _launch.ConfigPath
-      })
-    {
-      info.ArgumentList.Add(arg);
-    }
-    if (!string.IsNullOrWhiteSpace(_launch.Model))
-    {
-      info.ArgumentList.Add("--model");
-      info.ArgumentList.Add(_launch.Model);
-    }
-    if (!string.IsNullOrWhiteSpace(_launch.ReasoningEffort))
-    {
-      info.ArgumentList.Add("--reasoning-effort");
-      info.ArgumentList.Add(_launch.ReasoningEffort);
-    }
-    foreach (var arg in _configWriter.GetPermissionArgs(_launch.PermissionMode))
-    {
-      info.ArgumentList.Add(arg);
-    }
+
+    ConfigureArguments(info);
 
     try
     {
       _process = Process.Start(info) ??
-        throw new InvalidOperationException("The copilot process did not start.");
+        throw new InvalidOperationException($"The {DisplayName} process did not start.");
     }
     catch (System.ComponentModel.Win32Exception error)
     {
-      throw new InvalidOperationException($"Could not launch copilot: {error.Message}", error);
+      throw new InvalidOperationException($"Could not launch {DisplayName}: {error.Message}", error);
     }
 
     _job.TryAssign(_process);
@@ -151,17 +167,20 @@ internal sealed class CopilotAcpSessionRunner : IAcpSessionRunner
     _process.BeginErrorReadLine();
     _client = new AcpClient(_process.StandardOutput, _process.StandardInput)
     {
-      MessageChunk = _launch.MessageChunk,
-      ToolCall = _launch.ToolCall,
-      SessionEvent = _launch.SessionEvent,
-      PermissionRequested = _launch.PermissionRequested,
-      Closed = _launch.Closed
+      MessageChunk = Launch.MessageChunk,
+      ToolCall = Launch.ToolCall,
+      SessionEvent = Launch.SessionEvent,
+      PermissionRequested = Launch.PermissionRequested,
+      Closed = Launch.Closed
     };
     _client.Start();
     try
     {
       await _client.InitializeAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
-      _sessionId = await _client.NewSessionAsync(_launch.Cwd, cancellationToken)
+      var mcpServers = BuildMcpServersForSession();
+      _sessionId = await _client.NewSessionAsync(Launch.Cwd, cancellationToken, mcpServers)
+        .ConfigureAwait(false);
+      await ApplySessionOptionsAsync(_client, _sessionId, cancellationToken)
         .ConfigureAwait(false);
     }
     catch (Exception error) when (error is not OutOfMemoryException)
@@ -172,7 +191,7 @@ internal sealed class CopilotAcpSessionRunner : IAcpSessionRunner
         stderr = _stderr.ToString().Trim();
       }
       throw new AcpSessionException(
-        $"Failed to initialize Copilot ACP: {error.Message}" +
+        $"Failed to initialize {DisplayName} ACP: {error.Message}" +
         (stderr.Length > 0 ? $" ({stderr})" : ""));
     }
     return _sessionId;
@@ -241,7 +260,8 @@ internal sealed class CopilotAcpSessionRunner : IAcpSessionRunner
   private string RequireSessionId() =>
     _sessionId ?? throw new InvalidOperationException("The ACP runner has no session.");
 
-  internal static string? ResolveCopilot(
+  internal static string? ResolveExecutable(
+    IEnumerable<string> names,
     string? pathEnvironment = null,
     IEnumerable<string>? fallbackDirectories = null)
   {
@@ -250,9 +270,6 @@ internal sealed class CopilotAcpSessionRunner : IAcpSessionRunner
       .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
       .Concat(fallbackDirectories ?? DefaultFallbackDirectories())
       .Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
-    var names = OperatingSystem.IsWindows()
-      ? new[] { "copilot.exe", "copilot.cmd", "copilot.bat", "copilot" }
-      : new[] { "copilot" };
     foreach (var name in names)
     {
       foreach (var directory in directories)
@@ -327,8 +344,180 @@ internal sealed class CopilotAcpSessionRunner : IAcpSessionRunner
       info.Environment["PATH"] = string.Join(Path.PathSeparator, parts);
     }
   }
+}
 
-  private static string MissingCopilotMessage() => OperatingSystem.IsWindows()
+public sealed class CopilotAcpSessionRunner(
+  AcpSessionLaunch launch,
+  CopilotConnectionConfigWriter configWriter,
+  string? copilotPath) : AcpSessionRunnerBase(launch, copilotPath)
+{
+  internal static string[] ExecutableNames => OperatingSystem.IsWindows()
+    ? ["copilot.exe", "copilot.cmd", "copilot.bat", "copilot"]
+    : ["copilot"];
+
+  protected override string DisplayName => "Copilot";
+  protected override string[] CandidateExecutableNames => ExecutableNames;
+
+  protected override void ConfigureArguments(ProcessStartInfo info)
+  {
+    foreach (var arg in new[]
+      {
+        "--acp",
+        "--stdio",
+        "--additional-mcp-config",
+        "@" + Launch.ConfigPath
+      })
+    {
+      info.ArgumentList.Add(arg);
+    }
+    if (!string.IsNullOrWhiteSpace(Launch.Model))
+    {
+      info.ArgumentList.Add("--model");
+      info.ArgumentList.Add(Launch.Model);
+    }
+    if (!string.IsNullOrWhiteSpace(Launch.ReasoningEffort))
+    {
+      info.ArgumentList.Add("--reasoning-effort");
+      info.ArgumentList.Add(Launch.ReasoningEffort);
+    }
+    foreach (var arg in configWriter.GetPermissionArgs(Launch.PermissionMode))
+    {
+      info.ArgumentList.Add(arg);
+    }
+  }
+
+  protected override string MissingExecutableMessage() => OperatingSystem.IsWindows()
     ? "The copilot CLI was not found on PATH. Install GitHub Copilot CLI and sign in with 'copilot', then try again."
     : "The copilot CLI was not found on PATH or standard install directories (/opt/homebrew/bin, /usr/local/bin, ~/.local/bin). Install GitHub Copilot CLI and sign in with 'copilot', then try again.";
+}
+
+public sealed class AntigravityAcpSessionRunner(
+  AcpSessionLaunch launch,
+  string? antigravityPath) : AcpSessionRunnerBase(launch, antigravityPath)
+{
+  public const string ClientKind = "antigravity-cli";
+
+  internal static string[] ExecutableNames => OperatingSystem.IsWindows()
+    ? ["agy.exe", "agy.cmd", "agy.bat", "agy"]
+    : ["agy"];
+
+  protected override string DisplayName => "Antigravity";
+  protected override string[] CandidateExecutableNames => ExecutableNames;
+
+  protected override void ConfigureArguments(ProcessStartInfo info)
+  {
+    info.ArgumentList.Add("acp");
+    if (Launch.PermissionMode == AgentPermissionMode.AllowAllActions)
+    {
+      info.ArgumentList.Add("--dangerously-skip-permissions");
+    }
+  }
+
+  protected override JsonArray? BuildMcpServersForSession()
+  {
+    if (string.IsNullOrWhiteSpace(Launch.ConfigPath) || !File.Exists(Launch.ConfigPath))
+    {
+      return null;
+    }
+
+    var root = JsonNode.Parse(File.ReadAllText(Launch.ConfigPath))?.AsObject();
+    if (root?["mcpServers"] is not JsonObject servers)
+    {
+      return null;
+    }
+
+    var result = new JsonArray();
+    foreach (var (name, node) in servers)
+    {
+      if (node is not JsonObject entry)
+      {
+        continue;
+      }
+
+      var command = entry["command"]?.GetValue<string>();
+      if (string.IsNullOrWhiteSpace(command))
+      {
+        continue;
+      }
+
+      var args = new JsonArray();
+      if (entry["args"] is JsonArray sourceArgs)
+      {
+        foreach (var item in sourceArgs)
+        {
+          if (item is not null)
+          {
+            args.Add(item.GetValue<string>());
+          }
+        }
+      }
+
+      var env = new JsonArray();
+      if (entry["env"] is JsonObject sourceEnv)
+      {
+        foreach (var (key, value) in sourceEnv)
+        {
+          if (value is null)
+          {
+            continue;
+          }
+
+          var resolvedValue =
+            CopilotConnectionConfigWriter.IsBuiltInBridgeServer(name) &&
+            string.Equals(key, GroupChAItProtocol.ClientKindEnvironmentVariable, StringComparison.Ordinal)
+              ? ClientKind
+              : value.GetValue<string>();
+          env.Add(new JsonObject { ["name"] = key, ["value"] = resolvedValue });
+        }
+      }
+
+      result.Add(new JsonObject
+      {
+        ["name"] = name,
+        ["command"] = command,
+        ["args"] = args,
+        ["env"] = env
+      });
+    }
+
+    return result;
+  }
+
+  protected override async Task ApplySessionOptionsAsync(
+    AcpClient client,
+    string sessionId,
+    CancellationToken cancellationToken)
+  {
+    // shortcut: best-effort ACP config options; agy acp ignores or rejects unknown IDs per account.
+    if (!string.IsNullOrWhiteSpace(Launch.Model))
+    {
+      try
+      {
+        await client.SetSessionConfigOptionAsync(sessionId, "model", Launch.Model, cancellationToken)
+          .ConfigureAwait(false);
+      }
+      catch (AcpRpcException)
+      {
+      }
+    }
+
+    if (!string.IsNullOrWhiteSpace(Launch.ReasoningEffort))
+    {
+      try
+      {
+        await client.SetSessionConfigOptionAsync(
+          sessionId,
+          "thinking_level",
+          Launch.ReasoningEffort,
+          cancellationToken).ConfigureAwait(false);
+      }
+      catch (AcpRpcException)
+      {
+      }
+    }
+  }
+
+  protected override string MissingExecutableMessage() => OperatingSystem.IsWindows()
+    ? "The Antigravity CLI ('agy') was not found on PATH. Install Google Antigravity CLI and sign in with 'agy', then try again."
+    : "The Antigravity CLI ('agy') was not found on PATH or standard install directories (/opt/homebrew/bin, /usr/local/bin, ~/.local/bin). Install Google Antigravity CLI and sign in with 'agy', then try again.";
 }
