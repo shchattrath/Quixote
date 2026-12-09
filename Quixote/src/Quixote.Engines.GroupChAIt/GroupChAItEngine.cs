@@ -433,7 +433,7 @@ public sealed class GroupChAItEngine :
     CancellationToken cancellationToken = default)
   {
     ArgumentNullException.ThrowIfNull(request);
-    RejectModelFields(request.Provider, request.Model);
+    ValidateProvider(request.Provider);
     var created = await SendAsync<ProfileResponseDto>(
       HttpMethod.Post,
       "api/profiles",
@@ -444,12 +444,21 @@ public sealed class GroupChAItEngine :
         false,
         request.WorkingDirectory),
       cancellationToken).ConfigureAwait(false);
+    var profile = created.Profile;
+    if (request.Provider is not null || request.Model is not null)
+    {
+      var settings = await UpdateSettingsAsync(
+        profile.Id,
+        new AgentSettingsUpdate(request.Provider, request.Model, null, null),
+        cancellationToken).ConfigureAwait(false);
+      profile = profile with { Provider = settings.Provider, Model = settings.Model };
+    }
     if (request.Framing is not null)
     {
-      await SetAgentFramingAsync(created.Profile.Id, request.Framing, cancellationToken).ConfigureAwait(false);
+      await SetAgentFramingAsync(profile.Id, request.Framing, cancellationToken).ConfigureAwait(false);
     }
 
-    return ToLifecycleInfo(created.Profile, null, hostReady: true);
+    return ToLifecycleInfo(profile, null, hostReady: true);
   }
 
   public async Task<AgentLifecycleInfo> UpdateAgentAsync(
@@ -458,7 +467,7 @@ public sealed class GroupChAItEngine :
     CancellationToken cancellationToken = default)
   {
     ArgumentNullException.ThrowIfNull(request);
-    RejectModelFields(request.Provider, request.Model);
+    ValidateProvider(request.Provider);
     var current = (await GetStateAsync(cancellationToken).ConfigureAwait(false)).Profiles?
       .FirstOrDefault(profile => profile.Id == agentId)
       ?? throw new EngineException(EngineErrorKind.NotFound, "Agent was not found.", 404);
@@ -472,12 +481,25 @@ public sealed class GroupChAItEngine :
         current.AllowAllActions,
         request.WorkingDirectory ?? current.WorkingDirectory),
       cancellationToken).ConfigureAwait(false);
+    var profile = updated.Profile;
+    if (request.Provider is not null || request.Model is not null)
+    {
+      var settings = await UpdateSettingsAsync(
+        agentId,
+        new AgentSettingsUpdate(
+          request.Provider ?? profile.Provider,
+          request.Model ?? profile.Model,
+          profile.ReasoningEffort,
+          null),
+        cancellationToken).ConfigureAwait(false);
+      profile = profile with { Provider = settings.Provider, Model = settings.Model };
+    }
     if (request.Framing is not null)
     {
       await SetAgentFramingAsync(agentId, request.Framing, cancellationToken).ConfigureAwait(false);
     }
 
-    return ToLifecycleInfo(updated.Profile, null, hostReady: true);
+    return ToLifecycleInfo(profile, null, hostReady: true);
   }
 
   public Task DeleteAgentAsync(string agentId, CancellationToken cancellationToken = default) =>
@@ -631,11 +653,15 @@ public sealed class GroupChAItEngine :
     _ => AgentRuntimeState.Unknown
   };
 
-  private static void RejectModelFields(string? provider, string? model)
+  private static void ValidateProvider(string? provider)
   {
-    if (provider is not null || model is not null)
+    if (provider is not null &&
+        !provider.Equals("copilot", StringComparison.OrdinalIgnoreCase) &&
+        !provider.Equals("antigravity", StringComparison.OrdinalIgnoreCase))
     {
-      throw new ArgumentException("GroupChAIt does not expose provider/model lifecycle settings.");
+      throw new ArgumentException(
+        "GroupChAIt model provider must be 'copilot' or 'antigravity'.",
+        nameof(provider));
     }
   }
 
