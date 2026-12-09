@@ -1,0 +1,22 @@
+{
+  "name": "quixote-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cross-platform Electron desktop shell for Quixote",
+  "main": "src/main.js",
+  "scripts": {
+    "stage": "node scripts/stage-resources.mjs",
+    "start": "electron .",
+    "package": "node scripts/stage-resources.mjs && electron-forge package",
+    "make": "node scripts/stage-resources.mjs && electron-forge make",
+    "test:unit": "node --test tests/runner.test.mjs",
+    "test:smoke": "node tests/electron.smoke.mjs",
+    "test": "npm run test:unit && npm run test:smoke"
+  },
+  "devDependencies": {
+    "@electron-forge/cli": "^7.8.1",
+    "@electron-forge/maker-zip": "^7.8.1",
+    "electron": "^35.2.0",
+    "playwright-core": "^1.52.0"
+  }
+}

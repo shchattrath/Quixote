@@ -78,6 +78,8 @@ export default function App() {
   const [noteText, setNoteText] = useState("");
   const [framing, setFraming] = useState<Framing>(EMPTY.lead.framing);
   const [leadFraming, setLeadFraming] = useState<Framing>(EMPTY.lead.framing);
+  const [activePrompt, setActivePrompt] = useState<{ agent: Agent; prompt: PendingPrompt } | null>(null);
+  const promptTriggerRef = useRef<HTMLElement | null>(null);
   const leadDirty = useRef(false);
   const refreshRequestId = useRef(0);
   const optimisticAgents = useRef(new Map<string, Agent>());
@@ -247,12 +249,31 @@ export default function App() {
     setNoteText("");
   }
 
-  async function answerPrompt(agent: Agent, prompt: PendingPrompt) {
-    const answers = Object.fromEntries(prompt.questions.map((question) => {
-      const option = question.options?.[0]?.label;
-      return [question.id, [option ?? window.prompt(question.question) ?? ""]];
-    }));
-    await run(() => api.prompt(agent.id, prompt.requestId, answers));
+  function openPromptDialog(agent: Agent, prompt: PendingPrompt, trigger: HTMLElement | null) {
+    promptTriggerRef.current = trigger;
+    setActivePrompt({ agent, prompt });
+  }
+
+  function closePromptDialog() {
+    const trigger = promptTriggerRef.current;
+    promptTriggerRef.current = null;
+    setActivePrompt(null);
+    window.requestAnimationFrame(() => {
+      if (trigger?.isConnected) {
+        trigger.focus();
+      }
+    });
+  }
+
+  async function submitPromptAnswers(
+    agent: Agent,
+    prompt: PendingPrompt,
+    answers: Record<string, string[]>,
+  ) {
+    const failed = await run(() => api.prompt(agent.id, prompt.requestId, answers));
+    if (!failed) {
+      closePromptDialog();
+    }
   }
 
   const roomMessages = state.messages.slice(-200);
@@ -351,7 +372,7 @@ export default function App() {
                 hasCapability={hasCapability}
                 send={() => void sendMessage(chatAgent.id)}
                 clear={() => void run(() => api.clear(chatAgent.id))}
-                answerPrompt={answerPrompt}
+                answerPrompt={openPromptDialog}
                 run={run}
               />
             : tab === "room"
@@ -394,6 +415,15 @@ export default function App() {
                   : null}
         </div>
       </main>
+      {activePrompt && (
+        <PromptDialog
+          agent={activePrompt.agent}
+          prompt={activePrompt.prompt}
+          busy={busy}
+          onCancel={closePromptDialog}
+          onSubmit={(answers) => void submitPromptAnswers(activePrompt.agent, activePrompt.prompt, answers)}
+        />
+      )}
     </div>
   );
 }
@@ -615,7 +645,7 @@ function DirectChat(props: {
   hasCapability: (name: string) => boolean;
   send: () => void;
   clear: () => void;
-  answerPrompt: (agent: Agent, prompt: PendingPrompt) => Promise<void>;
+  answerPrompt: (agent: Agent, prompt: PendingPrompt, trigger: HTMLElement | null) => void;
   run: (action: () => Promise<unknown>) => Promise<string | null>;
 }) {
   const active = activeDeliveryFor(props.agent.id, props.messages, props.states);
@@ -632,9 +662,9 @@ function DirectChat(props: {
       {!props.messages.length && <div className="empty">Session ready. Say hello below.</div>}
       {props.messages.map((message) => <RoomMessage key={message.id} message={message} agents={[props.agent]} states={props.states} />)}
       {isDeliveryActive(active) && <TypingIndicator agent={props.agent} />}
-      {props.agent.pending.prompts.map((prompt) => <section className="perm-card" key={prompt.requestId}>
+      {props.agent.pending.prompts.map((prompt) => <section className="perm-card" data-testid={`prompt-card:${prompt.requestId}`} key={prompt.requestId}>
         <div className="perm-head"><span className="pill soft">Question</span><b>{prompt.requiresEngineUi ? "Additional action required" : prompt.questions.map((item) => item.question).join(" · ")}</b></div>
-        {!prompt.requiresEngineUi && <button className="btn primary" onClick={() => void props.answerPrompt(props.agent, prompt)}>Answer</button>}
+        {!prompt.requiresEngineUi && <button type="button" className="btn primary" onClick={(event) => props.answerPrompt(props.agent, prompt, event.currentTarget)}>Answer</button>}
       </section>)}
       {props.agent.pending.approvals.map((approval) => <section className="perm-card" key={approval.requestId}>
         <div className="perm-head"><span className="pill soft">Permission needed</span><b>{approval.kind ?? "Approval"}</b></div>
@@ -1218,4 +1248,122 @@ function TypingIndicator({ agent }: { agent: Agent }) {
 function accent(seed: string) {
   const colors = ["#6b7566", "#8d7865", "#9b624c", "#777f75", "#9a8c7b", "#6f7a7a"];
   return colors[Array.from(seed).reduce((sum, char) => sum + char.charCodeAt(0), 0) % colors.length] ?? colors[0]!;
+}
+
+function PromptDialog(props: {
+  agent: Agent;
+  prompt: PendingPrompt;
+  busy: boolean;
+  onCancel: () => void;
+  onSubmit: (answers: Record<string, string[]>) => void;
+}) {
+  const [values, setValues] = useState<Record<string, string>>(() =>
+    Object.fromEntries(props.prompt.questions.map((question) => [question.id, ""])),
+  );
+  const firstControlRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setValues(Object.fromEntries(props.prompt.questions.map((question) => [question.id, ""])));
+  }, [props.prompt.requestId]);
+
+  useEffect(() => {
+    firstControlRef.current?.focus();
+  }, [props.prompt.requestId]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        props.onCancel();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [props.onCancel]);
+
+  const canSubmit = props.prompt.questions.every((question) => {
+    const value = values[question.id] ?? "";
+    return question.options?.length ? value.length > 0 : value.trim().length > 0;
+  });
+
+  function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (!canSubmit || props.busy) return;
+    const answers = Object.fromEntries(
+      props.prompt.questions.map((question) => [question.id, [values[question.id] ?? ""]]),
+    );
+    props.onSubmit(answers);
+  }
+
+  return (
+    <div
+      className="prompt-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) props.onCancel();
+      }}
+    >
+      <div
+        className="prompt-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="prompt-dialog-title"
+        data-testid="prompt-dialog"
+      >
+        <div className="prompt-dialog-head">
+          <span className="pill soft">Question</span>
+          <h2 id="prompt-dialog-title">Answer @{props.agent.name}</h2>
+        </div>
+        <form className="prompt-dialog-form" onSubmit={handleSubmit}>
+          {props.prompt.questions.map((question, index) => {
+            const inputId = `prompt-question-${question.id}`;
+            const options = question.options ?? [];
+            return options.length > 0 ? (
+              <fieldset className="prompt-fieldset" key={question.id}>
+                <legend className="label">
+                  {question.header ? `${question.header}: ` : ""}{question.question}
+                </legend>
+                <div className="prompt-options">
+                  {options.map((option, optIndex) => (
+                    <label className="prompt-option" key={option.label}>
+                      <input
+                        ref={index === 0 && optIndex === 0 ? firstControlRef : undefined}
+                        type="radio"
+                        name={inputId}
+                        value={option.label}
+                        checked={values[question.id] === option.label}
+                        onChange={() => setValues((current) => ({ ...current, [question.id]: option.label }))}
+                      />
+                      <span>
+                        <strong>{option.label}</strong>
+                        {option.description && <span className="prompt-option-desc">{option.description}</span>}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            ) : (
+              <label className="field" htmlFor={inputId} key={question.id}>
+                <span className="label">
+                  {question.header ? `${question.header}: ` : ""}{question.question}
+                </span>
+                <input
+                  ref={index === 0 ? firstControlRef : undefined}
+                  id={inputId}
+                  className="input"
+                  type="text"
+                  value={values[question.id] ?? ""}
+                  onChange={(event) => setValues((current) => ({ ...current, [question.id]: event.target.value }))}
+                  placeholder="Type your answer…"
+                />
+              </label>
+            );
+          })}
+          <div className="row prompt-dialog-actions">
+            <button type="button" className="btn" onClick={props.onCancel}>Cancel</button>
+            <button type="submit" className="btn primary" disabled={props.busy || !canSubmit}>Submit answer</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
 }

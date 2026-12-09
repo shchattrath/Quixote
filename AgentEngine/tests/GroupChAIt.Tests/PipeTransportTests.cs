@@ -247,6 +247,75 @@ public sealed class PipeTransportTests
     Assert.DoesNotContain("1001", first, StringComparison.Ordinal);
   }
 
+  [Fact]
+  public void Current_user_pipe_name_is_stable_and_resolves_short_unix_endpoint()
+  {
+    var first = PipeNameProvider.GetCurrentUserName();
+    var second = PipeNameProvider.GetCurrentUserName();
+
+    Assert.Equal(first, second);
+    Assert.StartsWith("groupchait-v1-", first, StringComparison.Ordinal);
+
+    var resolved = PipeNameProvider.ResolveEndpoint(first);
+    if (!OperatingSystem.IsWindows())
+    {
+      Assert.True(Path.IsPathRooted(resolved));
+      Assert.True(System.Text.Encoding.UTF8.GetByteCount(resolved) < 100);
+      var dir = Path.GetDirectoryName(resolved)!;
+      Assert.Equal(
+        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
+        File.GetUnixFileMode(dir));
+
+      var longResolved = PipeNameProvider.ResolveEndpoint("groupchait-very-long-" + new string('a', 90));
+      Assert.True(System.Text.Encoding.UTF8.GetByteCount(longResolved) < 100);
+    }
+  }
+
+  [Fact]
+  public async Task Pipe_host_recovers_from_stale_unix_socket_file()
+  {
+    if (OperatingSystem.IsWindows())
+    {
+      return;
+    }
+
+    var pipeName = $"groupchait-stale-{Guid.NewGuid():N}";
+    var endpoint = PipeNameProvider.ResolveEndpoint(pipeName);
+    // Simulate a dead socket left behind by a crashed host (close FD without unlinking).
+    var listener = new System.Net.Sockets.Socket(
+      System.Net.Sockets.AddressFamily.Unix,
+      System.Net.Sockets.SocketType.Stream,
+      System.Net.Sockets.ProtocolType.Unspecified);
+    listener.Bind(new System.Net.Sockets.UnixDomainSocketEndPoint(endpoint));
+    listener.Listen(1);
+    _ = CloseFd((int)listener.SafeHandle.DangerousGetHandle());
+    listener.SafeHandle.SetHandleAsInvalid();
+    Assert.True(Path.Exists(endpoint));
+
+    var host = new GroupChAItPipeHost(
+      pipeName,
+      new TestHandshakeValidator(expectedToken: "expected-token"),
+      new DelegatePipeCommandHandler((_, command, _) =>
+        new PipeCommandResult(command.RequestId, true, null, null, null)));
+    using var stop = new CancellationTokenSource();
+    var hostTask = host.RunAsync(stop.Token);
+
+    await using var client = await GroupChAItPipeClient.ConnectAsync(
+      pipeName,
+      CreateHandshake("expected-token"),
+      CancellationToken.None);
+    var result = await client.SendAsync("probe", new { }, CancellationToken.None);
+
+    stop.Cancel();
+    await IgnoreCancellationAsync(hostTask);
+    await host.StopAsync(CancellationToken.None);
+
+    Assert.True(result.Succeeded);
+  }
+
+  [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "close")]
+  private static extern int CloseFd(int fd);
+
   private static BridgeHandshake CreateHandshake(string token)
   {
     return new BridgeHandshake(

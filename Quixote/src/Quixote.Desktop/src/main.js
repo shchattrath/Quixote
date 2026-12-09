@@ -1,0 +1,278 @@
+const { app, BrowserWindow, Menu, session, shell } = require("electron");
+const path = require("node:path");
+const {
+  RunnerSupervisor,
+  buildRuntimeEnvironment,
+  isAllowedExternalUrl,
+  resolveRuntimePaths,
+} = require("./runner");
+
+// Allow isolated smoke tests to scope userData so single-instance locking stays real per profile.
+const customUserData = process.env.QUIXOTE_ELECTRON_USER_DATA_DIR;
+if (customUserData) {
+  app.setPath("userData", path.resolve(customUserData));
+}
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+  process.exit(0);
+}
+
+let mainWindow = null;
+let supervisor = null;
+let allowedOrigin = null;
+let isQuitting = false;
+let shutdownComplete = false;
+
+function escapeHtml(text) {
+  return String(text)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function buildErrorDataUrl(title, message) {
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>${escapeHtml(title)}</title>
+<style>
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f3efe6; color: #2d2a25; display: grid; place-items: center; min-height: 100vh; padding: 24px; box-sizing: border-box; }
+  main { max-width: 560px; width: 100%; background: #fbf9f4; border: 1px solid #cfc6b5; border-radius: 10px; padding: 24px; box-shadow: 0 12px 28px rgba(70, 61, 48, 0.08); }
+  h1 { margin: 0 0 10px; font-size: 20px; color: #9a5147; }
+  p { margin: 0 0 12px; line-height: 1.5; color: #4f4a41; }
+  pre { margin: 0; padding: 12px; background: #f3efe6; border: 1px solid #ddd6c8; border-radius: 6px; white-space: pre-wrap; word-break: break-word; font-size: 12px; }
+</style>
+</head>
+<body>
+<main role="alert" data-testid="desktop-error">
+  <h1>${escapeHtml(title)}</h1>
+  <p>Quixote could not keep its local backend running. Close the app and relaunch once the issue is resolved.</p>
+  <pre>${escapeHtml(message)}</pre>
+</main>
+</body>
+</html>`;
+  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+}
+
+function showErrorScreen(title, message) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  void mainWindow.loadURL(buildErrorDataUrl(title, message));
+}
+
+function buildApplicationMenu() {
+  const isMac = process.platform === "darwin";
+  const template = [
+    ...(isMac
+      ? [{
+          label: app.name,
+          submenu: [
+            { role: "about" },
+            { type: "separator" },
+            { role: "hide" },
+            { role: "hideOthers" },
+            { role: "unhide" },
+            { type: "separator" },
+            { role: "quit" },
+          ],
+        }]
+      : []),
+    {
+      label: "Edit",
+      submenu: [
+        { role: "undo" },
+        { role: "redo" },
+        { type: "separator" },
+        { role: "cut" },
+        { role: "copy" },
+        { role: "paste" },
+        ...(isMac ? [{ role: "pasteAndMatchStyle" }] : []),
+        { role: "delete" },
+        { role: "selectAll" },
+      ],
+    },
+    {
+      label: "View",
+      submenu: [
+        { role: "reload" },
+        { role: "forceReload" },
+        { type: "separator" },
+        { role: "resetZoom" },
+        { role: "zoomIn" },
+        { role: "zoomOut" },
+        { type: "separator" },
+        { role: "togglefullscreen" },
+      ],
+    },
+    {
+      label: "Window",
+      submenu: [
+        { role: "minimize" },
+        ...(isMac ? [{ role: "zoom" }] : []),
+        { role: "close" },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function configureSecurityPolicies() {
+  session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
+    callback(false);
+  });
+
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    if (
+      !allowedOrigin ||
+      !details.url.startsWith(allowedOrigin) ||
+      (details.resourceType !== "mainFrame" && details.resourceType !== "subFrame")
+    ) {
+      callback({ cancel: false });
+      return;
+    }
+
+    const csp = [
+      "default-src 'self'",
+      "script-src 'self' 'sha256-+Cqndwm918d05kNVBzgX0yvxYXoDnDMMG/cYdpiU7gE='",
+      "style-src 'self' 'unsafe-inline'",
+      "font-src 'self'",
+      "img-src 'self' data: https: http:",
+      "connect-src 'self'",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "frame-ancestors 'none'",
+    ].join("; ");
+
+    callback({
+      responseHeaders: {
+        ...details.responseHeaders,
+        "Content-Security-Policy": [csp],
+      },
+    });
+  });
+}
+
+function createMainWindow() {
+  const win = new BrowserWindow({
+    width: 1280,
+    height: 840,
+    minWidth: 680,
+    minHeight: 520,
+    title: "Quixote",
+    backgroundColor: "#f3efe6",
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      devTools: !app.isPackaged,
+    },
+  });
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (isAllowedExternalUrl(url)) {
+      void shell.openExternal(url);
+    }
+    return { action: "deny" };
+  });
+
+  win.webContents.on("will-navigate", (event, targetUrl) => {
+    if (targetUrl.startsWith("data:text/html;")) {
+      return;
+    }
+    if (!allowedOrigin) {
+      event.preventDefault();
+      return;
+    }
+    try {
+      const parsed = new URL(targetUrl);
+      if (parsed.origin === allowedOrigin) {
+        return;
+      }
+      event.preventDefault();
+      if (isAllowedExternalUrl(targetUrl)) {
+        void shell.openExternal(targetUrl);
+      }
+    } catch {
+      event.preventDefault();
+    }
+  });
+
+  win.on("closed", () => {
+    mainWindow = null;
+  });
+
+  return win;
+}
+
+app.on("second-instance", () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) {
+    mainWindow.restore();
+  }
+  mainWindow.show();
+  mainWindow.focus();
+});
+
+// Preserve close-to-shutdown behavior on both Windows and macOS (no background/tray execution).
+app.on("window-all-closed", () => {
+  app.quit();
+});
+
+app.on("before-quit", (event) => {
+  if (shutdownComplete) return;
+  event.preventDefault();
+  if (isQuitting) return;
+  isQuitting = true;
+
+  const stop = supervisor ? supervisor.stop() : Promise.resolve();
+  void stop.finally(() => {
+    shutdownComplete = true;
+    app.quit();
+  });
+});
+
+async function boot() {
+  buildApplicationMenu();
+  configureSecurityPolicies();
+  mainWindow = createMainWindow();
+
+  const runtimePaths = resolveRuntimePaths({
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    desktopRoot: path.resolve(__dirname, ".."),
+  });
+
+  const extraArgs = [];
+  if (process.env.QUIXOTE_NO_EXTERNAL_INTEGRATIONS === "1") {
+    extraArgs.push("--no-external-integrations");
+  }
+
+  supervisor = new RunnerSupervisor({
+    ...runtimePaths,
+    env: buildRuntimeEnvironment(),
+    extraArgs,
+    onUnexpectedExit: (message) => {
+      showErrorScreen("Quixote backend stopped unexpectedly", message);
+    },
+  });
+
+  try {
+    const readyUrl = await supervisor.start();
+    allowedOrigin = new URL(readyUrl).origin;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      await mainWindow.loadURL(readyUrl);
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error("[Quixote.Desktop] Startup failed:", message);
+    showErrorScreen("Quixote failed to start", message);
+  }
+}
+
+void app.whenReady().then(boot);

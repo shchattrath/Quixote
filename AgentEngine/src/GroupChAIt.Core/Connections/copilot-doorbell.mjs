@@ -3,10 +3,26 @@ import os from "node:os";
 import path from "node:path";
 import { joinSession } from "@microsoft/copilot-sdk/extension";
 
-const localAppData =
-  process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
-const signalDir = path.join(localAppData, "GroupChAIt", "signals");
-const signalPath = path.join(signalDir, "room.json");
+function resolveSignalPath() {
+  if (process.env.GROUPCHAIT_SIGNAL_PATH) {
+    return path.resolve(process.env.GROUPCHAIT_SIGNAL_PATH);
+  }
+  const configuredDataDir =
+    process.env.QUIXOTE_AGENTENGINE_DATA_DIR || process.env.GROUPCHAIT_DATA_DIR;
+  if (configuredDataDir) {
+    return path.join(path.resolve(configuredDataDir), "signals", "room.json");
+  }
+  const baseDataDir =
+    process.platform === "darwin"
+      ? path.join(os.homedir(), "Library", "Application Support")
+      : process.platform === "win32"
+        ? process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local")
+        : process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
+  return path.join(baseDataDir, "GroupChAIt", "signals", "room.json");
+}
+
+const signalPath = resolveSignalPath();
+const signalDir = path.dirname(signalPath);
 
 let profileId = null;
 let profileName = "agent";

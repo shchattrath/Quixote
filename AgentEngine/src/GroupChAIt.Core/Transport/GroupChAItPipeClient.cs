@@ -21,7 +21,7 @@ public sealed class GroupChAItPipeClient : IAsyncDisposable
   {
     var stream = new NamedPipeClientStream(
       ".",
-      pipeName,
+      PipeNameProvider.ResolveEndpoint(pipeName),
       PipeDirection.InOut,
       PipeOptions.Asynchronous);
 

@@ -24,7 +24,9 @@ public sealed class AcpSessionManager(
   IProfileRepository profiles,
   CopilotConnectionConfigWriter configWriter,
   string? copilotPath = null,
-  IAcpSessionRunnerFactory? runnerFactory = null) : IAsyncDisposable, IAcpWakeTarget
+  IAcpSessionRunnerFactory? runnerFactory = null,
+  string? pipeName = null,
+  string? signalPath = null) : IAsyncDisposable, IAcpWakeTarget
 {
   public const int MaxPromptBytes = 16 * 1024;
   public const int MaxMessages = 200;
@@ -577,7 +579,9 @@ public sealed class AcpSessionManager(
       (request, token) => OnPermissionAsync(session, request, token),
       _ => OnClosed(session),
       model,
-      reasoningEffort));
+      reasoningEffort,
+      pipeName,
+      signalPath));
     session.Runner = runner;
     try
     {

@@ -53,6 +53,9 @@ public sealed class CopilotDoorbellExtensionInstallerTests
       Assert.Contains("@microsoft/copilot-sdk/extension", script, StringComparison.Ordinal);
       Assert.Contains("joinSession", script, StringComparison.Ordinal);
       Assert.Contains("session.send", script, StringComparison.Ordinal);
+      Assert.Contains("GROUPCHAIT_SIGNAL_PATH", script, StringComparison.Ordinal);
+      Assert.Contains("Library", script, StringComparison.Ordinal);
+      Assert.Contains("Application Support", script, StringComparison.Ordinal);
       Assert.DoesNotContain("GROUPCHAIT_PROFILE_TOKEN", script, StringComparison.Ordinal);
     }
     finally

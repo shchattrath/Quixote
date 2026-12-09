@@ -20,7 +20,15 @@
     <ProjectReference Include="..\..\src\Quixote.Engine\Quixote.Engine.csproj" />
     <ProjectReference Include="..\..\src\Quixote.Engines.GroupChAIt\Quixote.Engines.GroupChAIt.csproj" />
     <ProjectReference Include="..\..\src\Quixote.Host\Quixote.Host.csproj" />
+    <ProjectReference Include="..\..\src\Quixote.Runner\Quixote.Runner.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Quixote.ProductTesting\Quixote.ProductTesting.csproj" />
   </ItemGroup>
+
+  <Target Name="CopyQuixoteRunner" AfterTargets="Build">
+    <ItemGroup>
+      <QuixoteRunnerFiles Include="..\..\src\Quixote.Runner\bin\$(Configuration)\$(TargetFramework)\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(QuixoteRunnerFiles)" DestinationFolder="$(OutDir)runner\%(RecursiveDir)" SkipUnchangedFiles="true" />
+  </Target>
 
 </Project>

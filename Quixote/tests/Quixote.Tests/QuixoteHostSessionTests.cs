@@ -179,7 +179,15 @@ public sealed class QuixoteHostSessionTests
     {
       request.Headers.Host = "evil.example";
       using var response = await http.SendAsync(request);
-      Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+      if (OperatingSystem.IsWindows())
+      {
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+      }
+      else
+      {
+        // Managed HttpListener on Unix rejects non-matching Host headers before routing to HandleAsync.
+        Assert.Contains(response.StatusCode, new[] { HttpStatusCode.Forbidden, HttpStatusCode.NotFound });
+      }
     }
 
     using (var request = new HttpRequestMessage(HttpMethod.Get, "/api/state"))
@@ -377,11 +385,16 @@ public sealed class QuixoteHostSessionTests
   public void HostOptions_McpBridgePath_TargetsIsolatedMcpBridgeSubfolder()
   {
     var baseDir = Path.Combine(Path.GetTempPath(), "quixote-app-base");
-    var expectedDefault = Path.Combine(baseDir, "mcp-bridge", "GroupChAIt.McpBridge.exe");
-    var expectedAppBase = Path.Combine(AppContext.BaseDirectory, "mcp-bridge", "GroupChAIt.McpBridge.exe");
+    var expectedDefault = Path.Combine(baseDir, "mcp-bridge", QuixoteHostOptions.McpBridgeFileName);
+    var expectedAppBase = Path.Combine(AppContext.BaseDirectory, "mcp-bridge", QuixoteHostOptions.McpBridgeFileName);
 
     var defaultOptions = QuixoteHostOptions.CreateDefault(baseDir);
     Assert.Equal(expectedDefault, defaultOptions.McpBridgePath);
+    if (OperatingSystem.IsMacOS())
+    {
+      Assert.Contains(Path.Combine("Library", "Application Support", "Quixote"), defaultOptions.QuixoteDataDirectory);
+      Assert.Contains(Path.Combine("Library", "Application Support", "GroupChAIt"), defaultOptions.AgentEngineDataDirectory);
+    }
 
     var isolatedOptions = QuixoteHostOptions.CreateIsolated(requireWebUi: false);
     try
@@ -392,6 +405,23 @@ public sealed class QuixoteHostSessionTests
     {
       DeleteDirectoryIfExists(isolatedOptions.OwnedTempRoot!);
     }
+  }
+
+  [Fact]
+  public async Task SingleHostLock_RejectsSecondSessionOnSameDataDirectory()
+  {
+    var options = QuixoteHostOptions.CreateIsolated(requireWebUi: false);
+    await using var first = await QuixoteHostSession.StartAsync(options);
+
+    var secondOptions = options with
+    {
+      PipeName = options.PipeName + "-2",
+      OwnedTempRoot = null,
+      DeleteOwnedTempRootOnDispose = false
+    };
+    var error = await Assert.ThrowsAsync<QuixoteHostStartupException>(
+      () => QuixoteHostSession.StartAsync(secondOptions));
+    Assert.Contains("Another process already owns", error.Message, StringComparison.OrdinalIgnoreCase);
   }
 
   private static bool IsProcessRunning(int pid)
