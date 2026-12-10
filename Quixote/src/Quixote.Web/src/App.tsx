@@ -9,6 +9,32 @@ type Theme = "light" | "dark";
 const THEME_STORAGE_KEY = "quixote-theme";
 const LEAD_PROFILE_ID = "quixote-lead";
 
+const PROVIDER_MODELS: Record<string, readonly { value: string; label: string }[]> = {
+  copilot: [
+    { value: "", label: "Default model" },
+    { value: "claude-sonnet-4.5", label: "Claude Sonnet 4.5" },
+    { value: "claude-opus-4.5", label: "Claude Opus 4.5" },
+    { value: "gpt-5.2-codex", label: "GPT-5.2 Codex" },
+    { value: "gpt-5.1-codex-mini", label: "GPT-5.1 Codex Mini" },
+    { value: "gemini-2.5-pro", label: "Gemini 2.5 Pro" },
+  ],
+  antigravity: [
+    { value: "", label: "Default model" },
+    { value: "gemini-2.5-pro", label: "Gemini 2.5 Pro" },
+    { value: "gemini-2.5-flash", label: "Gemini 2.5 Flash" },
+    { value: "gemini-3-pro-preview", label: "Gemini 3 Pro (Preview)" },
+    { value: "gemini-3-flash-preview", label: "Gemini 3 Flash (Preview)" },
+  ],
+};
+
+function modelOptionsFor(provider: string, currentModel: string) {
+  const list = PROVIDER_MODELS[(provider || "copilot").toLowerCase()] ?? PROVIDER_MODELS.copilot;
+  if (currentModel && !list.some((item) => item.value === currentModel)) {
+    return [...list, { value: currentModel, label: currentModel }];
+  }
+  return list;
+}
+
 function readInitialTheme(): Theme {
   if (typeof window === "undefined") return "light";
   try {
@@ -902,12 +928,19 @@ function AgentsView(props: {
           {modelSettings && leadAgent && <div className="form-grid">
             <label className="field">
               <span className="label">Provider</span>
-              <select className="input" value={leadProvider || "copilot"} onChange={(event) => setLeadProvider(event.target.value)}>
+              <select className="input" value={leadProvider || "copilot"} onChange={(event) => { setLeadProvider(event.target.value); setLeadModel(""); }}>
                 <option value="copilot">Copilot CLI</option>
                 <option value="antigravity">Google Antigravity</option>
               </select>
             </label>
-            <label className="field"><span className="label">Model</span><input className="input" placeholder="Default model" value={leadModel} onChange={(event) => setLeadModel(event.target.value)} /></label>
+            <label className="field">
+              <span className="label">Model</span>
+              <select className="input" value={leadModel} onChange={(event) => setLeadModel(event.target.value)}>
+                {modelOptionsFor(leadProvider, leadModel).map((option) => (
+                  <option key={option.value || "__default__"} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </label>
           </div>}
           <div className="section-heading"><div><h3>Lead framing</h3><p>These instructions apply when Quixote coordinates the team.</p></div></div>
           <label className="field"><span className="label">System prompt</span><textarea className="input framing-system" rows={6} value={props.leadFraming.systemPrompt} onChange={(event) => { props.setLeadFraming({ ...props.leadFraming, systemPrompt: event.target.value }); props.leadDirty.current = true; }} /></label>
@@ -954,12 +987,19 @@ function AgentsView(props: {
             {modelSettings && <>
               <label className="field">
                 <span className="label">Provider</span>
-                <select className="input" value={provider || "copilot"} onChange={(event) => setProvider(event.target.value)}>
+                <select className="input" value={provider || "copilot"} onChange={(event) => { setProvider(event.target.value); setModel(""); }}>
                   <option value="copilot">Copilot CLI</option>
                   <option value="antigravity">Google Antigravity</option>
                 </select>
               </label>
-              <label className="field"><span className="label">Model</span><input className="input" placeholder="Default model" value={model} onChange={(event) => setModel(event.target.value)} /></label>
+              <label className="field">
+                <span className="label">Model</span>
+                <select className="input" value={model} onChange={(event) => setModel(event.target.value)}>
+                  {modelOptionsFor(provider, model).map((option) => (
+                    <option key={option.value || "__default__"} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+              </label>
             </>}
           </div>}
           {lifecycleError && <div className="banner error agent-lifecycle-error" id="agent-lifecycle-error" role="alert">{lifecycleError}</div>}
