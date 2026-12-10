@@ -97,6 +97,8 @@ public abstract class AcpSessionRunnerBase : IAcpSessionRunner
   protected abstract string DisplayName { get; }
   protected abstract string[] CandidateExecutableNames { get; }
   protected abstract string MissingExecutableMessage();
+  protected virtual string AuthenticationRequiredMessage(string message) =>
+    $"Failed to initialize {DisplayName} ACP: {message}";
   protected abstract void ConfigureArguments(ProcessStartInfo info);
 
   protected virtual JsonArray? BuildMcpServersForSession() => null;
@@ -182,6 +184,10 @@ public abstract class AcpSessionRunnerBase : IAcpSessionRunner
         .ConfigureAwait(false);
       await ApplySessionOptionsAsync(_client, _sessionId, cancellationToken)
         .ConfigureAwait(false);
+    }
+    catch (AcpRpcException error) when (error.Code == -32000)
+    {
+      throw new AcpSessionException(AuthenticationRequiredMessage(error.Message));
     }
     catch (Exception error) when (error is not OutOfMemoryException)
     {
@@ -386,6 +392,9 @@ public sealed class CopilotAcpSessionRunner(
     }
   }
 
+  protected override string AuthenticationRequiredMessage(string message) =>
+    "Antigravity CLI is not signed in. Run 'agy' or 'agy acp --login' in a terminal to sign in, then start the agent again.";
+
   protected override string MissingExecutableMessage() => OperatingSystem.IsWindows()
     ? "The copilot CLI was not found on PATH. Install GitHub Copilot CLI and sign in with 'copilot', then try again."
     : "The copilot CLI was not found on PATH or standard install directories (/opt/homebrew/bin, /usr/local/bin, ~/.local/bin). Install GitHub Copilot CLI and sign in with 'copilot', then try again.";
@@ -516,6 +525,9 @@ public sealed class AntigravityAcpSessionRunner(
       }
     }
   }
+
+  protected override string AuthenticationRequiredMessage(string message) =>
+    "Antigravity CLI is not signed in. Run 'agy' or 'agy acp --login' in a terminal to sign in, then start the agent again.";
 
   protected override string MissingExecutableMessage() => OperatingSystem.IsWindows()
     ? "The Antigravity CLI ('agy') was not found on PATH. Install Google Antigravity CLI and sign in with 'agy', then try again."
