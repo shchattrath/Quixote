@@ -928,7 +928,13 @@ function AgentsView(props: {
             </label>
             <label className="field"><span className="label">Working directory</span><input className="input mono" placeholder="Not required" value={workingDirectory} onChange={(event) => setWorkingDirectory(event.target.value)} /></label>
             {modelSettings && <>
-              <label className="field"><span className="label">Provider</span><input className="input" placeholder="Quixote default" value={provider} onChange={(event) => setProvider(event.target.value)} /></label>
+              <label className="field">
+                <span className="label">Provider</span>
+                <select className="input" value={provider || "copilot"} onChange={(event) => setProvider(event.target.value)}>
+                  <option value="copilot">Copilot CLI</option>
+                  <option value="antigravity">Google Antigravity</option>
+                </select>
+              </label>
               <label className="field"><span className="label">Model</span><input className="input" placeholder="Default model" value={model} onChange={(event) => setModel(event.target.value)} /></label>
             </>}
           </div>}

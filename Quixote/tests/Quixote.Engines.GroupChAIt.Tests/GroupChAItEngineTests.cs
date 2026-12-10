@@ -563,12 +563,12 @@ public sealed class GroupChAItEngineTests
   }
 
   [Fact]
-  public async Task LifecycleRejectsUnsupportedModelFields()
+  public async Task LifecycleRejectsUnsupportedProvider()
   {
     var error = await Assert.ThrowsAsync<ArgumentException>(() =>
-      CreateEngine().CreateAgentAsync(new AgentCreateRequest("Ada", model: "x")));
+      CreateEngine().CreateAgentAsync(new AgentCreateRequest("Ada", provider: "unknown")));
 
-    Assert.Contains("provider/model", error.Message);
+    Assert.Contains("antigravity", error.Message);
     Assert.Empty(_handler.Requests);
   }
 

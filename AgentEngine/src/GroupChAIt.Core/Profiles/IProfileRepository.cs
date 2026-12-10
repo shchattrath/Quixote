@@ -46,7 +46,8 @@ public interface IProfileRepository
     string profileId,
     string? model,
     string? reasoningEffort,
-    CancellationToken cancellationToken = default);
+    CancellationToken cancellationToken = default,
+    string? provider = null);
 
   Task<ProfileProposal> CreateProposalAsync(
     string kind,
