@@ -95,13 +95,82 @@ public abstract class AcpSessionRunnerBase : IAcpSessionRunner
   protected AcpSessionLaunch Launch { get; }
   protected string? ExecutablePath { get; }
   protected abstract string DisplayName { get; }
+  protected abstract string ClientKind { get; }
   protected abstract string[] CandidateExecutableNames { get; }
   protected abstract string MissingExecutableMessage();
   protected virtual string AuthenticationRequiredMessage(string message) =>
     $"Failed to initialize {DisplayName} ACP: {message}";
   protected abstract void ConfigureArguments(ProcessStartInfo info);
 
-  protected virtual JsonArray? BuildMcpServersForSession() => null;
+  public virtual JsonArray? BuildMcpServersForSession()
+  {
+    if (string.IsNullOrWhiteSpace(Launch.ConfigPath) || !File.Exists(Launch.ConfigPath))
+    {
+      return null;
+    }
+
+    var root = JsonNode.Parse(File.ReadAllText(Launch.ConfigPath))?.AsObject();
+    if (root?["mcpServers"] is not JsonObject servers)
+    {
+      return null;
+    }
+
+    var result = new JsonArray();
+    foreach (var (name, node) in servers)
+    {
+      if (node is not JsonObject entry)
+      {
+        continue;
+      }
+
+      var command = entry["command"]?.GetValue<string>();
+      if (string.IsNullOrWhiteSpace(command))
+      {
+        continue;
+      }
+
+      var args = new JsonArray();
+      if (entry["args"] is JsonArray sourceArgs)
+      {
+        foreach (var item in sourceArgs)
+        {
+          if (item is not null)
+          {
+            args.Add(item.GetValue<string>());
+          }
+        }
+      }
+
+      var env = new JsonArray();
+      if (entry["env"] is JsonObject sourceEnv)
+      {
+        foreach (var (key, value) in sourceEnv)
+        {
+          if (value is null)
+          {
+            continue;
+          }
+
+          var resolvedValue =
+            CopilotConnectionConfigWriter.IsBuiltInBridgeServer(name) &&
+            string.Equals(key, GroupChAItProtocol.ClientKindEnvironmentVariable, StringComparison.Ordinal)
+              ? ClientKind
+              : value.GetValue<string>();
+          env.Add(new JsonObject { ["name"] = key, ["value"] = resolvedValue });
+        }
+      }
+
+      result.Add(new JsonObject
+      {
+        ["name"] = name,
+        ["command"] = command,
+        ["args"] = args,
+        ["env"] = env
+      });
+    }
+
+    return result;
+  }
 
   protected virtual Task ApplySessionOptionsAsync(
     AcpClient client,
@@ -362,6 +431,7 @@ public sealed class CopilotAcpSessionRunner(
     : ["copilot"];
 
   protected override string DisplayName => "Copilot";
+  protected override string ClientKind => CopilotConnectionConfigWriter.ClientKind;
   protected override string[] CandidateExecutableNames => ExecutableNames;
 
   protected override void ConfigureArguments(ProcessStartInfo info)
@@ -404,13 +474,14 @@ public sealed class AntigravityAcpSessionRunner(
   AcpSessionLaunch launch,
   string? antigravityPath) : AcpSessionRunnerBase(launch, antigravityPath)
 {
-  public const string ClientKind = "antigravity-cli";
+  public const string AntigravityClientKind = "antigravity-cli";
 
   internal static string[] ExecutableNames => OperatingSystem.IsWindows()
     ? ["agy.exe", "agy.cmd", "agy.bat", "agy"]
     : ["agy"];
 
   protected override string DisplayName => "Antigravity";
+  protected override string ClientKind => AntigravityClientKind;
   protected override string[] CandidateExecutableNames => ExecutableNames;
 
   protected override void ConfigureArguments(ProcessStartInfo info)
@@ -420,76 +491,6 @@ public sealed class AntigravityAcpSessionRunner(
     {
       info.ArgumentList.Add("--dangerously-skip-permissions");
     }
-  }
-
-  protected override JsonArray? BuildMcpServersForSession()
-  {
-    if (string.IsNullOrWhiteSpace(Launch.ConfigPath) || !File.Exists(Launch.ConfigPath))
-    {
-      return null;
-    }
-
-    var root = JsonNode.Parse(File.ReadAllText(Launch.ConfigPath))?.AsObject();
-    if (root?["mcpServers"] is not JsonObject servers)
-    {
-      return null;
-    }
-
-    var result = new JsonArray();
-    foreach (var (name, node) in servers)
-    {
-      if (node is not JsonObject entry)
-      {
-        continue;
-      }
-
-      var command = entry["command"]?.GetValue<string>();
-      if (string.IsNullOrWhiteSpace(command))
-      {
-        continue;
-      }
-
-      var args = new JsonArray();
-      if (entry["args"] is JsonArray sourceArgs)
-      {
-        foreach (var item in sourceArgs)
-        {
-          if (item is not null)
-          {
-            args.Add(item.GetValue<string>());
-          }
-        }
-      }
-
-      var env = new JsonArray();
-      if (entry["env"] is JsonObject sourceEnv)
-      {
-        foreach (var (key, value) in sourceEnv)
-        {
-          if (value is null)
-          {
-            continue;
-          }
-
-          var resolvedValue =
-            CopilotConnectionConfigWriter.IsBuiltInBridgeServer(name) &&
-            string.Equals(key, GroupChAItProtocol.ClientKindEnvironmentVariable, StringComparison.Ordinal)
-              ? ClientKind
-              : value.GetValue<string>();
-          env.Add(new JsonObject { ["name"] = key, ["value"] = resolvedValue });
-        }
-      }
-
-      result.Add(new JsonObject
-      {
-        ["name"] = name,
-        ["command"] = command,
-        ["args"] = args,
-        ["env"] = env
-      });
-    }
-
-    return result;
   }
 
   protected override async Task ApplySessionOptionsAsync(

@@ -99,4 +99,36 @@ public sealed class AntigravityProviderTests : IDisposable
     await Assert.ThrowsAsync<ProfileValidationException>(() =>
       repo.SetModelSettingsAsync(created.Profile.Id, null, null, provider: "invalid-provider"));
   }
+
+  [Fact]
+  public async Task BothRunners_BuildAcpMcpServersWithTheirOwnClientKind()
+  {
+    var profileId = Guid.NewGuid().ToString("N");
+    var configWriter = new CopilotConnectionConfigWriter(_tempDir);
+    var config = await configWriter.WriteAsync(profileId, Path.Combine(_tempDir, "bridge"), "tok-123");
+    var factory = new CopilotAcpSessionRunnerFactory(configWriter);
+
+    AcpSessionLaunch MakeLaunch(string provider) => new(
+      ProfileId: profileId,
+      Cwd: _tempDir,
+      ConfigPath: config.ConfigPath,
+      PermissionMode: AgentPermissionMode.Manual,
+      MessageChunk: _ => { },
+      ToolCall: _ => { },
+      SessionEvent: _ => { },
+      PermissionRequested: (_, _) => Task.FromResult<string?>(null),
+      Closed: _ => { },
+      Provider: provider);
+
+    var copilot = (AcpSessionRunnerBase)factory.Create(MakeLaunch(AgentProviders.Copilot));
+    var antigravity = (AcpSessionRunnerBase)factory.Create(MakeLaunch(AgentProviders.Antigravity));
+
+    var copilotServers = copilot.BuildMcpServersForSession();
+    var agyServers = antigravity.BuildMcpServersForSession();
+
+    Assert.NotNull(copilotServers);
+    Assert.NotNull(agyServers);
+    Assert.Contains(CopilotConnectionConfigWriter.ClientKind, copilotServers!.ToJsonString());
+    Assert.Contains(AntigravityAcpSessionRunner.AntigravityClientKind, agyServers!.ToJsonString());
+  }
 }
