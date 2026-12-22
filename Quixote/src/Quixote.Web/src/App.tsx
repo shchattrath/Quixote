@@ -1158,18 +1158,47 @@ function RoomMessage({ message, agents, states }: { message: Message; agents: Ag
       ? [{ agent: agents.find((item) => item.id === receipt.recipientAgentId), answer: delivery.answer }]
       : [];
   });
+  const deliveryErrors = deliveries.filter(
+    (delivery): delivery is DeliveryState & { error: string } => "error" in delivery && Boolean(delivery.error),
+  );
   return <>
-    <article
-      className="bubble user"
-      data-testid={`message:user:${message.id}`}
-      data-message-id={message.id}
-      data-message-kind="user"
-      data-delivery-state={message.deliveries.map((receipt) => states.get(receipt.id)?.status ?? receipt.status).join(",")}
-      aria-label={`Message to ${message.agentId === "room" ? "the room" : agent?.name ?? message.agentId}`}
-    >
-      <div className="bubble-text">{message.text}</div>
-      <div className="bubble-time">You{message.agentId === "room" ? " · Everyone" : ""} · {time}</div>
-    </article>
+    <div className="user-message-group">
+      {deliveryErrors.map((delivery) => <div
+        className="delivery-error"
+        data-testid={`delivery-error:${delivery.id}`}
+        role="alert"
+        key={delivery.id}
+      >
+        <svg className="delivery-error-icon" viewBox="0 0 18 16" aria-hidden="true">
+          <path d="M8.13 1.15a1 1 0 0 1 1.74 0l7.35 13.06A1 1 0 0 1 16.35 15.7H1.65a1 1 0 0 1-.87-1.49L8.13 1.15Z" fill="var(--error-triangle)" />
+          <rect x="8.2" y="5.4" width="1.6" height="4.8" rx="0.8" fill="var(--canvas)" />
+          <circle cx="9" cy="12.3" r="0.95" fill="var(--canvas)" />
+        </svg>
+        <span className="delivery-error-text">
+          <span
+            className="delivery-error-client"
+            tabIndex={0}
+            title={delivery.error}
+            aria-label={`Client error details: ${delivery.error}`}
+          >
+            Client
+            <span className="delivery-error-tooltip" role="tooltip">{delivery.error}</span>
+          </span>{" "}
+          cannot connect
+        </span>
+      </div>)}
+      <article
+        className="bubble user"
+        data-testid={`message:user:${message.id}`}
+        data-message-id={message.id}
+        data-message-kind="user"
+        data-delivery-state={message.deliveries.map((receipt) => states.get(receipt.id)?.status ?? receipt.status).join(",")}
+        aria-label={`Message to ${message.agentId === "room" ? "the room" : agent?.name ?? message.agentId}`}
+      >
+        <div className="bubble-text">{message.text}</div>
+        <div className="bubble-time">You{message.agentId === "room" ? " · Everyone" : ""} · {time}</div>
+      </article>
+    </div>
     {replies.map((reply, index) => <article
       className="bubble agent room-message"
       key={`${message.id}-${index}`}
@@ -1188,9 +1217,6 @@ function RoomMessage({ message, agents, states }: { message: Message; agents: Ag
         <div className="bubble-time">{time}</div>
       </div>
     </article>)}
-    {deliveries.map((delivery) => "error" in delivery && delivery.error
-      ? <div className="banner error" data-testid={`delivery-error:${delivery.id}`} role="alert" key={delivery.id}>{delivery.error}</div>
-      : null)}
   </>;
 }
 

@@ -22,6 +22,7 @@
   --danger: #9a5147;
   --danger-soft: #f2dfda;
   --danger-line: #d8aea3;
+  --error-triangle: #d97c72;
   --warning: #a6814f;
   --warning-soft: #f1e7d3;
   --warning-line: #d8c59f;
@@ -71,6 +72,7 @@
   --danger: #d47b70;
   --danger-soft: #3b2421;
   --danger-line: #6d3c36;
+  --error-triangle: #e85d52;
   --warning: #d4a86e;
   --warning-soft: #362b1d;
   --warning-line: #644f34;
@@ -586,9 +588,70 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
   overflow-wrap: anywhere;
 }
 
+.user-message-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  align-self: flex-end;
+  gap: 5px;
+  max-width: min(560px, 78%);
+}
+
+.delivery-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.delivery-error-icon {
+  width: 15px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.delivery-error-client {
+  position: relative;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 2px;
+  cursor: help;
+}
+
+.delivery-error-tooltip {
+  position: absolute;
+  z-index: 30;
+  right: 0;
+  bottom: calc(100% + 6px);
+  width: max-content;
+  max-width: min(360px, 75vw);
+  padding: 6px 10px;
+  border: 1px solid var(--danger-line);
+  border-radius: 8px;
+  color: var(--ink);
+  background: var(--surface-strong);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(2px);
+  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+
+.delivery-error-client:hover .delivery-error-tooltip,
+.delivery-error-client:focus-visible .delivery-error-tooltip {
+  opacity: 1;
+  transform: translateY(0);
+}
+
 .bubble.user {
   width: fit-content;
-  max-width: min(560px, 78%);
+  max-width: 100%;
   align-self: flex-end;
   flex-direction: column;
   gap: 4px;
