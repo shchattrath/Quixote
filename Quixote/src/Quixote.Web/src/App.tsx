@@ -72,7 +72,11 @@ export default function App() {
   const [eventStreamLive, setEventStreamLive] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [draft, setDraft] = useState("");
+  const [drafts, setDrafts] = useState(new Map<string, { text: string }>());
+  const sends = useRef(new Set<string>());
+  const [sending, setSending] = useState(new Set<string>());
+  const approvalLocks = useRef(new Set<string>());
+  const [decisions, setDecisions] = useState(new Map<string, string>());
   const [notesOpen, setNotesOpen] = useState(false);
   const [noteKey, setNoteKey] = useState("");
   const [noteText, setNoteText] = useState("");
@@ -220,10 +224,52 @@ export default function App() {
     setProfileId(agent.id);
   }
 
+  const thread = chatAgent ? `direct:${chatAgent.id}` : "room";
+  const revision = drafts.get(thread);
+  const draft = revision?.text ?? "";
+  function setDraft(text: string) {
+    setDrafts(current => new Map(current).set(thread, { text }));
+  }
+
+  async function decide(agentId: string, requestId: string, accept: boolean) {
+    const key = approvalKey(agentId, requestId);
+    if (approvalLocks.current.has(key)) return;
+    approvalLocks.current.add(key);
+    setDecisions(current => new Map(current).set(key, accept ? "Allowing…" : "Denying…"));
+    try {
+      await api.approval(agentId, requestId, accept);
+      setDecisions(current => new Map(current).set(key, accept ? "Allowed" : "Denied"));
+      await refresh();
+    } catch (cause) {
+      approvalLocks.current.delete(key);
+      setDecisions(current => {
+        const next = new Map(current);
+        next.delete(key);
+        return next;
+      });
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }
+
+  useEffect(() => {
+    if (!state.isAvailable || !decisions.size) return;
+    const pending = new Set(state.agents.flatMap(agent =>
+      agent.pending.approvals.map(item => approvalKey(agent.id, item.requestId))));
+    const next = new Map(decisions);
+    for (const [key, status] of decisions) {
+      if (!pending.has(key) && (status === "Allowed" || status === "Denied")) {
+        approvalLocks.current.delete(key);
+        next.delete(key);
+      }
+    }
+    if (next.size !== decisions.size) setDecisions(next);
+  }, [state, decisions]);
+
   async function sendMessage(agentId?: string) {
     const text = draft.trim();
-    if (!text || !state.isAvailable) return;
-    setBusy(true);
+    if (!text || !state.isAvailable || busy || sends.current.has(thread)) return;
+    sends.current.add(thread);
+    setSending(new Set(sends.current));
     try {
       if (agentId) {
         if (!messageTargets.some((agent) => agent.id === agentId)) return;
@@ -233,12 +279,18 @@ export default function App() {
         if (!recipients.length) return;
         await api.roomSend(recipients, text);
       }
-      setDraft("");
+      setDrafts(current => {
+        if (current.get(thread) !== revision) return current;
+        const next = new Map(current);
+        next.delete(thread);
+        return next;
+      });
       await refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      setBusy(false);
+      sends.current.delete(thread);
+      setSending(new Set(sends.current));
     }
   }
 
@@ -367,12 +419,14 @@ export default function App() {
                 states={states}
                 draft={draft}
                 setDraft={setDraft}
-                busy={busy}
+                busy={busy || sending.has(thread)}
                 available={state.isAvailable}
                 hasCapability={hasCapability}
                 send={() => void sendMessage(chatAgent.id)}
                 clear={() => void run(() => api.clear(chatAgent.id))}
                 answerPrompt={openPromptDialog}
+                decisions={decisions}
+                decide={decide}
                 run={run}
               />
             : tab === "room"
@@ -382,7 +436,7 @@ export default function App() {
                   states={states}
                   draft={draft}
                   setDraft={setDraft}
-                  busy={busy}
+                  busy={busy || sending.has(thread)}
                   hasCapability={hasCapability}
                   notesOpen={notesOpen}
                   setNotesOpen={setNotesOpen}
@@ -581,6 +635,7 @@ function RoomMentionInput(props: {
       }}
       onClick={(event) => syncMention(event.currentTarget.value, event.currentTarget.selectionStart)}
       onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
         if (mention && suggestions.length > 0) {
           if (event.key === "ArrowDown") {
             event.preventDefault();
@@ -634,7 +689,13 @@ function RoomMentionInput(props: {
   </div>;
 }
 
+function approvalKey(agentId: string, requestId: string) {
+  return JSON.stringify([agentId, requestId]);
+}
+
 function DirectChat(props: {
+  decisions: Map<string, string>;
+  decide: (agentId: string, requestId: string, accept: boolean) => void;
   agent: Agent;
   messages: Message[];
   states: Map<string, DeliveryState>;
@@ -669,7 +730,15 @@ function DirectChat(props: {
       {props.agent.pending.approvals.map((approval) => <section className="perm-card" key={approval.requestId}>
         <div className="perm-head"><span className="pill soft">Permission needed</span><b>{approval.kind ?? "Approval"}</b></div>
         <pre className="code perm-detail">{approval.command ?? approval.reason ?? approval.permissionsJson ?? "Review requested"}</pre>
-        <div className="row wrap"><button className="btn primary" onClick={() => void props.run(() => api.approval(props.agent.id, approval.requestId, true))}>Allow</button><button className="btn" onClick={() => void props.run(() => api.approval(props.agent.id, approval.requestId, false))}>Deny</button></div>
+        <div className="row wrap">
+          {[true, false].map(accept => <button key={String(accept)}
+            className={accept ? "btn primary" : "btn"}
+            disabled={props.decisions.has(approvalKey(props.agent.id, approval.requestId))}
+            onClick={() => props.decide(props.agent.id, approval.requestId, accept)}>
+            {accept ? "Allow" : "Deny"}
+          </button>)}
+          <span role="status">{props.decisions.get(approvalKey(props.agent.id, approval.requestId))}</span>
+        </div>
       </section>)}
     </div>
     <footer className="composer">
@@ -711,6 +780,7 @@ function ChatComposerInput(props: {
     value={props.value}
     onChange={(event) => props.onChange(event.target.value)}
     onKeyDown={(event) => {
+      if (event.nativeEvent.isComposing) return;
       if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
         props.onSend();
@@ -744,6 +814,9 @@ function AgentsView(props: {
   const lifecycle = props.hasCapability("AgentLifecycle");
   const modelSettings = props.hasCapability("ModelSettings");
   const [creating, setCreating] = useState(false);
+  const [newFraming, setNewFraming] = useState<Framing>(EMPTY.lead.framing);
+  const framing = creating ? newFraming : props.framing;
+  const setFraming = creating ? setNewFraming : props.setFraming;
   const [name, setName] = useState("");
   const [workingDirectory, setWorkingDirectory] = useState("");
   const [provider, setProvider] = useState("");
@@ -765,7 +838,7 @@ function AgentsView(props: {
     workingDirectory: workingDirectory.trim() || null,
     provider: modelSettings ? provider.trim() || null : null,
     model: modelSettings ? model.trim() || null : null,
-    framing: props.framing,
+    framing: framing,
   });
 
   const saveLifecycle = async () => {
@@ -802,7 +875,7 @@ function AgentsView(props: {
           info = await api.updateAgent(selected.id, request());
         }
       if (info) {
-        props.onCreated(info, props.framing);
+        props.onCreated(info, framing);
         setCreating(false);
       }
       });
@@ -832,7 +905,7 @@ function AgentsView(props: {
           setWorkingDirectory("");
           setProvider("");
           setModel("");
-          props.setFraming({
+          setNewFraming({
             systemPrompt: "You are a focused worker agent coordinated by Quixote, the lead.",
             role: "worker",
             instructions: "Deliver concrete work, surface risks, and ask only when needed.",
@@ -934,14 +1007,14 @@ function AgentsView(props: {
           </div>}
           {lifecycleError && <div className="banner error agent-lifecycle-error" id="agent-lifecycle-error" role="alert">{lifecycleError}</div>}
           <div className="framing-divider"><span>Quixote prompt framing</span></div>
-          <label className="field"><span className="label">Role</span><input className="input" placeholder="worker" value={props.framing.role ?? ""} onChange={(event) => props.setFraming({ ...props.framing, role: event.target.value })} /></label>
-          <label className="field"><span className="label">System prompt</span><textarea className="input framing-system" rows={7} value={props.framing.systemPrompt} onChange={(event) => props.setFraming({ ...props.framing, systemPrompt: event.target.value })} /></label>
-          <label className="field"><span className="label">Instructions</span><textarea className="input" rows={5} value={props.framing.instructions ?? ""} onChange={(event) => props.setFraming({ ...props.framing, instructions: event.target.value })} /></label>
+          <label className="field"><span className="label">Role</span><input className="input" placeholder="worker" value={framing.role ?? ""} onChange={(event) => setFraming({ ...framing, role: event.target.value })} /></label>
+          <label className="field"><span className="label">System prompt</span><textarea className="input framing-system" rows={7} value={framing.systemPrompt} onChange={(event) => setFraming({ ...framing, systemPrompt: event.target.value })} /></label>
+          <label className="field"><span className="label">Instructions</span><textarea className="input" rows={5} value={framing.instructions ?? ""} onChange={(event) => setFraming({ ...framing, instructions: event.target.value })} /></label>
           <div className="agent-actions">
             <div className="row wrap">
               {lifecycle
-                ? <button className="btn primary" disabled={props.busy || submitting || !name.trim() || !props.framing.systemPrompt.trim()} onClick={() => void saveLifecycle()}>{submitting ? (creating ? "Creating…" : "Saving…") : (creating ? "Create agent" : "Save agent")}</button>
-                : selected && <button className="btn primary" disabled={props.busy || !props.framing.systemPrompt.trim()} onClick={() => void props.run(() => api.framing(selected.id, props.framing))}>Save framing</button>}
+                ? <button className="btn primary" disabled={props.busy || submitting || !name.trim() || !framing.systemPrompt.trim()} onClick={() => void saveLifecycle()}>{submitting ? (creating ? "Creating…" : "Saving…") : (creating ? "Create agent" : "Save agent")}</button>
+                : !creating && selected && <button className="btn primary" disabled={props.busy || !framing.systemPrompt.trim()} onClick={() => void props.run(() => api.framing(selected.id, props.framing))}>Save framing</button>}
               {!creating && selected && lifecycle && <><button className="btn" disabled={props.busy} onClick={start}>Start</button><button className="btn" disabled={props.busy} onClick={stop}>Stop</button></>}
               {!creating && selected && props.hasCapability("ClearContext") && <button className="btn" onClick={() => void props.run(() => api.clear(selected.id))}>Clear context</button>}
             </div>
