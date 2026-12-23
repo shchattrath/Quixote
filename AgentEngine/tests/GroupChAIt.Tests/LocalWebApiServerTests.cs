@@ -270,6 +270,20 @@ public sealed class LocalWebApiServerTests : IAsyncLifetime
   }
 
   [Fact]
+  public async Task AssistantIsProtectedAndExplicitDeliveryNeverBroadcasts()
+  {
+    var assistant = await _profiles.EnsureAssistantAsync(_root, CancellationToken.None);
+    var id = assistant!.Profile.Id;
+    await Assert.ThrowsAsync<ProfileValidationException>(() => _profiles.DeleteAsync(id));
+    var result = await PostJsonAsync(
+      "/api/room/send",
+      new { body = "hi @everyone", clientMessageId = "first", targetProfileIds = new[] { id } });
+    Assert.Equal([id], result.GetProperty("targetProfileIds").EnumerateArray().Select(item => item.GetString()));
+    Assert.False(result.GetProperty("isBroadcast").GetBoolean());
+    Assert.False(ReadSignal().GetProperty("isBroadcast").GetBoolean());
+  }
+
+  [Fact]
   public async Task SendParsesMentionsAndFlagsBroadcast()
   {
     var ada = await JoinAsync("Ada");

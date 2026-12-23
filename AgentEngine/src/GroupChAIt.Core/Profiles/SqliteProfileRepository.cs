@@ -171,6 +171,9 @@ public sealed partial class SqliteProfileRepository(string databasePath)
       CREATE UNIQUE INDEX IF NOT EXISTS ux_profiles_single_lead
       ON profiles(role)
       WHERE role = 'lead' AND deleted_at IS NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS ux_profiles_single_assistant
+      ON profiles(role)
+      WHERE role = 'assistant' AND deleted_at IS NULL;
       """,
       cancellationToken);
     await ExecuteAsync(
@@ -365,7 +368,7 @@ public sealed partial class SqliteProfileRepository(string databasePath)
   {
     await using var connection = await OpenAsync(cancellationToken);
     if (await ReadAsync(connection, profileId, cancellationToken) is
-        { Role: ProfileRoles.Lead })
+        { Role: ProfileRoles.Lead or ProfileRoles.Assistant })
     {
       throw new ProfileValidationException("The host agent cannot be deleted.");
     }
@@ -429,6 +432,28 @@ public sealed partial class SqliteProfileRepository(string databasePath)
     return await reader.ReadAsync(cancellationToken)
       ? ReadProfile(reader)
       : null;
+  }
+
+  public async Task<CreateProfileResult?> EnsureAssistantAsync(
+    string workspace,
+    CancellationToken cancellationToken)
+  {
+    var existing = await ListAsync(cancellationToken);
+    if (existing.Any(profile => profile.Role == ProfileRoles.Assistant))
+    {
+      return null;
+    }
+
+    var names = existing.Select(profile => profile.DisplayName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    var name = "Quixote";
+    for (var suffix = 2; names.Contains(name); suffix++)
+    {
+      name = $"Quixote-{suffix}";
+    }
+    return await CreateCoreAsync(
+      new ProfileInput(name, "#535D4F", "You are Quixote. Respond directly to the user.", WorkingDirectory: workspace),
+      ProfileRoles.Assistant,
+      cancellationToken);
   }
 
   public async Task<CreateProfileResult?> EnsureLeadProfileAsync(

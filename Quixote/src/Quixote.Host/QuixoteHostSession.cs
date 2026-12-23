@@ -116,6 +116,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
       var localHost = new LocalAppHost(new LocalAppHostOptions(
         engineBaseUrl,
+        agentEngine.AssistantId,
         options.QuixoteDataDirectory,
         options.WwwRootPath,
         options.RequireWebUi,

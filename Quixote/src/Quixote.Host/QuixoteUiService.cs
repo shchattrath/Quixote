@@ -12,6 +12,10 @@ internal sealed class QuixoteUiService
   private readonly RoomNotesService _notes;
   private readonly ConcurrentDictionary<string, MessageRecord> _messages = new();
   private readonly ConcurrentDictionary<string, DeliveryState> _deliveryStates = new();
+  private static readonly AgentFraming ChatFraming = new(
+    "You are Quixote. Help the user directly in this conversation.",
+    "Assistant",
+    "Handle the task yourself. Other agents are unavailable.");
   private const int MaxRetainedMessages = 200;
 
   public QuixoteUiService(
@@ -278,8 +282,7 @@ internal sealed class QuixoteUiService
   public async Task<MessageRecord> SendAsync(string agentId, string text, CancellationToken token)
   {
     var engine = _engine;
-    var framing = _framing.Get(engine.EngineId, agentId);
-    var receipt = await engine.SendMessageAsync(agentId, AgentMessage.Create(text, framing), token);
+    var receipt = await engine.SendMessageAsync(agentId, AgentMessage.Create(text, ChatFraming), token);
     var record = new MessageRecord(
       receipt.MessageId,
       engine.EngineId,
@@ -358,7 +361,8 @@ internal sealed class QuixoteUiService
       status.IsAvailable,
       status.Detail,
       new LeadFramingDto("Quixote", "Lead", "Owl", ToDto(lead)),
-      agents,
+      agents.Where(agent => agent.Role == "assistant")
+        .Select(agent => agent with { Name = "Quixote", Framing = ToDto(ChatFraming) }).ToArray(),
       _notes.List(),
       roomControl,
       _deliveryStates.Values.OrderBy(state => state.Id).ToList(),

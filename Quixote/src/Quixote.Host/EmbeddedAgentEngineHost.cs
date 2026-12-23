@@ -58,6 +58,7 @@ internal sealed class EmbeddedAgentEngineHost : IAsyncDisposable
 
   public ProfileConnectionRegistry Connections { get; } = new();
   public RoomEventNotifier RoomChanged { get; } = new();
+  public string AssistantId { get; private set; } = "";
   public string? BaseUrl { get; private set; }
   public string PipeName => _options.PipeName;
   public string DataDirectory => _options.DataDirectory;
@@ -99,6 +100,12 @@ internal sealed class EmbeddedAgentEngineHost : IAsyncDisposable
     await _profiles.InitializeAsync(cancellationToken).ConfigureAwait(false);
     var seededLead =
       await _profiles.EnsureLeadProfileAsync(cancellationToken).ConfigureAwait(false);
+    // The host lead cannot start an ACP session. Give Chat a separate, persistent identity.
+    var workspace = Path.Combine(_options.DataDirectory, "workspace");
+    Directory.CreateDirectory(workspace);
+    var assistant = await _profiles.EnsureAssistantAsync(workspace, cancellationToken);
+    AssistantId = assistant?.Profile.Id ?? (await _profiles.ListAsync(cancellationToken))
+      .Single(profile => profile.Role == ProfileRoles.Assistant).Id;
     await _rooms.InitializeAsync(cancellationToken).ConfigureAwait(false);
     _signals.ReconcileWithHead(
       await _rooms.GetHeadCursorAsync(cancellationToken).ConfigureAwait(false));
@@ -151,12 +158,13 @@ internal sealed class EmbeddedAgentEngineHost : IAsyncDisposable
     _mcpServers = new McpServerManager(
       Path.Combine(_options.DataDirectory, "mcp-servers.json"),
       configWriter);
-    if (seededLead is not null)
+    foreach (var seeded in new[] { seededLead, assistant })
     {
+      if (seeded is null) continue;
       await configWriter.WriteAsync(
-        seededLead.Profile.Id,
+        seeded.Profile.Id,
         _options.McpBridgePath,
-        seededLead.RawToken,
+        seeded.RawToken,
         cancellationToken,
         _options.PipeName,
         _signals.SignalPath).ConfigureAwait(false);

@@ -15,14 +15,14 @@ const BASE_STATE = {
   agents: [
     {
       id: "agent-coder",
-      name: "Coder",
-      role: "worker",
+      name: "Quixote",
+      role: "assistant",
       runtimeState: "Running",
       provider: null,
       model: null,
       workingDirectory: "/tmp/quixote",
       detail: null,
-      framing: { systemPrompt: "", role: "worker", instructions: "" },
+      framing: { systemPrompt: "", role: "assistant", instructions: "" },
       pending: {
         prompts: [
           {
@@ -88,12 +88,10 @@ test("prompt dialog supports keyboard submit, cancel without submitting, focus r
   });
 
   await page.goto("/");
-  await page.getByTestId("agent-row:agent-coder").click();
-
   const firstAnswerBtn = page.getByTestId("prompt-card:req-free-1").getByRole("button", { name: "Answer" });
   await firstAnswerBtn.click();
 
-  const dialog = page.getByRole("dialog", { name: "Answer @Coder" });
+  const dialog = page.getByRole("dialog", { name: "Answer Quixote" });
   await expect(dialog).toBeVisible();
   const branchInput = dialog.getByLabel("Git: Target branch name?");
   await expect(branchInput).toBeFocused();

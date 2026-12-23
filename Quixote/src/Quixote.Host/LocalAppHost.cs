@@ -10,6 +10,7 @@ namespace Quixote.Host;
 
 internal sealed record LocalAppHostOptions(
   string AgentEngineBaseUrl,
+  string AssistantId,
   string DataDirectory,
   string? WwwRootPath,
   bool RequireWebUi = true,
@@ -381,6 +382,10 @@ internal sealed class LocalAppHost : IAsyncDisposable
     else if (method == "POST" && path == "/api/messages")
     {
       var request = await ReadJsonAsync<SendMessageRequest>(context.Request, token).ConfigureAwait(false);
+      if (request.AgentId != _options.AssistantId)
+      {
+        throw new ArgumentException("Only Quixote can receive messages.");
+      }
       result = await _ui.SendAsync(request.AgentId, request.Text, token).ConfigureAwait(false);
     }
     else if (method == "GET" && path == "/api/room-control")

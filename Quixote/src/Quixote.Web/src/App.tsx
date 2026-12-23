@@ -1,14 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { MessageSquare, Moon, Plug, Sun, Users } from "lucide-react";
 import { api } from "./api";
-import type { Agent, AgentLifecycleInfo, AppState, DeliveryState, Framing, McpServer, McpServerConfig, Message, PendingPrompt } from "./types";
+import type { Agent, AppState, DeliveryState, McpServer, McpServerConfig, Message, PendingPrompt } from "./types";
 
-type Tab = "room" | "agents" | "mcp";
+type Tab = "chat" | "agents" | "mcp";
 type Theme = "light" | "dark";
 
 const THEME_STORAGE_KEY = "quixote-theme";
-const LEAD_PROFILE_ID = "quixote-lead";
-
 function readInitialTheme(): Theme {
   if (typeof window === "undefined") return "light";
   try {
@@ -22,24 +20,16 @@ function readInitialTheme(): Theme {
 }
 
 const TAB_LABELS: Record<Tab, string> = {
-  room: "Room",
+  chat: "Chat",
   agents: "Agents",
   mcp: "MCP Manager",
 };
 
 const TAB_ICONS: Record<Tab, typeof MessageSquare> = {
-  room: MessageSquare,
+  chat: MessageSquare,
   agents: Users,
   mcp: Plug,
 };
-
-function statusDotClass(status: string | undefined): string {
-  const s = (status || "").toLowerCase();
-  if (s === "ready" || s === "online" || s === "connected" || s === "active" || s === "running") return "ok";
-  if (s === "working" || s === "busy" || s === "queued" || s === "thinking" || s === "starting") return "warn";
-  if (s === "error" || s === "failed" || s === "disconnected" || s === "offline" || s === "stopped") return "danger";
-  return "idle";
-}
 
 const EMPTY: AppState = {
   engineId: "groupchait",
@@ -57,7 +47,7 @@ const EMPTY: AppState = {
 
 export default function App() {
   const [state, setState] = useState(EMPTY);
-  const [tab, setTab] = useState<Tab>("room");
+  const [tab, setTab] = useState<Tab>("chat");
   const [theme, setTheme] = useState<Theme>(readInitialTheme);
   const [hasStoredTheme, setHasStoredTheme] = useState<boolean>(() => {
     try {
@@ -67,8 +57,6 @@ export default function App() {
       return false;
     }
   });
-  const [chatId, setChatId] = useState("");
-  const [profileId, setProfileId] = useState("");
   const [eventStreamLive, setEventStreamLive] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -77,17 +65,11 @@ export default function App() {
   const [sending, setSending] = useState(new Set<string>());
   const approvalLocks = useRef(new Set<string>());
   const [decisions, setDecisions] = useState(new Map<string, string>());
-  const [framing, setFraming] = useState<Framing>(EMPTY.lead.framing);
-  const [leadFraming, setLeadFraming] = useState<Framing>(EMPTY.lead.framing);
   const [activePrompt, setActivePrompt] = useState<{ agent: Agent; prompt: PendingPrompt } | null>(null);
   const promptTriggerRef = useRef<HTMLElement | null>(null);
-  const leadDirty = useRef(false);
   const refreshRequestId = useRef(0);
-  const optimisticAgents = useRef(new Map<string, Agent>());
-
-  const selected = state.agents.find((agent) => agent.id === profileId) ?? state.agents[0];
-  const messageTargets = state.agents.filter(isMessageTarget);
-  const chatAgent = messageTargets.find((agent) => agent.id === chatId);
+  const chatAgent = state.agents.find(agent => agent.role === "assistant");
+  const chatId = chatAgent?.id ?? "";
   const hasCapability = (name: string) => state.capabilityNames.includes(name);
   const states = useMemo(
     () => new Map(state.deliveryStates.map((delivery) => [delivery.id, delivery])),
@@ -99,24 +81,7 @@ export default function App() {
     try {
       const next = await api.state();
       if (requestId !== refreshRequestId.current) return;
-      const roster = [...next.agents];
-      for (const [id, agent] of optimisticAgents.current) {
-        if (roster.some((item) => item.id === id)) {
-          optimisticAgents.current.delete(id);
-        } else {
-          roster.push(agent);
-        }
-      }
-      setState({ ...next, agents: roster });
-      if (!leadDirty.current) setLeadFraming(next.lead.framing);
-      setChatId((current) =>
-        current && next.agents.some((agent) => agent.id === current) ? current : "");
-      setProfileId((current) =>
-        current === LEAD_PROFILE_ID
-          ? current
-          : current && roster.some((agent) => agent.id === current)
-          ? current
-          : LEAD_PROFILE_ID);
+      setState(next);
       setError("");
     } catch (cause) {
       if (requestId !== refreshRequestId.current) return;
@@ -178,10 +143,6 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [eventStreamLive]);
 
-  useEffect(() => {
-    if (selected) setFraming(selected.framing);
-  }, [selected?.id]);
-
   async function run(action: () => Promise<unknown>): Promise<string | null> {
     setError("");
     setBusy(true);
@@ -196,29 +157,6 @@ export default function App() {
     } finally {
       setBusy(false);
     }
-  }
-
-  function revealCreatedAgent(info: AgentLifecycleInfo, framing: Framing) {
-    const agent: Agent = {
-      id: info.id,
-      name: info.name,
-      pending: { prompts: [], approvals: [], handoffs: [] },
-      framing,
-      runtimeState: info.runtimeState,
-      workingDirectory: info.workingDirectory,
-      provider: info.provider,
-      model: info.model,
-      role: info.role,
-      detail: info.detail,
-    };
-    optimisticAgents.current.set(agent.id, agent);
-    setState((current) => ({
-      ...current,
-      agents: current.agents.some((item) => item.id === agent.id)
-        ? current.agents
-        : [...current.agents, agent],
-    }));
-    setProfileId(agent.id);
   }
 
   const revision = drafts.get(chatId);
@@ -321,7 +259,6 @@ export default function App() {
         <div className="brand">
           <div>
             <div className="brand-title">Quixote</div>
-            <div className="brand-sub">{state.lead.role || "Lead"}</div>
           </div>
           <button
             type="button"
@@ -338,16 +275,16 @@ export default function App() {
           </button>
         </div>
         <div className="tabs" role="tablist" aria-label="Workspace views">
-          {(["room", "agents", "mcp"] as Tab[]).map((item) => {
+          {(["chat", "agents", "mcp"] as Tab[]).map((item) => {
             const Icon = TAB_ICONS[item];
-            const isActive = tab === item && !chatId;
+            const isActive = tab === item;
             return (
               <button
                 key={item}
                 role="tab"
                 aria-selected={isActive}
                 className={`tab ${isActive ? "active" : ""}`}
-                onClick={() => { setTab(item); setChatId(""); }}
+                onClick={() => setTab(item)}
               >
                 <Icon className="tab-icon" size={16} strokeWidth={1.75} aria-hidden="true" />
                 <span>{TAB_LABELS[item]}</span>
@@ -355,31 +292,6 @@ export default function App() {
             );
           })}
         </div>
-        <details className="direct" open>
-          <summary className="rail-title">Direct Chat</summary>
-          {messageTargets.length === 0
-            ? <div className="rail-empty">No agents connected</div>
-            : messageTargets.map((agent) => (
-              <button
-                className={`nav-item ${chatId === agent.id ? "active" : ""}`}
-                data-testid={`agent-row:${agent.id}`}
-                style={{ "--accent": accent(agent.id) } as CSSProperties}
-                key={agent.id}
-                aria-label={`Open chat with ${agent.name}, ${agent.runtimeState || "Idle"}`}
-                onClick={() => { setChatId(agent.id); setProfileId(agent.id); setTab("room"); }}
-              >
-                <Avatar agent={agent} size={22} />
-                <span className="ellipsis grow">{agent.name}</span>
-                {pendingCount(agent) > 0 && <span className="perm-badge">!{pendingCount(agent)}</span>}
-                <i
-                  className={`status-dot ${statusDotClass(agent.runtimeState ?? undefined)}`}
-                  data-testid={`agent-status:${agent.id}`}
-                  title={agent.runtimeState || "Idle"}
-                  aria-label={`${agent.name}: ${agent.runtimeState || "Idle"}`}
-                />
-              </button>
-            ))}
-        </details>
         <div className="engine-control">
           <span className="field-micro">Connection</span>
           <span className={`live ${state.isAvailable ? "on" : ""}`} data-testid="engine-status" data-state={state.isAvailable ? "available" : "unavailable"}>
@@ -392,8 +304,8 @@ export default function App() {
 
       <main className="view-col">
         {error && <div className="global-error" data-testid="global-error" role="alert">{error}<button onClick={() => setError("")}>Dismiss</button></div>}
-        <div className="view" key={chatId || tab}>
-          {chatId && chatAgent
+        <div className="view" key={tab}>
+          {tab === "chat" && chatAgent
             ? <DirectChat
                 agent={chatAgent}
                 messages={chatMessages}
@@ -410,29 +322,12 @@ export default function App() {
                 decide={decide}
                 run={run}
               />
-            : tab === "room"
-              ? <p className="room-placeholder">
-                  Multi-agent group chats are currently a work in progress.{" "}
-                  In the meantime, you can speak directly with your workers in the “Direct Chat” sidebar dropdown.
-                </p>
-              : tab === "agents"
-                ? <AgentsView
-                    state={state}
-                    selectedId={profileId || LEAD_PROFILE_ID}
-                    onSelect={setProfileId}
-                    onCreated={revealCreatedAgent}
-                    framing={framing}
-                    setFraming={setFraming}
-                    leadFraming={leadFraming}
-                    setLeadFraming={setLeadFraming}
-                    leadDirty={leadDirty}
-                    busy={busy}
-                    hasCapability={hasCapability}
-                    run={run}
-                  />
-                : tab === "mcp"
-                  ? <McpManager state={state} hasCapability={hasCapability} run={run} />
-                  : null}
+            : tab === "agents"
+              ? <p className="room-placeholder">Multi-agent group chats are currently a work in progress.</p>
+              : tab === "mcp"
+                ? <McpManager state={state} hasCapability={hasCapability} run={run} />
+                : <p className="room-placeholder" role="status">{state.error || state.isAvailable || error
+                    ? "Quixote is unavailable." : "Connecting to Quixote…"}</p>}
         </div>
       </main>
       {activePrompt && (
@@ -471,7 +366,7 @@ function DirectChat(props: {
   const active = activeDeliveryFor(props.agent.id, props.messages, props.states);
   return <div className="agent-chat" style={{ "--accent": accent(props.agent.id) } as CSSProperties}>
     <header className="topbar chat-head">
-      <div className="row chat-id"><Avatar agent={props.agent} size={38} /><div><h1>@{props.agent.name}</h1><StatusPill agent={props.agent} available={props.available} hasLifecycle={props.hasCapability("AgentLifecycle")} /></div></div>
+      <h1>Chat</h1>
       <div className="row">
         {active && props.hasCapability("RoomControl") && <button className="btn" onClick={() => void props.run(() => api.cancelTurn(props.agent.id, active.id))}>Cancel turn</button>}
         {props.hasCapability("ClearContext") && <button className="btn danger" onClick={props.clear}>Clear context</button>}
@@ -479,7 +374,7 @@ function DirectChat(props: {
     </header>
     {!props.available && <div className="engine-notice" role="status"><b>Quixote offline.</b> Reconnect to continue this conversation.</div>}
     <div className="chat-thread" data-testid={`agent-chat:${props.agent.id}`}>
-      {!props.messages.length && <div className="empty">Session ready. Say hello below.</div>}
+      {!props.messages.length && <div className="empty">How can I help?</div>}
       {props.messages.map((message) => <ChatMessage key={message.id} message={message} agents={[props.agent]} states={props.states} />)}
       {isDeliveryActive(active) && <TypingIndicator agent={props.agent} />}
       {props.agent.pending.prompts.map((prompt) => <section className="perm-card" data-testid={`prompt-card:${prompt.requestId}`} key={prompt.requestId}>
@@ -506,7 +401,7 @@ function DirectChat(props: {
         value={props.draft}
         onChange={props.setDraft}
         onSend={props.send}
-        placeholder={`Message @${props.agent.name}…`}
+        placeholder={`Message ${props.agent.name}…`}
       />
       <button className="btn primary" disabled={props.busy || !props.draft.trim() || !props.available} onClick={props.send}>Send</button>
     </footer>
@@ -549,247 +444,12 @@ function ChatComposerInput(props: {
   />;
 }
 
-function AgentsView(props: {
-  state: AppState;
-  selectedId: string;
-  onSelect: (id: string) => void;
-  onCreated: (info: AgentLifecycleInfo, framing: Framing) => void;
-  framing: Framing;
-  setFraming: (value: Framing) => void;
-  leadFraming: Framing;
-  setLeadFraming: (value: Framing) => void;
-  leadDirty: React.MutableRefObject<boolean>;
-  busy: boolean;
-  hasCapability: (name: string) => boolean;
-  run: (action: () => Promise<unknown>) => Promise<string | null>;
-}) {
-  const ordinaryAgents = props.state.agents.filter(
-    (agent) => agent.role?.toLowerCase() !== "lead",
-  );
-  const selectedLead = props.selectedId === LEAD_PROFILE_ID;
-  const selected = selectedLead
-    ? undefined
-    : ordinaryAgents.find((agent) => agent.id === props.selectedId) ?? ordinaryAgents[0];
-  const lifecycle = props.hasCapability("AgentLifecycle");
-  const modelSettings = props.hasCapability("ModelSettings");
-  const [creating, setCreating] = useState(false);
-  const [newFraming, setNewFraming] = useState<Framing>(EMPTY.lead.framing);
-  const framing = creating ? newFraming : props.framing;
-  const setFraming = creating ? setNewFraming : props.setFraming;
-  const [name, setName] = useState("");
-  const [workingDirectory, setWorkingDirectory] = useState("");
-  const [provider, setProvider] = useState("");
-  const [model, setModel] = useState("");
-  const [lifecycleError, setLifecycleError] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const submissionInFlight = useRef(false);
-
-  useEffect(() => {
-    if (creating) return;
-    setName(selected?.name ?? "");
-    setWorkingDirectory(selected?.workingDirectory ?? "");
-    setProvider(selected?.provider ?? "");
-    setModel(selected?.model ?? "");
-  }, [selected?.id, creating]);
-
-  const request = () => ({
-    name: name.trim(),
-    workingDirectory: workingDirectory.trim() || null,
-    provider: modelSettings ? provider.trim() || null : null,
-    model: modelSettings ? model.trim() || null : null,
-    framing: framing,
-  });
-
-  const saveLifecycle = async () => {
-    if (submissionInFlight.current) return;
-    submissionInFlight.current = true;
-    setSubmitting(true);
-    setLifecycleError("");
-    const knownAgentIds = new Set(props.state.agents.map((agent) => agent.id));
-    const requestedName = name.trim();
-    try {
-      const error = await props.run(async () => {
-        let info: AgentLifecycleInfo | null = null;
-        if (creating) {
-          try {
-            info = await api.createAgent(request());
-          } catch (cause) {
-            const refreshed = await api.state();
-            const reconciled = refreshed.agents.find((agent) =>
-              agent.name.localeCompare(requestedName, undefined, { sensitivity: "base" }) === 0 &&
-              !knownAgentIds.has(agent.id));
-            if (!reconciled) throw cause;
-            info = {
-              id: reconciled.id,
-              name: reconciled.name,
-              runtimeState: reconciled.runtimeState ?? "Stopped",
-              workingDirectory: reconciled.workingDirectory,
-              provider: reconciled.provider,
-              model: reconciled.model,
-              role: reconciled.role,
-              detail: reconciled.detail,
-            };
-          }
-        } else if (selected) {
-          info = await api.updateAgent(selected.id, request());
-        }
-      if (info) {
-        props.onCreated(info, framing);
-        setCreating(false);
-      }
-      });
-      if (error) setLifecycleError(error);
-    } finally {
-      submissionInFlight.current = false;
-      setSubmitting(false);
-    }
-  };
-
-  const start = () => selected && void props.run(() =>
-    api.startAgent(selected.id, workingDirectory.trim() || undefined));
-  const stop = () => selected && void props.run(() => api.stopAgent(selected.id));
-  const remove = () => {
-    if (selected && window.confirm(`Delete @${selected.name}?`)) {
-      void props.run(() => api.deleteAgent(selected.id));
-    }
-  };
-
-  return <div className="agents">
-    <aside className="agents-roster">
-      <div className="agents-roster-head">
-        <div><span className="label">Profiles</span><h2>{ordinaryAgents.length + 1} agents</h2></div>
-        {lifecycle && <button className="btn small" onClick={() => {
-          setCreating(true);
-          setName("");
-          setWorkingDirectory("");
-          setProvider("");
-          setModel("");
-          setNewFraming({
-            systemPrompt: "You are a focused worker agent coordinated by Quixote, the lead.",
-            role: "worker",
-            instructions: "Deliver concrete work, surface risks, and ask only when needed.",
-          });
-        }}>+ New</button>}
-      </div>
-      <div className="agent-list">
-        <button
-          className={`agent-list-item ${!creating && selectedLead ? "active" : ""}`}
-          onClick={() => { setCreating(false); props.onSelect(LEAD_PROFILE_ID); }}
-        >
-          <Avatar size={38} />
-          <span className="agent-list-copy">
-            <b>{props.state.lead.name || "Quixote"}</b>
-            <span className="agent-role-pill">Lead</span>
-          </span>
-          <span className={`pill ${props.state.isAvailable ? "soft" : "status offline"}`}>
-            {props.state.isAvailable ? "Connected" : "Offline"}
-          </span>
-        </button>
-        {ordinaryAgents.map((agent) => <button
-          className={`agent-list-item ${!creating && selected?.id === agent.id ? "active" : ""}`}
-          style={{ "--accent": accent(agent.id) } as CSSProperties}
-          key={agent.id}
-          onClick={() => { setCreating(false); props.onSelect(agent.id); }}
-        >
-          <Avatar agent={agent} size={38} />
-          <span className="agent-list-copy">
-            <b>{agent.name}</b>
-            <span className="agent-role-pill">{agent.role || props.state.lead.role}</span>
-          </span>
-          <StatusPill agent={agent} available={props.state.isAvailable} hasLifecycle={lifecycle} />
-        </button>)}
-        {!ordinaryAgents.length && <div className="agent-list-empty">No worker agents yet. Create one when you need it.</div>}
-      </div>
-      <div className="agent-engine-note">
-        <span className={`live ${props.state.isAvailable ? "on" : ""}`}><i className="dot" />{props.state.isAvailable ? "Quixote connected" : "Quixote offline"}</span>
-        <span>Agent availability is shown here as soon as it changes.</span>
-      </div>
-    </aside>
-    <section className="agents-workspace">
-      <header className="agents-heading">
-        <div>
-          <h1>{selectedLead && !creating ? "Lead agent" : "Agents"}</h1>
-          <p>{selectedLead && !creating ? "Quixote-owned coordination and prompt framing." : "Profiles, runtime, and Quixote-owned prompt framing."}</p>
-        </div>
-        {!creating && selected && <StatusPill agent={selected} available={props.state.isAvailable} hasLifecycle={lifecycle} />}
-      </header>
-      {selectedLead && !creating && <section className="card agent-profile-card lead-framing-card" data-testid="lead-framing-editor">
-        <header className="agent-profile-head">
-          <Avatar size={52} />
-          <div className="grow">
-            <span className="label">Selected profile</span>
-            <h2>{props.state.lead.name || "Quixote"}</h2>
-            <p>Lead agent · Coordinates the team and owns Quixote prompt framing.</p>
-          </div>
-        </header>
-        <div className="agent-form-section">
-          <div className="section-heading"><div><h3>Lead framing</h3><p>These instructions apply when Quixote coordinates the team.</p></div></div>
-          <label className="field"><span className="label">System prompt</span><textarea className="input framing-system" rows={6} value={props.leadFraming.systemPrompt} onChange={(event) => { props.setLeadFraming({ ...props.leadFraming, systemPrompt: event.target.value }); props.leadDirty.current = true; }} /></label>
-          <label className="field"><span className="label">Instructions</span><textarea className="input" rows={4} value={props.leadFraming.instructions ?? ""} onChange={(event) => { props.setLeadFraming({ ...props.leadFraming, instructions: event.target.value }); props.leadDirty.current = true; }} /></label>
-          <button className="btn primary" disabled={props.busy || !props.leadFraming.systemPrompt.trim()} onClick={() => void props.run(async () => { props.setLeadFraming(await api.leadFraming(props.leadFraming)); props.leadDirty.current = false; })}>Save lead framing</button>
-        </div>
-      </section>}
-      {!creating && !selectedLead && !selected && <div className="card agent-empty">Select an agent or create a new one.</div>}
-      {(creating || (!selectedLead && selected)) && <article className="card agent-profile-card" data-testid="agent-framing-editor">
-        <header className="agent-profile-head">
-          <Avatar agent={creating ? undefined : selected} size={52} />
-          <div className="grow">
-            <span className="label">{creating ? "New profile" : "Selected profile"}</span>
-            <h2>{creating ? "Create agent" : selected?.name}</h2>
-            <p>{creating ? "Add this agent to your team. You can refine its instructions anytime." : selected?.detail || "No description yet."}</p>
-          </div>
-        </header>
-        {!creating && selected && <div className="agent-metadata">
-          <div><span>Role</span><b>{selected.role || "Not set"}</b></div>
-          <div><span>Runtime</span><b>{selected.runtimeState || "Unknown"}</b></div>
-          <div><span>Provider / model</span><b>{[selected.provider, selected.model].filter(Boolean).join(" · ") || "Managed by Quixote"}</b></div>
-          <div><span>Working directory</span><b className="mono breakable">{selected.workingDirectory || "Not set"}</b></div>
-        </div>}
-        <div className="agent-form-section">
-          <div className="section-heading"><div><h3>{creating ? "Agent profile" : "Profile & runtime"}</h3><p>Changes apply to future agent runs.</p></div></div>
-          {lifecycle && <div className="lifecycle-grid">
-            <label className="field">
-              <span className="label">Name</span>
-              <input
-                className="input"
-                value={name}
-                aria-invalid={Boolean(lifecycleError)}
-                aria-describedby={lifecycleError ? "agent-lifecycle-error" : undefined}
-                onChange={(event) => { setName(event.target.value); setLifecycleError(""); }}
-              />
-            </label>
-            <label className="field"><span className="label">Working directory</span><input className="input mono" placeholder="Not required" value={workingDirectory} onChange={(event) => setWorkingDirectory(event.target.value)} /></label>
-            {modelSettings && <>
-              <label className="field"><span className="label">Provider</span><input className="input" placeholder="Quixote default" value={provider} onChange={(event) => setProvider(event.target.value)} /></label>
-              <label className="field"><span className="label">Model</span><input className="input" placeholder="Default model" value={model} onChange={(event) => setModel(event.target.value)} /></label>
-            </>}
-          </div>}
-          {lifecycleError && <div className="banner error agent-lifecycle-error" id="agent-lifecycle-error" role="alert">{lifecycleError}</div>}
-          <div className="framing-divider"><span>Quixote prompt framing</span></div>
-          <label className="field"><span className="label">Role</span><input className="input" placeholder="worker" value={framing.role ?? ""} onChange={(event) => setFraming({ ...framing, role: event.target.value })} /></label>
-          <label className="field"><span className="label">System prompt</span><textarea className="input framing-system" rows={7} value={framing.systemPrompt} onChange={(event) => setFraming({ ...framing, systemPrompt: event.target.value })} /></label>
-          <label className="field"><span className="label">Instructions</span><textarea className="input" rows={5} value={framing.instructions ?? ""} onChange={(event) => setFraming({ ...framing, instructions: event.target.value })} /></label>
-          <div className="agent-actions">
-            <div className="row wrap">
-              {lifecycle
-                ? <button className="btn primary" disabled={props.busy || submitting || !name.trim() || !framing.systemPrompt.trim()} onClick={() => void saveLifecycle()}>{submitting ? (creating ? "Creating…" : "Saving…") : (creating ? "Create agent" : "Save agent")}</button>
-                : !creating && selected && <button className="btn primary" disabled={props.busy || !framing.systemPrompt.trim()} onClick={() => void props.run(() => api.framing(selected.id, props.framing))}>Save framing</button>}
-              {!creating && selected && lifecycle && <><button className="btn" disabled={props.busy} onClick={start}>Start</button><button className="btn" disabled={props.busy} onClick={stop}>Stop</button></>}
-              {!creating && selected && props.hasCapability("ClearContext") && <button className="btn" onClick={() => void props.run(() => api.clear(selected.id))}>Clear context</button>}
-            </div>
-            {!creating && selected && lifecycle && <button className="btn danger" disabled={props.busy} onClick={remove}>Delete</button>}
-          </div>
-        </div>
-      </article>}
-    </section>
-  </div>;
-}
-
 function McpManager(props: {
   state: AppState;
   hasCapability: (name: string) => boolean;
   run: (action: () => Promise<unknown>) => Promise<string | null>;
 }) {
+  const assistant = props.state.agents.find(agent => agent.role === "assistant");
   const supported = props.hasCapability("McpManagement");
   const [servers, setServers] = useState<McpServer[]>([]);
   const [loading, setLoading] = useState(false);
@@ -852,7 +512,7 @@ function McpManager(props: {
 
   return <div className="marketplace enter">
     <header className="topbar mcp-topbar">
-      <div><h1>MCP Manager</h1><div className="muted small">Configure local tools and agent assignments without exposing credentials.</div></div>
+      <div><h1>MCP Manager</h1><div className="muted small">Manage the tools available to Quixote.</div></div>
       <div className="mcp-toolbar">
         <input
           className="input marketplace-search"
@@ -883,7 +543,7 @@ function McpManager(props: {
               <McpLogo server={server} size={52} />
               <div className="grow">
                 <h2>{server.name}</h2>
-                <div className="muted small">{server.transport.toUpperCase()} · {server.agentIds.length} assigned</div>
+                <div className="muted small">{server.transport.toUpperCase()}</div>
               </div>
               <McpStatusPill server={server} />
             </div>
@@ -901,7 +561,8 @@ function McpManager(props: {
               }}>{server.enabled ? "Disable" : "Enable"}</button>
               <button className="btn small danger" onClick={() => remove(server)}>Remove</button>
             </div>
-            <div className="mcp-agents muted small">{server.agentIds.length ? `Agents: ${server.agentIds.map((id) => props.state.agents.find((agent) => agent.id === id)?.name ?? id).join(", ")}` : "Not assigned"}</div>
+            <div className="mcp-agents muted small">{!assistant ? "Assignment unavailable"
+              : server.agentIds.includes(assistant.id) ? "Assigned to Quixote" : "Not assigned to Quixote"}</div>
             {server.lastTestResult && <p className="muted small">{server.lastTestResult}</p>}
           </article>)}
         </div>
@@ -935,19 +596,15 @@ function McpManager(props: {
             </label>
           )}
           <label className="check"><input type="checkbox" checked={editing.enabled} onChange={(event) => setEditing({ ...editing, enabled: event.target.checked })} /> Enabled</label>
-          <span className="label">Assign agents</span>
-          <div className="row wrap mcp-assignments">
-            {props.state.agents.map((agent) => <button
-              className={`pill action ${editing.agentIds.includes(agent.id) ? "on" : ""}`}
-              key={agent.id}
-              onClick={() => setEditing({
+          {assistant && <label className="check">
+            <input type="checkbox" checked={editing.agentIds.includes(assistant.id)}
+              onChange={event => setEditing({
                 ...editing,
-                agentIds: editing.agentIds.includes(agent.id)
-                  ? editing.agentIds.filter((id) => id !== agent.id)
-                  : [...editing.agentIds, agent.id],
-              })}
-            >@{agent.name}</button>)}
-          </div>
+                agentIds: event.target.checked
+                  ? [...editing.agentIds, assistant.id]
+                  : editing.agentIds.filter(id => id !== assistant.id),
+              })} /> Assign to Quixote
+          </label>}
           <p className="muted small">Do not enter tokens, keys, passwords, headers, or environment secrets here. Use the provider&apos;s secure setup flow for credentials.</p>
           <div className="row wrap"><button className="btn primary" disabled={!editing.name.trim() || !editing.endpoint.trim()} onClick={save}>{editing.id ? "Save" : "Add server"}</button><button className="btn" onClick={() => setEditing(null)}>Cancel</button></div>
       </aside>}
@@ -966,7 +623,7 @@ function McpLogo({ server, size }: { server: McpServer; size: number }) {
       ? "GH"
       : server.name.toLowerCase().includes("postgres")
         ? "PG"
-        : server.name.slice(0, 2).toUpperCase() || "MC";
+        : server.name.slice(0, 1).toUpperCase() || "MC";
   return <span className={`mcp-logo fallback ${mark.toLowerCase()}`} style={{ width: size, height: size }}>{mark}</span>;
 }
 
@@ -1028,30 +685,11 @@ function ChatMessage({ message, agents, states }: { message: Message; agents: Ag
 
 function Avatar({ agent, size }: { agent?: Agent; size: number }) {
   const name = agent?.name ?? "Q";
-  return <span className="avatar" style={{ "--accent": accent(agent?.id ?? "quixote"), width: size, height: size } as CSSProperties}>{name.slice(0, 2).toUpperCase()}</span>;
-}
-function isMessageTarget(agent: Agent): boolean {
-  return agent.role?.toLowerCase() !== "lead";
-}
-function StatusPill({ agent, available, hasLifecycle = true }: { agent: Agent; available: boolean; hasLifecycle?: boolean }) {
-  const status = agentStatus(agent, available, hasLifecycle);
-  return <span className={`pill status ${status}`} data-testid={`agent-status-pill:${agent.id}`}><i className="dot" />{status}</span>;
+  return <span className="avatar" style={{ "--accent": accent(agent?.id ?? "quixote"), width: size, height: size } as CSSProperties}>{name.slice(0, 1).toUpperCase()}</span>;
 }
 function McpStatusPill({ server }: { server: McpServer }) {
   const state = server.connectionState?.toLowerCase() || (server.enabled ? "configured" : "disabled");
   return <span className={`pill status ${state === "disabled" ? "offline" : state === "configured" ? "ready" : "idle"}`}><i className="dot" />{state}</span>;
-}
-function agentStatus(agent: Agent, available = true, hasLifecycle = true): "ready" | "working" | "idle" | "offline" {
-  if (!available) return "offline";
-  if (!agent.runtimeState) return hasLifecycle ? "offline" : "ready";
-  const state = agent.runtimeState.toLowerCase();
-  if (["ready", "online", "connected", "active", "running"].includes(state)) return "ready";
-  if (["working", "busy", "queued", "thinking", "starting"].includes(state)) return "working";
-  if (["failed", "error", "disconnected", "offline", "stopped", "unknown"].includes(state)) return "offline";
-  return "idle";
-}
-function pendingCount(agent: Agent) {
-  return agent.pending.prompts.length + agent.pending.approvals.length + agent.pending.handoffs.length;
 }
 function activeDeliveryFor(agentId: string, messages: Message[], states: Map<string, DeliveryState>) {
   for (const message of [...messages].reverse().filter((item) =>
@@ -1143,7 +781,7 @@ function PromptDialog(props: {
       >
         <div className="prompt-dialog-head">
           <span className="pill soft">Question</span>
-          <h2 id="prompt-dialog-title">Answer @{props.agent.name}</h2>
+          <h2 id="prompt-dialog-title">Answer {props.agent.name}</h2>
         </div>
         <form className="prompt-dialog-form" onSubmit={handleSubmit}>
           {props.prompt.questions.map((question, index) => {
