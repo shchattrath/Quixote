@@ -10,6 +10,19 @@ namespace Quixote.Tests;
 public sealed class LocalAppHostRegressionTests
 {
   [Fact]
+  public async Task RoomBroadcastEndpoint_IsUnavailable()
+  {
+    await using var session = await QuixoteHostSession.StartAsync(
+      QuixoteHostOptions.CreateIsolated(requireWebUi: false));
+    using var http = new HttpClient { BaseAddress = new Uri(session.WebUiUrl) };
+    using var response = await http.PostAsJsonAsync(
+      "/api/room/messages",
+      new { agentIds = new[] { "coder", "writer" }, text = "broadcast" });
+
+    Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+  }
+
+  [Fact]
   public async Task EventStream_ForwardsLastEventId_AndCancelsCleanly()
   {
     await using var session = await QuixoteHostSession.StartAsync(
@@ -74,21 +87,20 @@ public sealed class LocalAppHostRegressionTests
     var agentId = agent
       .GetProperty("id")
       .GetString()!;
-    var leadFraming = initialState.RootElement
-      .GetProperty("lead")
+    var workerFraming = agent
       .GetProperty("framing");
     replay.SetWakePrompt(string.Join(
       "\n",
-      leadFraming.GetProperty("systemPrompt").GetString(),
-      $"Role: {leadFraming.GetProperty("role").GetString()}",
-      $"Instructions: {leadFraming.GetProperty("instructions").GetString()}",
+      workerFraming.GetProperty("systemPrompt").GetString(),
+      $"Role: {workerFraming.GetProperty("role").GetString()}",
+      $"Instructions: {workerFraming.GetProperty("instructions").GetString()}",
       RoomWakeCoordinator.WakePrompt));
 
     for (var index = 0; index < 201; index++)
     {
       using var send = await http.PostAsJsonAsync(
-        "/api/room/messages",
-        new { agentIds = new[] { agentId }, text = $"message-{index}" });
+        "/api/messages",
+        new { agentId, text = $"message-{index}" });
       Assert.True(
         send.IsSuccessStatusCode,
         await send.Content.ReadAsStringAsync());

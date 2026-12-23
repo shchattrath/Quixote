@@ -292,33 +292,6 @@ internal sealed class QuixoteUiService
     return record;
   }
 
-  public async Task<MessageRecord> SendRoomAsync(
-    IReadOnlyCollection<string> agentIds,
-    string text,
-    CancellationToken token)
-  {
-    var recipients = agentIds.Distinct(StringComparer.Ordinal).ToArray();
-    if (recipients.Length == 0)
-    {
-      throw new ArgumentException("At least one recipient is required.", nameof(agentIds));
-    }
-    var room = RequireCapability<IRoomControlEngine>(EngineCapabilities.RoomControl);
-    var receipt = await room.SendRoomMessageAsync(
-      recipients,
-      AgentMessage.Create(text, _framing.Lead),
-      token);
-    var record = new MessageRecord(
-      receipt.MessageId,
-      _engine.EngineId,
-      "room",
-      text,
-      DateTimeOffset.UtcNow,
-      receipt.Deliveries);
-    _messages[record.Id] = record;
-    TrimMessages();
-    return record;
-  }
-
   public Task SetNoteAsync(string key, string content, CancellationToken token) =>
     _notes.SetAsync(key, content, token);
 

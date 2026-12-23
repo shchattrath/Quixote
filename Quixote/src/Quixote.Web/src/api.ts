@@ -37,8 +37,6 @@ export const api = {
   state: () => call<AppState>("GET", "/api/state"),
   send: (agentId: string, text: string) =>
     call<Message>("POST", "/api/messages", { agentId, text }),
-  roomSend: (agentIds: string[], text: string) =>
-    call<Message>("POST", "/api/room/messages", { agentIds, text }),
   delivery: (agentId: string, deliveryId: string) =>
     call<DeliveryState>("GET", `/api/deliveries/${enc(agentId)}/${enc(deliveryId)}`),
   framing: (agentId: string, framing: Framing) =>
@@ -47,12 +45,6 @@ export const api = {
     call<Framing>("PUT", "/api/framing/lead", framing),
   updateSettings: (agentId: string, settings: AgentSettingsUpdate) =>
     call<unknown>("PUT", `/api/settings/${enc(agentId)}`, settings),
-  setNote: (key: string, content: string) =>
-    call("POST", "/api/notes", { key, content }),
-  deleteNote: (key: string) =>
-    call("DELETE", `/api/notes/${enc(key)}`),
-  setRoomPaused: (paused: boolean) =>
-    call("PUT", "/api/room-control", { paused }),
   cancelTurn: (agentId: string, deliveryId?: string) =>
     call("POST", `/api/turns/${enc(agentId)}/cancel`, { deliveryId }),
   createAgent: (request: AgentLifecycleRequest) =>
