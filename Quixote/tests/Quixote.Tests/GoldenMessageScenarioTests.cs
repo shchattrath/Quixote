@@ -51,37 +51,21 @@ public sealed class GoldenMessageScenarioTests
         Timeout = definition.Timeout
       };
 
-      var workerFraming = new
-      {
-        systemPrompt = "You are Quixote, the deterministic test worker.",
-        role = "worker",
-        instructions = "Complete the replay exactly once."
-      };
-      var framingPrompt = string.Join(
-        "\n",
-        workerFraming.systemPrompt,
-        $"Role: {workerFraming.role}",
-        $"Instructions: {workerFraming.instructions}");
-      replay.SetWakePrompt($"{framingPrompt}\n\n{RoomWakeCoordinator.WakePrompt}");
-
-      using var created = await http.PostAsJsonAsync(
-        "/api/agents",
-        new
-        {
-          name = "ReplayWorker",
-          workingDirectory = root,
-          provider = (string?)null,
-          model = (string?)null,
-          framing = workerFraming,
-        });
-      Assert.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
       using var initialState = JsonDocument.Parse(
         await http.GetStringAsync("/api/state"));
       var agent = initialState.RootElement
         .GetProperty("agents")
         .EnumerateArray()
-        .Single(item => item.GetProperty("role").GetString() == "worker");
+        .Single(item => item.GetProperty("role").GetString() == "assistant");
       var agentId = agent.GetProperty("id").GetString()!;
+      Assert.Equal("Quixote", agent.GetProperty("name").GetString());
+      var framing = agent.GetProperty("framing");
+      replay.SetWakePrompt(string.Join(
+        "\n",
+        framing.GetProperty("systemPrompt").GetString(),
+        $"Role: {framing.GetProperty("role").GetString()}",
+        $"Instructions: {framing.GetProperty("instructions").GetString()}",
+        "\n" + RoomWakeCoordinator.WakePrompt));
       actualCapabilities = ParseCapabilities(
         initialState.RootElement.GetProperty("capabilityNames"));
       var run = new ProductScenarioRun(definition, actualCapabilities, report);

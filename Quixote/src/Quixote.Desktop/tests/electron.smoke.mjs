@@ -83,11 +83,13 @@ async function runSmoke() {
     assert.equal(hasNodeGlobals.hasRequire, false);
     assert.equal(hasNodeGlobals.hasProcess, false);
 
-    // Verify existing UI parity in real Electron renderer: theme toggle, tabs, and real Room note round-trip.
+    // Verify existing UI parity in real Electron renderer: theme, single chat and Agents placeholder.
     await win.getByTestId("theme-toggle").click();
     await win.getByRole("tab", { name: "Agents" }).click();
+    await win.getByText("Multi-agent group chats are currently a work in progress.").waitFor();
     await win.getByRole("tab", { name: "MCP Manager" }).click();
-    await win.getByRole("tab", { name: "Room" }).click();
+    await win.getByRole("tab", { name: "Chat" }).click();
+    await win.getByLabel("Message Quixote").waitFor();
 
     // Verify safe navigation blocks untrusted external origins inside the app window.
     await win.evaluate(() => {
@@ -112,16 +114,16 @@ async function runSmoke() {
         const res = await origFetch(input, init);
         if (url.endsWith("/api/state") && res.ok) {
           const json = await res.json();
-          json.agents.push({
+          json.agents = [{
             id: "smoke-agent",
-            name: "SmokeBot",
-            role: "worker",
+            name: "Quixote",
+            role: "assistant",
             runtimeState: "Running",
             provider: null,
             model: null,
             workingDirectory: "/tmp",
             detail: null,
-            framing: { systemPrompt: "", role: "worker", instructions: "" },
+            framing: { systemPrompt: "", role: "assistant", instructions: "" },
             pending: {
               prompts: [
                 {
@@ -133,7 +135,7 @@ async function runSmoke() {
               approvals: [],
               handoffs: [],
             },
-          });
+          }];
           return new Response(JSON.stringify(json), {
             status: 200,
             headers: { "Content-Type": "application/json" },
@@ -143,10 +145,9 @@ async function runSmoke() {
       };
     });
     await win.reload();
-    await win.getByTestId("agent-row:smoke-agent").click();
     const answerBtn = win.getByTestId("prompt-card:smoke-req-1").getByRole("button", { name: "Answer" });
     await answerBtn.click();
-    const dialog = win.getByRole("dialog", { name: "Answer @SmokeBot" });
+    const dialog = win.getByRole("dialog", { name: "Answer Quixote" });
     await dialog.waitFor({ state: "visible", timeout: 5_000 });
     await dialog.getByLabel("Smoke answer?").fill("electron-ok");
     await win.keyboard.press("Enter");

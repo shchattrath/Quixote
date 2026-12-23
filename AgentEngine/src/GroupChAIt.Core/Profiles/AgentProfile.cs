@@ -3,6 +3,7 @@ namespace GroupChAIt.Core.Profiles;
 public static class ProfileRoles
 {
   public const string Lead = "lead";
+  public const string Assistant = "assistant";
   public const string Worker = "worker";
 }
 

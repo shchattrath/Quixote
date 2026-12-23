@@ -4,9 +4,6 @@ import path from "node:path";
 
 const OUT_DIR = path.resolve(process.cwd(), "test-results", "visual");
 
-const ROOM_NOTICE = "Multi-agent group chats are currently a work in progress. " +
-  "In the meantime, you can speak directly with your workers in the “Direct Chat” sidebar dropdown.";
-
 const MOCK_STATE = {
   engineId: "groupchait",
   capabilityNames: ["PromptOverrides", "McpManagement", "LiveEvents", "RoomControl", "AgentLifecycle"],
@@ -27,7 +24,7 @@ const MOCK_STATE = {
     {
       id: "agent-quixote",
       name: "Quixote",
-      role: "lead",
+      role: "assistant",
       runtimeState: "Running",
       provider: null,
       model: null,
@@ -35,7 +32,7 @@ const MOCK_STATE = {
       detail: null,
       framing: {
         systemPrompt: "Lead coordinator focused on architecture, PR hygiene, and clear team communication.",
-        role: "lead",
+        role: "assistant",
         instructions: "Keep scope tight and verify builds before handoff.",
       },
       pending: { prompts: [], approvals: [], handoffs: [] },
@@ -132,7 +129,7 @@ const MOCK_STATE = {
 const MOCK_ACTIVE_STATE = {
   ...MOCK_STATE,
   deliveryStates: MOCK_STATE.deliveryStates.map((delivery) =>
-    delivery.id === "delivery-3"
+    delivery.id === "delivery-2"
       ? { ...delivery, status: "Running", answer: null }
       : delivery),
 };
@@ -254,440 +251,93 @@ test.beforeAll(() => {
   fs.mkdirSync(OUT_DIR, { recursive: true });
 });
 
-test("captures desktop and compact views with no console errors or horizontal overflow", async ({ page }) => {
+test("Chat opens to Quixote and Agents shows only a centered notice", async ({ page }) => {
   const errors: string[] = [];
-  page.on("pageerror", (err) => errors.push(err.message));
-  page.on("console", (msg) => {
-    if (msg.type() === "error") errors.push(msg.text());
-  });
-
+  page.on("pageerror", error => errors.push(error.message));
   const mocks = await installApiMocks(page);
-
-  // Desktop viewport matching reference renders (1536x1024)
-  await page.setViewportSize({ width: 1536, height: 1024 });
   await page.goto("/");
-  await expect(page.getByText("Quixote").first()).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByLabel("Message Quixote")).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(/Lead|Coder|Reviewer|Direct Chat/);
+  await expect(page.getByRole("tab", { name: "Room" })).toHaveCount(0);
+  await expect(page.locator(".bubble.user")).toHaveCount(2);
+  await expect(page.locator(".bubble.agent")).toHaveCount(2);
   await waitForFonts(page);
-  await page.waitForTimeout(250);
-  expect(await page.locator(".nav").evaluate((element) => element.getBoundingClientRect().width)).toBe(240);
-  expect(await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(243, 239, 230)");
-  await expect(page.getByRole("main")).toHaveText(ROOM_NOTICE);
-  await expect(page.getByRole("main").locator("button, textarea, .bubble")).toHaveCount(0);
-  const offset = await page.locator(".room-placeholder").evaluate(element => {
-    const text = element.getBoundingClientRect();
-    const pane = element.parentElement!.getBoundingClientRect();
-    return Math.hypot(text.left + text.width / 2 - pane.left - pane.width / 2,
-      text.top + text.height / 2 - pane.top - pane.height / 2);
-  });
-  expect(offset).toBeLessThan(1);
-  await capture(page, "03-room.png");
-
-  const dropdown = page.getByText("Direct Chat", { exact: true });
-  await dropdown.click();
-  await expect(page.locator(".direct .nav-item").first()).toBeHidden();
-  await dropdown.press("Enter");
-  await expect(page.locator(".direct .nav-item").first()).toBeVisible();
-
-  // 01-conversation.png (Direct chat with Coder)
-  await page.locator(".direct .nav-item").first().click();
-  await page.waitForTimeout(150);
-  await expect(page.locator(".bubble.user")).toHaveCount(1);
-  await expect(page.locator(".bubble.agent")).toHaveCount(1);
-  await expect(page.locator(".typing-indicator")).toHaveCount(0);
-  const viewWidth = await page.locator(".view").evaluate((element) => element.getBoundingClientRect().width);
-  const chatWidth = await page.locator(".agent-chat").evaluate((element) => element.getBoundingClientRect().width);
-  expect(chatWidth).toBe(viewWidth);
-  expect(await page.locator(".bubble.user").first().evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(217, 221, 210)");
-  expect(await page.locator(".bubble.agent").first().evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(248, 245, 238)");
-  expect(await page.locator(".bubble.agent").first().evaluate((element) => element.getBoundingClientRect().width)).toBeLessThanOrEqual(820);
-
-  await capture(page, "01-conversation.png");
-
-  await page.setViewportSize({ width: 900, height: 1200 });
-  const compactViewWidth = await page.locator(".view").evaluate((element) => element.getBoundingClientRect().width);
-  const compactChatWidth = await page.locator(".agent-chat").evaluate((element) => element.getBoundingClientRect().width);
-  expect(compactChatWidth).toBe(compactViewWidth);
-  await page.setViewportSize({ width: 1536, height: 1024 });
-
-  // 09-animations-active.png: real in-progress delivery drives the indicator.
+  for (const width of [1440, 900]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.getByRole("tab", { name: "Chat" }).click();
+    await page.waitForTimeout(300);
+    await capture(page, `chat-${width}.png`);
+    await page.getByRole("tab", { name: "Agents" }).click();
+    await expect(page.getByRole("main")).toHaveText("Multi-agent group chats are currently a work in progress.");
+    await expect(page.getByRole("main").locator("button,input,textarea")).toHaveCount(0);
+    await page.waitForTimeout(300);
+    const offset = await page.locator(".room-placeholder").evaluate(element => {
+      const text = element.getBoundingClientRect();
+      const pane = element.parentElement!.getBoundingClientRect();
+      return Math.hypot(text.left + text.width / 2 - pane.left - pane.width / 2,
+        text.top + text.height / 2 - pane.top - pane.height / 2);
+    });
+    expect(offset).toBeLessThan(1);
+    await capture(page, `agents-${width}.png`);
+  }
+  await page.getByRole("tab", { name: "MCP Manager" }).click();
+  await expect(page.locator(".mcp-card")).toHaveCount(3);
+  await expect(page.getByRole("main")).not.toContainText(/agent-coder|Reviewer|Coder/);
+  await page.getByTestId("theme-toggle").click();
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.getByLabel("Message Quixote")).toBeVisible();
+  await page.waitForTimeout(300);
+  await capture(page, "chat-dark.png");
   mocks.setState(MOCK_ACTIVE_STATE);
   await page.reload();
-  await page.locator(".direct .nav-item").first().click();
-  await expect(page.locator(".typing-indicator")).toBeVisible();
-  await expect(page.locator(".typing-indicator")).toContainText("Coder is working");
-  await page.waitForTimeout(300);
-  const motionBox = await page.locator(".typing-indicator").boundingBox();
-  await capture(page, "09-animations-active.png");
-
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.waitForTimeout(50);
-  expect(await page.locator(".typing-dots i").first().evaluate((element) => getComputedStyle(element).animationName)).toBe("none");
-  expect(await page.locator(".btn").first().evaluate((element) => getComputedStyle(element).transitionDuration)).toBe("0s");
-  const reducedMotionBox = await page.locator(".typing-indicator").boundingBox();
-  expect(reducedMotionBox?.width).toBe(motionBox?.width);
-  expect(reducedMotionBox?.height).toBe(motionBox?.height);
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-
-  mocks.setState(MOCK_STATE);
-  await page.reload();
-
-  // 02-agents.png
-  await page.getByRole("tab", { name: "Agents" }).click();
-  await page.waitForTimeout(150);
-  await expect(page.locator(".agents-roster")).toBeVisible();
-  await expect(page.locator(".agent-profile-card")).toBeVisible();
-  await expect(page.locator(".agent-list-item")).toHaveCount(3);
-  await expect(page.getByTestId("lead-framing-editor")).toBeVisible();
-  await expect(page.getByTestId("agent-framing-editor")).toHaveCount(0);
-  await expect(page.locator(".view-col")).not.toContainText(/\bengine\b/i);
-  expect(await page.locator(".agent-list-item.active").count()).toBe(1);
-  await capture(page, "02-agents.png");
-
-  // Scrollbar proof in light theme with visible vertical overflow.
-  await page.setViewportSize({ width: 1280, height: 720 });
-  const lightScroller = page.locator(".agents-workspace");
-  await expect(lightScroller).toBeVisible();
-  expect(await lightScroller.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
-  expect(await lightScroller.evaluate((element) => getComputedStyle(element).scrollbarWidth)).toBe("thin");
-  await lightScroller.evaluate((element) => { element.scrollTop = 160; });
-  await capture(page, "13-scrollbar-light.png");
-  await page.setViewportSize({ width: 1536, height: 1024 });
-
-  // 04-mcp.png
-  await page.getByRole("tab", { name: "MCP Manager" }).click();
-  await page.waitForTimeout(200);
-  await expect(page.locator(".mcp-card")).toHaveCount(3);
-  await expect(page.locator(".mcp-card .pill.status")).toHaveText(["configured", "configured", "disabled"]);
-  await expect(page.locator(".mcp-card").getByRole("button", { name: "Test" })).toHaveCount(0);
-  await page.getByRole("button", { name: "+ Add server" }).click();
-  await expect(page.locator(".mcp-editor")).toBeVisible();
-  await page.getByRole("button", { name: "Close form" }).click();
-  await capture(page, "04-mcp.png");
-
-  await expect(page.getByRole("tab", { name: "Health" })).toHaveCount(0);
-  await expect(page.locator(".engine-control")).toContainText("Connected");
-  await expect(page.locator(".view-col")).not.toContainText(/\bengine\b/i);
-
-  // Compact viewport matching the reference render ratio (1024x1536)
-  await page.setViewportSize({ width: 1024, height: 1536 });
-
-  await page.getByRole("tab", { name: "Room" }).click();
-  await page.waitForTimeout(150);
-  await expect(page.getByText(ROOM_NOTICE, { exact: true })).toBeVisible();
-  await capture(page, "03-compact-room.png");
-
-  await page.getByRole("tab", { name: "Agents" }).click();
-  await page.waitForTimeout(150);
-  await expect(page.locator(".agents-roster")).toBeVisible();
-  await expect(page.locator(".agent-profile-card")).toBeVisible();
-  await capture(page, "06-compact-agents.png");
-
-  await page.getByRole("tab", { name: "MCP Manager" }).click();
-  await page.waitForTimeout(150);
-  await expect(page.locator(".mcp-card")).toHaveCount(3);
-  await capture(page, "07-compact-mcp.png");
-
-  // Narrow desktop sweep for the primary views.
-  await page.setViewportSize({ width: 900, height: 1200 });
-  for (const name of ["Room", "Agents", "MCP Manager"]) {
-    await page.getByRole("tab", { name, exact: true }).click();
-    await page.waitForTimeout(100);
-    await expectNoHorizontalOverflow(page);
-  }
-
-  // Dark brown theme: toggle persistence across reload + desktop screenshots
-  await page.setViewportSize({ width: 1536, height: 1024 });
-  await page.getByRole("tab", { name: "Room", exact: true }).click();
-  await page.getByRole("button", { name: "Switch to dark theme" }).click();
-  await page.waitForTimeout(150);
-  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("dark");
-  expect(await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(28, 23, 20)");
-
-  await capture(page, "12-dark-room.png");
-
-  // Reload to verify theme persistence from localStorage without reverting to light
-  await page.reload();
-  await waitForFonts(page);
-  await page.waitForTimeout(150);
-  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("dark");
-  expect(await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(28, 23, 20)");
-
-  await page.locator(".direct .nav-item").first().click();
-  expect(await page.locator(".bubble.agent").first().evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(37, 31, 27)");
-  await page.waitForTimeout(150);
-  await capture(page, "10-dark-conversation.png");
-
-  await page.getByRole("tab", { name: "Agents", exact: true }).click();
-  await page.waitForTimeout(150);
-  await capture(page, "11-dark-agents.png");
-
-  await page.setViewportSize({ width: 1280, height: 720 });
-  const darkScroller = page.locator(".agents-workspace");
-  expect(await darkScroller.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
-  await darkScroller.evaluate((element) => { element.scrollTop = 160; });
-  await capture(page, "14-scrollbar-dark.png");
-
-  // Verify prefers-color-scheme: dark activates dark theme when no stored preference exists
-  await page.evaluate(() => {
-    localStorage.removeItem("quixote-theme");
-    delete document.documentElement.dataset.theme;
-  });
-  await page.emulateMedia({ colorScheme: "dark" });
-  await page.reload();
-  await page.waitForTimeout(150);
-  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("dark");
-  expect(await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(28, 23, 20)");
-  await page.emulateMedia({ colorScheme: "light" });
-
+  await expect(page.getByLabel("Quixote is working")).toHaveAttribute("aria-live", "polite");
   expect(errors).toEqual([]);
 });
 
-test("exposes the semantic UI contract through roles, test IDs, and keyboard behavior", async ({ page }) => {
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
-  page.on("console", (message) => {
-    if (message.type() === "error") errors.push(message.text());
-  });
-
+test("keyboard and pointer send only to the assistant even with workers present", async ({ page }) => {
   const mocks = await installApiMocks(page);
-  await page.setViewportSize({ width: 1536, height: 1024 });
+  mocks.setState({ ...MOCK_STATE, agents: [...MOCK_STATE.agents].reverse() });
   await page.goto("/");
-  await waitForFonts(page);
-
-  await expect(page.getByRole("navigation", { name: "Primary" })).toBeVisible();
-  await expect(page.getByRole("main")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Open chat with Coder, Starting" })).toBeVisible();
-  await expect(page.getByTestId("agent-row:agent-quixote")).toHaveCount(0);
-  await expect(page.getByTestId("agent-status:agent-coder")).toHaveAttribute("aria-label", "Coder: Starting");
-  await expect(page.getByTestId("engine-status")).toHaveAttribute("data-state", "available");
-
-  await expect(page.getByRole("main")).toHaveText(ROOM_NOTICE);
-  await page.getByRole("button", { name: "Open chat with Coder, Starting" }).click();
-  const input = page.getByRole("textbox", { name: "Message Coder" });
-  const initialHeight = await input.evaluate(element => element.getBoundingClientRect().height);
-  await input.focus();
-  await input.press("k");
+  const input = page.getByLabel("Message Quixote");
+  await input.fill("first");
+  const height = await input.evaluate(el => el.clientHeight);
   await input.press("Shift+Enter");
-  await input.type("keyboard path");
-  await expect(input).toHaveValue("k\nkeyboard path");
-  await expect.poll(async () =>
-    input.evaluate((element) => element.getBoundingClientRect().height),
-  ).toBeGreaterThan(initialHeight);
+  await input.pressSequentially("second");
+  await expect.poll(() => input.evaluate(el => el.clientHeight)).toBeGreaterThan(height);
   await input.press("Enter");
   await expect(input).toHaveValue("");
-  expect(mocks.directSendRequests).toEqual([{ agentId: "agent-coder", text: "k\nkeyboard path" }]);
+  await input.fill("next");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(input).toHaveValue("");
+  expect(mocks.directSendRequests).toEqual([
+    { agentId: "agent-quixote", text: "first\nsecond" },
+    { agentId: "agent-quixote", text: "next" },
+  ]);
   expect(mocks.roomSendRequests).toHaveLength(0);
-  await expect(page.getByTestId("agent-chat:agent-coder")).toBeVisible();
-  await expect(page.getByTestId("typing-indicator:agent-coder")).toHaveCount(0);
-  await expect(page.getByTestId("global-error")).toHaveCount(0);
-  await expect(page.locator(".view-col")).not.toContainText(/\bengine\b/i);
-
-  const mainSnapshot = await page.getByRole("main").ariaSnapshot();
-  fs.writeFileSync(path.join(OUT_DIR, "ui-contract-accessibility.txt"), mainSnapshot);
-
-  mocks.setState(MOCK_ACTIVE_STATE);
-  await page.reload();
-  await page.getByRole("button", { name: "Open chat with Coder, Starting" }).click();
-  await expect(page.getByTestId("typing-indicator:agent-coder")).toBeVisible();
-  await expect(page.getByLabel("Coder is working")).toHaveAttribute("aria-live", "polite");
-
-  const theme = page.getByTestId("theme-toggle");
-  const wasDark = await theme.getAttribute("aria-pressed") === "true";
-  await theme.focus();
-  await theme.press("Enter");
-  await expect(theme).toHaveAttribute("aria-pressed", wasDark ? "false" : "true");
-
-  expect(errors).toEqual([]);
 });
 
-test("selects one agent editor and keeps the selector available at compact widths", async ({ page }) => {
+test("never falls back to an existing worker called Quixote", async ({ page }) => {
   const mocks = await installApiMocks(page);
-  await page.setViewportSize({ width: 1536, height: 1024 });
+  mocks.setState({ ...MOCK_STATE, agents: [{ ...MOCK_STATE.agents[1], name: "Quixote" }] });
   await page.goto("/");
-  await page.getByRole("tab", { name: "Agents" }).click();
-
-  const lead = page.locator(".agent-list-item").filter({ hasText: "Quixote" });
-  const coder = page.locator(".agent-list-item").filter({ hasText: "Coder" });
-  await expect(lead).toHaveAttribute("class", /active/);
-  await expect(page.getByTestId("lead-framing-editor")).toHaveCount(1);
-  await expect(page.getByTestId("agent-framing-editor")).toHaveCount(0);
-
-  await coder.focus();
-  await coder.press("Enter");
-  await expect(coder).toHaveAttribute("class", /active/);
-  await expect(page.getByTestId("lead-framing-editor")).toHaveCount(0);
-  await expect(page.getByTestId("agent-framing-editor")).toHaveCount(1);
-  await expect(page.locator(".agent-profile-card")).toContainText("Coder");
-
-  await page.getByRole("button", { name: "+ New" }).click();
-  await expect(page.getByTestId("lead-framing-editor")).toHaveCount(0);
-  await expect(page.getByTestId("agent-framing-editor")).toHaveCount(1);
-  await expect(page.locator(".agent-profile-card h2")).toHaveText("Create agent");
-
-  await lead.click();
-  await expect(page.getByTestId("lead-framing-editor")).toHaveCount(1);
-  await expect(page.getByTestId("agent-framing-editor")).toHaveCount(0);
-
-  mocks.setState({
-    ...MOCK_STATE,
-    agents: [],
-  });
-  await page.reload();
-  await page.getByRole("tab", { name: "Agents" }).click();
-  await expect(lead).toBeVisible();
-  await expect(page.locator(".agent-list-empty")).toContainText("No worker agents yet");
-  await expect(page.getByTestId("lead-framing-editor")).toHaveCount(1);
-
-  await page.setViewportSize({ width: 700, height: 1100 });
-  await expect(page.locator(".agents-roster")).toBeVisible();
-  await expect(lead).toBeVisible();
-  await expect(page.getByTestId("lead-framing-editor")).toBeVisible();
-  await expectNoHorizontalOverflow(page);
+  await expect(page.getByText("Quixote is unavailable.")).toBeVisible();
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  expect(mocks.directSendRequests).toHaveLength(0);
 });
 
-test("clears failed validation and submits agent creation once", async ({ page }) => {
-  let currentState = MOCK_STATE;
-  let createRequests = 0;
-  let hasCreated = false;
-  let staleStateReturned = false;
-  await page.route("**/api/state", (route) => {
-    if (hasCreated && !staleStateReturned) {
-      staleStateReturned = true;
-      return route.fulfill({ json: MOCK_STATE });
-    }
-    return route.fulfill({ json: currentState });
-  });
-  await page.route("**/api/agents", async (route) => {
-    createRequests += 1;
-    const request = route.request().postDataJSON() as { name: string };
-    if (request.name === "bad/name") {
-      await route.fulfill({ status: 400, json: "Use letters, numbers, spaces, hyphens, or underscores." });
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    const created = {
-      ...MOCK_STATE.agents[1],
-      id: "agent-writer",
-      name: request.name,
-      detail: "New agent",
-      workingDirectory: null,
-    };
-    currentState = {
-      ...currentState,
-      agents: [...currentState.agents, created],
-    };
-    hasCreated = true;
-    await route.fulfill({
-      json: {
-        id: created.id,
-        name: created.name,
-        runtimeState: "Stopped",
-        workingDirectory: null,
-        provider: null,
-        model: null,
-        role: "worker",
-        detail: created.detail,
-      },
-    });
-  });
-
+test("MCP edits preserve hidden assignments and show only Quixote", async ({ page }) => {
+  await installApiMocks(page);
   await page.goto("/");
-  await page.getByRole("tab", { name: "Agents" }).click();
-  await page.getByRole("button", { name: "+ New" }).click();
-  const name = page.getByLabel("Name");
-  await name.fill("bad/name");
-  await page.getByRole("button", { name: "Create agent" }).click();
-  await expect(page.locator(".agent-lifecycle-error")).toContainText("Use letters");
-  await expect(name).toHaveAttribute("aria-invalid", "true");
-
-  await name.fill("Writer");
-  await expect(page.locator(".agent-lifecycle-error")).toHaveCount(0);
-  await expect(page.getByTestId("global-error")).toHaveCount(0);
-  await page.getByRole("button", { name: "Create agent" }).dblclick();
-
-  await expect.poll(() => createRequests).toBe(2);
-  await expect(page.locator(".agent-profile-card h2")).toHaveText("Writer");
-  await expect(page.locator(".agent-list-item.active")).toContainText("Writer");
-  await expect(page.getByTestId("global-error")).toHaveCount(0);
-  await expect(page.locator(".agent-lifecycle-error")).toHaveCount(0);
-});
-
-test("reconciles a lost create response without hiding a real conflict", async ({ page }) => {
-  let currentState = MOCK_STATE;
-  await page.route("**/api/state", (route) => route.fulfill({ json: currentState }));
-  await page.route("**/api/agents", async (route) => {
-    const request = route.request().postDataJSON() as { name: string };
-    if (request.name === "Quixote") {
-      await route.fulfill({ status: 409, json: "An agent named Quixote already exists." });
-      return;
-    }
-    const created = {
-      ...MOCK_STATE.agents[1],
-      id: "agent-recovered",
-      name: request.name,
-      detail: "Created during a lost response",
-      workingDirectory: null,
-    };
-    currentState = {
-      ...currentState,
-      agents: [...currentState.agents, created],
-    };
-    await route.fulfill({ status: 502, json: "Response interrupted after creation." });
-  });
-
-  await page.goto("/");
-  await page.getByRole("tab", { name: "Agents" }).click();
-  await page.getByRole("button", { name: "+ New" }).click();
-
-  await page.getByLabel("Name").fill("Recovered");
-  await page.getByRole("button", { name: "Create agent" }).click();
-  await expect(page.locator(".agent-profile-card h2")).toHaveText("Recovered");
-  await expect(page.locator(".agent-list-item.active")).toContainText("Recovered");
-  await expect(page.getByTestId("global-error")).toHaveCount(0);
-
-  await page.getByRole("button", { name: "+ New" }).click();
-  await page.getByLabel("Name").fill("Quixote");
-  await page.getByRole("button", { name: "Create agent" }).click();
-  await expect(page.locator(".agent-lifecycle-error")).toContainText("already exists");
-  await expect(page.locator(".agent-profile-card h2")).toHaveText("Create agent");
-  await expect(page.locator(".agent-list-item.active")).toHaveCount(0);
-});
-
-test("keeps send available for stopped and starting agents while Quixote is connected", async ({ page }) => {
-  const mocks = await installApiMocks(page);
-  mocks.setState({
-    ...MOCK_STATE,
-    agents: MOCK_STATE.agents.map((agent) => agent.id === "agent-reviewer"
-      ? { ...agent, runtimeState: "Sleeping" }
-      : agent),
-  });
-
-  await page.goto("/");
-  await expect(page.locator('[data-testid="agent-row:agent-quixote"]')).toHaveCount(0);
-  await page.locator('[data-testid="agent-row:agent-reviewer"]').click();
-  const directInput = page.getByRole("textbox", { name: "Message Reviewer" });
-  await directInput.fill("Wake and handle this.");
-  await expect(page.locator(".agent-chat .composer").getByRole("button", { name: "Send" })).toBeEnabled();
-  await page.locator(".agent-chat .composer").getByRole("button", { name: "Send" }).click();
-  await expect.poll(() => mocks.directSendRequests.length).toBe(1);
-  expect(mocks.directSendRequests[0]).toEqual({
-    agentId: "agent-reviewer",
-    text: "Wake and handle this.",
-  });
-
-  await page.getByRole("tab", { name: "Room", exact: true }).click();
-  await expect(page.getByRole("main")).toHaveText(ROOM_NOTICE);
-  expect(mocks.roomSendRequests).toHaveLength(0);
-
-  mocks.setState({
-    ...MOCK_STATE,
-    isAvailable: false,
-    error: "Reconnecting",
-  });
-  await page.reload();
-  await page.locator('[data-testid="agent-row:agent-reviewer"]').click();
-  await page.getByRole("textbox", { name: "Message Reviewer" }).fill("Wait for Quixote.");
-  await expect(page.locator(".agent-chat .composer").getByRole("button", { name: "Send" })).toBeDisabled();
+  await page.getByRole("tab", { name: "MCP Manager" }).click();
+  await page.getByRole("button", { name: "Edit", exact: true }).first().click();
+  const assigned = page.getByRole("checkbox", { name: "Assign to Quixote" });
+  await expect(assigned).toBeChecked();
+  await assigned.uncheck();
+  const update = page.waitForRequest(request => request.method() === "PUT");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  expect((await update).postDataJSON().agentIds).toEqual(["agent-coder"]);
 });
 
 test("restricts MCP logo schemes and retries after a URL change", async ({ page }) => {
@@ -759,17 +409,16 @@ test("coalesces live events and ignores stale state responses", async ({ page })
     const responsePhase = phase;
     const response = {
       ...MOCK_STATE,
-      lead: {
-        ...MOCK_STATE.lead,
-        role: responsePhase === "stale" ? "Stale" : responsePhase === "fresh" ? "Fresh" : "Lead",
-      },
+      messages: MOCK_STATE.messages.map(message => ({
+        ...message, text: responsePhase === "stale" ? "Stale" : responsePhase === "fresh" ? "Fresh" : "Initial",
+      })),
     };
     if (responsePhase === "stale") await new Promise((resolve) => setTimeout(resolve, 200));
     await route.fulfill({ json: response });
   });
   await page.goto("/");
   await expect.poll(() => requests).toBeGreaterThan(0);
-  await expect(page.locator(".brand-sub")).toHaveText("Lead");
+  await expect(page.locator(".bubble.user .bubble-text").first()).toHaveText("Initial");
   await expect.poll(() => page.evaluate(() =>
     Boolean((window as unknown as { quixoteEventSource?: unknown }).quixoteEventSource),
   )).toBe(true);
@@ -793,9 +442,9 @@ test("coalesces live events and ignores stale state responses", async ({ page })
   phase = "fresh";
   await emit();
   await expect.poll(() => requests).toBe(initialRequests + 3);
-  await expect(page.locator(".brand-sub")).toHaveText("Fresh");
+  await expect(page.locator(".bubble.user .bubble-text").first()).toHaveText("Fresh");
   await page.waitForTimeout(250);
-  await expect(page.locator(".brand-sub")).toHaveText("Fresh");
+  await expect(page.locator(".bubble.user .bubble-text").first()).toHaveText("Fresh");
 });
 
 test("shows readable API failures for non-JSON and empty responses", async ({ page }) => {

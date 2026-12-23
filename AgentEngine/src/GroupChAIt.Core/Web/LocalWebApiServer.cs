@@ -1200,7 +1200,8 @@ public sealed class LocalWebApiServer : IAsyncDisposable
     }
 
     var profiles = (await _options.Profiles.ListAsync(ct).ConfigureAwait(false))
-      .Where(profile => profile.Role == ProfileRoles.Worker)
+      .Where(profile => profile.Role == ProfileRoles.Worker ||
+        (profile.Role == ProfileRoles.Assistant && body.TargetProfileIds is { Count: 1 }))
       .ToDictionary(profile => profile.Id, StringComparer.Ordinal);
     var targets = new List<RoomTargetInput>();
     var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -1258,7 +1259,7 @@ public sealed class LocalWebApiServer : IAsyncDisposable
     var allProfiles = profiles.Count > 0 && profiles.Keys.All(seen.Contains);
     // An unknown @handle names someone, so it must not wake the whole room.
     var isBroadcast = body.TargetProfileIds is { Count: > 0 }
-      ? allProfiles
+      ? allProfiles && targets.All(target => profiles[target.ProfileId].Role != ProfileRoles.Assistant)
       : message.MentionsEveryone || message.MentionedHandles.Count == 0 || allProfiles;
     if (body.ClientMessageId is null)
     {

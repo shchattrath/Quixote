@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using GroupChAIt.Core.Acp;
+using GroupChAIt.Core.Profiles;
 using Quixote.Host;
 using Quixote.ProductTesting;
 
@@ -9,6 +10,35 @@ namespace Quixote.Tests;
 
 public sealed class LocalAppHostRegressionTests
 {
+  [Fact]
+  public async Task Chat_UsesStableIdentity_EvenWhenWorkerIsNamedQuixote()
+  {
+    var options = QuixoteHostOptions.CreateIsolated(requireWebUi: false);
+    Directory.CreateDirectory(options.AgentEngineDataDirectory);
+    var profiles = new SqliteProfileRepository(Path.Combine(options.AgentEngineDataDirectory, "room.db"));
+    await profiles.InitializeAsync();
+    var worker = await profiles.CreateAsync(new ProfileInput("Quixote", "#535D4F", "Keep my settings"));
+    string? assistantId = null;
+    for (var attempt = 0; attempt < 2; attempt++)
+    {
+      await using var session = await QuixoteHostSession.StartAsync(
+        options with { DeleteOwnedTempRootOnDispose = attempt == 1 });
+      using var http = new HttpClient { BaseAddress = new Uri(session.WebUiUrl) };
+      using var state = JsonDocument.Parse(await http.GetStringAsync("/api/state"));
+      var assistant = Assert.Single(state.RootElement.GetProperty("agents").EnumerateArray());
+      Assert.Equal("Quixote", assistant.GetProperty("name").GetString());
+      var id = assistant.GetProperty("id").GetString();
+      Assert.NotEqual(worker.Profile.Id, id);
+      assistantId ??= id;
+      Assert.Equal(assistantId, id);
+      using var rejected = await http.PostAsJsonAsync(
+        "/api/messages", new { agentId = worker.Profile.Id, text = "wrong recipient" });
+      Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+      Assert.Contains(await profiles.ListAsync(), profile =>
+        profile.Id == worker.Profile.Id && profile.PersonalityPrompt == "Keep my settings");
+    }
+  }
+
   [Fact]
   public async Task RoomBroadcastEndpoint_IsUnavailable()
   {
@@ -20,6 +50,9 @@ public sealed class LocalAppHostRegressionTests
       new { agentIds = new[] { "coder", "writer" }, text = "broadcast" });
 
     Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    using var direct = await http.PostAsJsonAsync(
+      "/api/messages", new { agentId = "coder", text = "wrong recipient" });
+    Assert.Equal(HttpStatusCode.BadRequest, direct.StatusCode);
   }
 
   [Fact]
@@ -68,33 +101,22 @@ public sealed class LocalAppHostRegressionTests
     await using var session = await QuixoteHostSession.StartAsync(options);
     using var http = new HttpClient { BaseAddress = new Uri(session.WebUiUrl) };
 
-    using var created = await http.PostAsJsonAsync(
-      "/api/agents",
-      new
-      {
-        name = "ReplayWorker",
-        workingDirectory = options.AgentEngineDataDirectory,
-        provider = (string?)null,
-        model = (string?)null,
-        framing = (object?)null,
-      });
-    Assert.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
     using var initialState = JsonDocument.Parse(await http.GetStringAsync("/api/state"));
     var agent = initialState.RootElement
       .GetProperty("agents")
       .EnumerateArray()
-      .Single(item => item.GetProperty("role").GetString() == "worker");
+      .Single(item => item.GetProperty("role").GetString() == "assistant");
     var agentId = agent
       .GetProperty("id")
       .GetString()!;
-    var workerFraming = agent
+    var chatFraming = agent
       .GetProperty("framing");
     replay.SetWakePrompt(string.Join(
       "\n",
-      workerFraming.GetProperty("systemPrompt").GetString(),
-      $"Role: {workerFraming.GetProperty("role").GetString()}",
-      $"Instructions: {workerFraming.GetProperty("instructions").GetString()}",
-      RoomWakeCoordinator.WakePrompt));
+      chatFraming.GetProperty("systemPrompt").GetString(),
+      $"Role: {chatFraming.GetProperty("role").GetString()}",
+      $"Instructions: {chatFraming.GetProperty("instructions").GetString()}",
+      "\n" + RoomWakeCoordinator.WakePrompt));
 
     for (var index = 0; index < 201; index++)
     {
