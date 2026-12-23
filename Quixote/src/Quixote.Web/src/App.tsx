@@ -77,9 +77,6 @@ export default function App() {
   const [sending, setSending] = useState(new Set<string>());
   const approvalLocks = useRef(new Set<string>());
   const [decisions, setDecisions] = useState(new Map<string, string>());
-  const [notesOpen, setNotesOpen] = useState(false);
-  const [noteKey, setNoteKey] = useState("");
-  const [noteText, setNoteText] = useState("");
   const [framing, setFraming] = useState<Framing>(EMPTY.lead.framing);
   const [leadFraming, setLeadFraming] = useState<Framing>(EMPTY.lead.framing);
   const [activePrompt, setActivePrompt] = useState<{ agent: Agent; prompt: PendingPrompt } | null>(null);
@@ -224,11 +221,10 @@ export default function App() {
     setProfileId(agent.id);
   }
 
-  const thread = chatAgent ? `direct:${chatAgent.id}` : "room";
-  const revision = drafts.get(thread);
+  const revision = drafts.get(chatId);
   const draft = revision?.text ?? "";
   function setDraft(text: string) {
-    setDrafts(current => new Map(current).set(thread, { text }));
+    setDrafts(current => new Map(current).set(chatId, { text }));
   }
 
   async function decide(agentId: string, requestId: string, accept: boolean) {
@@ -265,40 +261,26 @@ export default function App() {
     if (next.size !== decisions.size) setDecisions(next);
   }, [state, decisions]);
 
-  async function sendMessage(agentId?: string) {
+  async function sendMessage() {
     const text = draft.trim();
-    if (!text || !state.isAvailable || busy || sends.current.has(thread)) return;
-    sends.current.add(thread);
+    if (!chatAgent || !text || !state.isAvailable || busy || sends.current.has(chatId)) return;
+    sends.current.add(chatId);
     setSending(new Set(sends.current));
     try {
-      if (agentId) {
-        if (!messageTargets.some((agent) => agent.id === agentId)) return;
-        await api.send(agentId, text);
-      } else {
-        const recipients = messageTargets.map((agent) => agent.id);
-        if (!recipients.length) return;
-        await api.roomSend(recipients, text);
-      }
+      await api.send(chatAgent.id, text);
       setDrafts(current => {
-        if (current.get(thread) !== revision) return current;
+        if (current.get(chatId) !== revision) return current;
         const next = new Map(current);
-        next.delete(thread);
+        next.delete(chatId);
         return next;
       });
       await refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      sends.current.delete(thread);
+      sends.current.delete(chatId);
       setSending(new Set(sends.current));
     }
-  }
-
-  async function saveNote(event: FormEvent) {
-    event.preventDefault();
-    await run(() => api.setNote(noteKey.trim(), noteText.trim()));
-    setNoteKey("");
-    setNoteText("");
   }
 
   function openPromptDialog(agent: Agent, prompt: PendingPrompt, trigger: HTMLElement | null) {
@@ -328,7 +310,6 @@ export default function App() {
     }
   }
 
-  const roomMessages = state.messages.slice(-200);
   const chatMessages = useMemo(
     () => chatAgent ? state.messages.filter((message) => message.agentId === chatAgent.id) : [],
     [chatAgent?.id, state.messages],
@@ -374,8 +355,8 @@ export default function App() {
             );
           })}
         </div>
-        <div className="direct">
-          <div className="rail-title">Direct chats</div>
+        <details className="direct" open>
+          <summary className="rail-title">Direct Chat</summary>
           {messageTargets.length === 0
             ? <div className="rail-empty">No agents connected</div>
             : messageTargets.map((agent) => (
@@ -398,7 +379,7 @@ export default function App() {
                 />
               </button>
             ))}
-        </div>
+        </details>
         <div className="engine-control">
           <span className="field-micro">Connection</span>
           <span className={`live ${state.isAvailable ? "on" : ""}`} data-testid="engine-status" data-state={state.isAvailable ? "available" : "unavailable"}>
@@ -419,10 +400,10 @@ export default function App() {
                 states={states}
                 draft={draft}
                 setDraft={setDraft}
-                busy={busy || sending.has(thread)}
+                busy={busy || sending.has(chatId)}
                 available={state.isAvailable}
                 hasCapability={hasCapability}
-                send={() => void sendMessage(chatAgent.id)}
+                send={() => void sendMessage()}
                 clear={() => void run(() => api.clear(chatAgent.id))}
                 answerPrompt={openPromptDialog}
                 decisions={decisions}
@@ -430,25 +411,10 @@ export default function App() {
                 run={run}
               />
             : tab === "room"
-              ? <RoomView
-                  state={state}
-                  messages={roomMessages}
-                  states={states}
-                  draft={draft}
-                  setDraft={setDraft}
-                  busy={busy || sending.has(thread)}
-                  hasCapability={hasCapability}
-                  notesOpen={notesOpen}
-                  setNotesOpen={setNotesOpen}
-                  noteKey={noteKey}
-                  setNoteKey={setNoteKey}
-                  noteText={noteText}
-                  setNoteText={setNoteText}
-                  saveNote={saveNote}
-                  deleteNote={(key) => void run(() => api.deleteNote(key))}
-                  send={() => void sendMessage()}
-                  run={run}
-                />
+              ? <p className="room-placeholder">
+                  Multi-agent group chats are currently a work in progress.{" "}
+                  In the meantime, you can speak directly with your workers in the “Direct Chat” sidebar dropdown.
+                </p>
               : tab === "agents"
                 ? <AgentsView
                     state={state}
@@ -480,213 +446,6 @@ export default function App() {
       )}
     </div>
   );
-}
-
-function RoomView(props: {
-  state: AppState;
-  messages: Message[];
-  states: Map<string, DeliveryState>;
-  draft: string;
-  setDraft: (value: string) => void;
-  busy: boolean;
-  hasCapability: (name: string) => boolean;
-  notesOpen: boolean;
-  setNotesOpen: (value: boolean) => void;
-  noteKey: string;
-  setNoteKey: (value: string) => void;
-  noteText: string;
-  setNoteText: (value: string) => void;
-  saveNote: (event: FormEvent) => void;
-  deleteNote: (key: string) => void;
-  send: () => void;
-  run: (action: () => Promise<unknown>) => Promise<string | null>;
-}) {
-  const list = useRef<HTMLDivElement>(null);
-  const messageTargets = props.state.agents.filter(isMessageTarget);
-  const activeAgents = props.state.agents.filter((agent) =>
-    isDeliveryActive(activeDeliveryFor(agent.id, props.messages, props.states)));
-  useEffect(() => {
-    list.current?.scrollTo({ top: list.current.scrollHeight, behavior: "smooth" });
-  }, [props.messages.length, props.states.size]);
-  return <div className="room">
-    <aside className="roster">
-      <div className="rail-title">Agents</div>
-      {props.state.agents.map((agent) => {
-        const active = activeDeliveryFor(agent.id, props.messages, props.states);
-        return <div className="roster-item" data-testid={`room-agent-row:${agent.id}`} style={{ "--accent": accent(agent.id) } as CSSProperties} key={agent.id}>
-          <Avatar agent={agent} size={36} />
-          <div className="roster-main">
-            <div className="roster-name"><b>@{agent.name}</b><StatusPill agent={agent} available={props.state.isAvailable} hasLifecycle={props.hasCapability("AgentLifecycle")} /></div>
-            <div className="small muted">{agent.runtimeState ?? "ready"} · {pendingCount(agent)} pending</div>
-            {active && props.hasCapability("RoomControl") && <button className="btn small danger" onClick={() => void props.run(() => api.cancelTurn(agent.id, active.id))}>Cancel turn</button>}
-          </div>
-        </div>;
-      })}
-      {!props.state.agents.length && <p className="muted small pad">No agents are available yet.</p>}
-    </aside>
-    <section className="room-main">
-      <header className="topbar">
-        <div><h1>Room</h1><div className="muted small">{props.state.agents.filter((agent) => agentStatus(agent, props.state.isAvailable, props.hasCapability("AgentLifecycle")) !== "offline").length} agents available</div></div>
-        <div className="row">
-          {props.hasCapability("RoomControl") && props.state.roomControl && <button className={`pill action ${props.state.roomControl.isPaused ? "warn" : ""}`} onClick={() => void props.run(() => api.setRoomPaused(!props.state.roomControl!.isPaused))}>{props.state.roomControl.isPaused ? "▶ Resume Room" : "⏸ Pause Room"}</button>}
-          <button className={`pill action ${props.notesOpen ? "on" : ""}`} onClick={() => props.setNotesOpen(!props.notesOpen)}>📌 Shared Notes <span className="count">{props.state.notes.length}</span></button>
-        </div>
-      </header>
-      {props.notesOpen && <section className="notes">
-        {props.state.notes.map((note) => <div className="note" key={note.key}>
-          <button className="note-key" onClick={() => { props.setNoteKey(note.key); props.setNoteText(note.content); }}>{note.key}</button>
-          <span className="note-text">{note.content}</span>
-          <span className="muted small">{note.authorName}</span>
-          <button className="icon-btn" onClick={() => props.deleteNote(note.key)}>✕</button>
-        </div>)}
-        {!props.state.notes.length && <p className="muted small">No pinned notes yet.</p>}
-        <form className="note-form" onSubmit={props.saveNote}>
-          <input className="input mono" placeholder="key" value={props.noteKey} onChange={(event) => props.setNoteKey(event.target.value)} maxLength={64} />
-          <input className="input grow" placeholder="Note for everyone in the room" value={props.noteText} onChange={(event) => props.setNoteText(event.target.value)} maxLength={2048} />
-          <button className="btn primary" disabled={!props.noteKey.trim() || !props.noteText.trim()}>Save</button>
-        </form>
-      </section>}
-      {!props.state.isAvailable && <div className="engine-notice" role="status"><b>Room offline.</b> Wait for Quixote to reconnect before sending messages.</div>}
-      <div className="timeline" data-testid="message-list" ref={list}>
-        {!props.messages.length && <div className="empty">Quiet in here. Say hi to your agents below.</div>}
-        {props.messages.map((message) => <RoomMessage key={message.id} message={message} agents={props.state.agents} states={props.states} />)}
-        {activeAgents.map((agent) => <TypingIndicator key={agent.id} agent={agent} />)}
-      </div>
-      <footer className="composer" data-testid="room-composer">
-        <RoomMentionInput
-          agents={messageTargets}
-          draft={props.draft}
-          setDraft={props.setDraft}
-          send={props.send}
-        />
-        <button
-          className="btn primary"
-          data-testid="room-send"
-          disabled={props.busy || !props.draft.trim() || !props.state.isAvailable || messageTargets.length === 0}
-          onClick={props.send}
-        >
-          Send
-        </button>
-      </footer>
-    </section>
-  </div>;
-}
-
-function RoomMentionInput(props: {
-  agents: Agent[];
-  draft: string;
-  setDraft: (value: string) => void;
-  send: () => void;
-}) {
-  const input = useRef<HTMLTextAreaElement>(null);
-  const [mention, setMention] = useState<{ start: number; end: number; query: string } | null>(null);
-  const [active, setActive] = useState(0);
-  const suggestions = mention
-    ? props.agents.filter((agent) =>
-      agent.name.toLowerCase().includes(mention.query.toLowerCase()))
-    : [];
-
-  useEffect(() => {
-    if (!input.current) return;
-    input.current.style.height = "40px";
-    input.current.style.height = `${Math.min(input.current.scrollHeight, 160)}px`;
-  }, [props.draft]);
-
-  const syncMention = (value: string, caret: number) => {
-    const match = value.slice(0, caret).match(/(?:^|\s)@([A-Za-z0-9_-]*)$/);
-    if (!match) {
-      setMention(null);
-      return;
-    }
-    const query = match[1];
-    setMention({ start: caret - query.length - 1, end: caret, query });
-    setActive(0);
-  };
-
-  const choose = (agent: Agent) => {
-    if (!mention) return;
-    const inserted = `@${agent.name} `;
-    const next = props.draft.slice(0, mention.start) + inserted + props.draft.slice(mention.end);
-    props.setDraft(next);
-    setMention(null);
-    window.requestAnimationFrame(() => {
-      const caret = mention.start + inserted.length;
-      input.current?.focus();
-      input.current?.setSelectionRange(caret, caret);
-    });
-  };
-
-  return <div className="mention-input">
-    <textarea
-      ref={input}
-      className="input grow chat-composer-input"
-      data-testid="room-message-input"
-      aria-label="Room message"
-      aria-autocomplete="list"
-      aria-controls={mention ? "room-mention-list" : undefined}
-      aria-activedescendant={mention && suggestions[active]
-        ? `room-mention-${suggestions[active].id}`
-        : undefined}
-      rows={1}
-      value={props.draft}
-      onChange={(event) => {
-        props.setDraft(event.target.value);
-        syncMention(event.target.value, event.target.selectionStart ?? event.target.value.length);
-      }}
-      onClick={(event) => syncMention(event.currentTarget.value, event.currentTarget.selectionStart)}
-      onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing) return;
-        if (mention && suggestions.length > 0) {
-          if (event.key === "ArrowDown") {
-            event.preventDefault();
-            setActive((current) => (current + 1) % suggestions.length);
-            return;
-          }
-          if (event.key === "ArrowUp") {
-            event.preventDefault();
-            setActive((current) => (current - 1 + suggestions.length) % suggestions.length);
-            return;
-          }
-          if (event.key === "Enter") {
-            event.preventDefault();
-            choose(suggestions[active]);
-            return;
-          }
-          if (event.key === "Escape") {
-            event.preventDefault();
-            setMention(null);
-            return;
-          }
-        }
-        if (event.key === "Enter" && !event.shiftKey) {
-          event.preventDefault();
-          props.send();
-        }
-      }}
-      placeholder="Message the room or @mention an agent…"
-    />
-    {mention && suggestions.length > 0 && <div
-      className="mention-suggestions"
-      id="room-mention-list"
-      role="listbox"
-      aria-label="Agent mentions"
-    >
-      {suggestions.map((agent, index) => <button
-        className={index === active ? "active" : ""}
-        id={`room-mention-${agent.id}`}
-        role="option"
-        aria-selected={index === active}
-        key={agent.id}
-        onMouseDown={(event) => {
-          event.preventDefault();
-          choose(agent);
-        }}
-      >
-        <Avatar agent={agent} size={22} />
-        <span>@{agent.name}</span>
-      </button>)}
-    </div>}
-  </div>;
 }
 
 function approvalKey(agentId: string, requestId: string) {
@@ -721,7 +480,7 @@ function DirectChat(props: {
     {!props.available && <div className="engine-notice" role="status"><b>Quixote offline.</b> Reconnect to continue this conversation.</div>}
     <div className="chat-thread" data-testid={`agent-chat:${props.agent.id}`}>
       {!props.messages.length && <div className="empty">Session ready. Say hello below.</div>}
-      {props.messages.map((message) => <RoomMessage key={message.id} message={message} agents={[props.agent]} states={props.states} />)}
+      {props.messages.map((message) => <ChatMessage key={message.id} message={message} agents={[props.agent]} states={props.states} />)}
       {isDeliveryActive(active) && <TypingIndicator agent={props.agent} />}
       {props.agent.pending.prompts.map((prompt) => <section className="perm-card" data-testid={`prompt-card:${prompt.requestId}`} key={prompt.requestId}>
         <div className="perm-head"><span className="pill soft">Question</span><b>{prompt.requiresEngineUi ? "Additional action required" : prompt.questions.map((item) => item.question).join(" · ")}</b></div>
@@ -1221,7 +980,7 @@ function safeExternalLogoUrl(value: string | null): string | null {
   }
 }
 
-function RoomMessage({ message, agents, states }: { message: Message; agents: Agent[]; states: Map<string, DeliveryState> }) {
+function ChatMessage({ message, agents, states }: { message: Message; agents: Agent[]; states: Map<string, DeliveryState> }) {
   const agent = agents.find((item) => item.id === message.agentId);
   const deliveries = message.deliveries.map((receipt) => states.get(receipt.id) ?? receipt);
   const time = new Date(message.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -1238,13 +997,13 @@ function RoomMessage({ message, agents, states }: { message: Message; agents: Ag
       data-message-id={message.id}
       data-message-kind="user"
       data-delivery-state={message.deliveries.map((receipt) => states.get(receipt.id)?.status ?? receipt.status).join(",")}
-      aria-label={`Message to ${message.agentId === "room" ? "the room" : agent?.name ?? message.agentId}`}
+      aria-label={`Message to ${agent?.name ?? message.agentId}`}
     >
       <div className="bubble-text">{message.text}</div>
-      <div className="bubble-time">You{message.agentId === "room" ? " · Everyone" : ""} · {time}</div>
+      <div className="bubble-time">You · {time}</div>
     </article>
     {replies.map((reply, index) => <article
-      className="bubble agent room-message"
+      className="bubble agent chat-message"
       key={`${message.id}-${index}`}
       data-testid={`message:agent:${message.id}:${reply.agent?.id ?? index}`}
       data-message-id={message.id}

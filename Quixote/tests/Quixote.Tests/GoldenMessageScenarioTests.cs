@@ -51,19 +51,17 @@ public sealed class GoldenMessageScenarioTests
         Timeout = definition.Timeout
       };
 
-      var leadFraming = new
+      var workerFraming = new
       {
-        systemPrompt = "You are Quixote, the deterministic test lead.",
-        role = "Lead",
+        systemPrompt = "You are Quixote, the deterministic test worker.",
+        role = "worker",
         instructions = "Complete the replay exactly once."
       };
-      var putFraming = await http.PutAsJsonAsync("/api/framing/lead", leadFraming);
-      putFraming.EnsureSuccessStatusCode();
       var framingPrompt = string.Join(
         "\n",
-        leadFraming.systemPrompt,
-        $"Role: {leadFraming.role}",
-        $"Instructions: {leadFraming.instructions}");
+        workerFraming.systemPrompt,
+        $"Role: {workerFraming.role}",
+        $"Instructions: {workerFraming.instructions}");
       replay.SetWakePrompt($"{framingPrompt}\n\n{RoomWakeCoordinator.WakePrompt}");
 
       using var created = await http.PostAsJsonAsync(
@@ -74,7 +72,7 @@ public sealed class GoldenMessageScenarioTests
           workingDirectory = root,
           provider = (string?)null,
           model = (string?)null,
-          framing = (object?)null,
+          framing = workerFraming,
         });
       Assert.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
       using var initialState = JsonDocument.Parse(
@@ -98,10 +96,10 @@ public sealed class GoldenMessageScenarioTests
 
       var startAt = DateTimeOffset.UtcNow;
       var sent = await http.PostAsJsonAsync(
-        "/api/room/messages",
+        "/api/messages",
         new
         {
-          agentIds = new[] { agentId },
+          agentId,
           text = fixture.Prompt
         });
       sent.EnsureSuccessStatusCode();

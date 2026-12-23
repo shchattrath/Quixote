@@ -383,11 +383,6 @@ internal sealed class LocalAppHost : IAsyncDisposable
       var request = await ReadJsonAsync<SendMessageRequest>(context.Request, token).ConfigureAwait(false);
       result = await _ui.SendAsync(request.AgentId, request.Text, token).ConfigureAwait(false);
     }
-    else if (method == "POST" && path == "/api/room/messages")
-    {
-      var request = await ReadJsonAsync<SendRoomMessageRequest>(context.Request, token).ConfigureAwait(false);
-      result = await _ui.SendRoomAsync(request.AgentIds, request.Text, token).ConfigureAwait(false);
-    }
     else if (method == "GET" && path == "/api/room-control")
     {
       result = await _ui.GetRoomControlStateAsync(token).ConfigureAwait(false);
@@ -700,7 +695,6 @@ internal sealed class LocalAppHost : IAsyncDisposable
 }
 
 internal sealed record SendMessageRequest(string AgentId, string Text);
-internal sealed record SendRoomMessageRequest(IReadOnlyList<string> AgentIds, string Text);
 internal sealed record AnswersRequest(IReadOnlyDictionary<string, IReadOnlyList<string>> Answers);
 internal sealed record ApprovalRequest(bool Accept);
 internal sealed record NoteRequest(string Key, string Content);

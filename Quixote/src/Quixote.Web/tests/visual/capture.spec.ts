@@ -4,6 +4,9 @@ import path from "node:path";
 
 const OUT_DIR = path.resolve(process.cwd(), "test-results", "visual");
 
+const ROOM_NOTICE = "Multi-agent group chats are currently a work in progress. " +
+  "In the meantime, you can speak directly with your workers in the “Direct Chat” sidebar dropdown.";
+
 const MOCK_STATE = {
   engineId: "groupchait",
   capabilityNames: ["PromptOverrides", "McpManagement", "LiveEvents", "RoomControl", "AgentLifecycle"],
@@ -192,21 +195,7 @@ async function installApiMocks(page: Page) {
     if (pathname === "/api/room/messages") {
       const request = route.request().postDataJSON() as { agentIds: string[]; text: string };
       roomSendRequests.push(request);
-      return route.fulfill({
-        json: {
-          id: "room-message",
-          engineId: "groupchait",
-          agentId: "room",
-          text: request.text,
-          createdAt: "2026-04-12T10:30:00Z",
-          deliveries: request.agentIds.map((agentId, position) => ({
-            id: `room-message::${agentId}`,
-            recipientAgentId: agentId,
-            status: "Queued",
-            position,
-          })),
-        },
-      });
+      return route.fulfill({ status: 404 });
     }
     if (pathname === "/api/messages") {
       const request = route.request().postDataJSON() as { agentId: string; text: string };
@@ -282,26 +271,22 @@ test("captures desktop and compact views with no console errors or horizontal ov
   await page.waitForTimeout(250);
   expect(await page.locator(".nav").evaluate((element) => element.getBoundingClientRect().width)).toBe(240);
   expect(await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(243, 239, 230)");
-  await expect(page.locator(".bubble.user")).toHaveCount(3);
-  await expect(page.locator(".bubble.agent")).toHaveCount(3);
-  await expect(page.locator(".roster-item .pill.status")).toHaveText(["ready", "working", "offline"]);
-  expect(await page.locator(".bubble.user").first().evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(217, 221, 210)");
-  expect(await page.locator(".bubble.agent").first().evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(248, 245, 238)");
-  expect(await page.locator(".bubble.agent").first().evaluate((element) => element.getBoundingClientRect().width)).toBeLessThanOrEqual(820);
-
-  // 03-room.png
-  await capture(page, "03-room.png");
-  await page.getByRole("button", { name: /Shared Notes/ }).click();
-  await expect(page.locator(".notes")).toBeVisible();
-  await page.getByRole("button", { name: /Shared Notes/ }).click();
-  await expect(page.locator(".global-error")).toHaveCount(0);
-  await page.locator(".composer textarea").fill("Send one room broadcast.");
-  await page.locator(".composer").getByRole("button", { name: "Send" }).click();
-  await expect.poll(() => mocks.roomSendRequests.length).toBe(1);
-  expect(mocks.roomSendRequests[0]).toEqual({
-    agentIds: ["agent-coder", "agent-reviewer"],
-    text: "Send one room broadcast.",
+  await expect(page.getByRole("main")).toHaveText(ROOM_NOTICE);
+  await expect(page.getByRole("main").locator("button, textarea, .bubble")).toHaveCount(0);
+  const offset = await page.locator(".room-placeholder").evaluate(element => {
+    const text = element.getBoundingClientRect();
+    const pane = element.parentElement!.getBoundingClientRect();
+    return Math.hypot(text.left + text.width / 2 - pane.left - pane.width / 2,
+      text.top + text.height / 2 - pane.top - pane.height / 2);
   });
+  expect(offset).toBeLessThan(1);
+  await capture(page, "03-room.png");
+
+  const dropdown = page.getByText("Direct Chat", { exact: true });
+  await dropdown.click();
+  await expect(page.locator(".direct .nav-item").first()).toBeHidden();
+  await dropdown.press("Enter");
+  await expect(page.locator(".direct .nav-item").first()).toBeVisible();
 
   // 01-conversation.png (Direct chat with Coder)
   await page.locator(".direct .nav-item").first().click();
@@ -312,6 +297,10 @@ test("captures desktop and compact views with no console errors or horizontal ov
   const viewWidth = await page.locator(".view").evaluate((element) => element.getBoundingClientRect().width);
   const chatWidth = await page.locator(".agent-chat").evaluate((element) => element.getBoundingClientRect().width);
   expect(chatWidth).toBe(viewWidth);
+  expect(await page.locator(".bubble.user").first().evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(217, 221, 210)");
+  expect(await page.locator(".bubble.agent").first().evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(248, 245, 238)");
+  expect(await page.locator(".bubble.agent").first().evaluate((element) => element.getBoundingClientRect().width)).toBeLessThanOrEqual(820);
+
   await capture(page, "01-conversation.png");
 
   await page.setViewportSize({ width: 900, height: 1200 });
@@ -384,7 +373,7 @@ test("captures desktop and compact views with no console errors or horizontal ov
 
   await page.getByRole("tab", { name: "Room" }).click();
   await page.waitForTimeout(150);
-  await expect(page.locator(".room")).toBeVisible();
+  await expect(page.getByText(ROOM_NOTICE, { exact: true })).toBeVisible();
   await capture(page, "03-compact-room.png");
 
   await page.getByRole("tab", { name: "Agents" }).click();
@@ -413,7 +402,7 @@ test("captures desktop and compact views with no console errors or horizontal ov
   await page.waitForTimeout(150);
   expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("dark");
   expect(await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(28, 23, 20)");
-  expect(await page.locator(".bubble.agent").first().evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(37, 31, 27)");
+
   await capture(page, "12-dark-room.png");
 
   // Reload to verify theme persistence from localStorage without reverting to light
@@ -424,6 +413,7 @@ test("captures desktop and compact views with no console errors or horizontal ov
   expect(await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(28, 23, 20)");
 
   await page.locator(".direct .nav-item").first().click();
+  expect(await page.locator(".bubble.agent").first().evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(37, 31, 27)");
   await page.waitForTimeout(150);
   await capture(page, "10-dark-conversation.png");
 
@@ -471,16 +461,10 @@ test("exposes the semantic UI contract through roles, test IDs, and keyboard beh
   await expect(page.getByTestId("agent-status:agent-coder")).toHaveAttribute("aria-label", "Coder: Starting");
   await expect(page.getByTestId("engine-status")).toHaveAttribute("data-state", "available");
 
-  const composer = page.getByTestId("room-composer");
-  const input = page.getByRole("textbox", { name: "Room message" });
-  await expect(composer).toBeVisible();
-  await expect(page.getByRole("combobox", { name: "Send to" })).toHaveCount(0);
-  await expect(page.getByTestId("room-send")).toBeVisible();
-  const initialHeight = await input.evaluate((element) => element.getBoundingClientRect().height);
-  expect(initialHeight).toBe(40);
-  const sendHeight = await page.getByTestId("room-send").evaluate((element) => element.getBoundingClientRect().height);
-  expect(sendHeight).toBe(initialHeight);
-
+  await expect(page.getByRole("main")).toHaveText(ROOM_NOTICE);
+  await page.getByRole("button", { name: "Open chat with Coder, Starting" }).click();
+  const input = page.getByRole("textbox", { name: "Message Coder" });
+  const initialHeight = await input.evaluate(element => element.getBoundingClientRect().height);
   await input.focus();
   await input.press("k");
   await input.press("Shift+Enter");
@@ -490,21 +474,9 @@ test("exposes the semantic UI contract through roles, test IDs, and keyboard beh
     input.evaluate((element) => element.getBoundingClientRect().height),
   ).toBeGreaterThan(initialHeight);
   await input.press("Enter");
-  await expect.poll(() => mocks.roomSendRequests.length).toBe(1);
   await expect(input).toHaveValue("");
-
-  await input.fill("Hello @");
-  await expect(page.getByRole("listbox", { name: "Agent mentions" })).toBeVisible();
-  await expect(page.getByRole("option")).toHaveCount(2);
-  await input.press("Enter");
-  await expect(input).toHaveValue("Hello @Coder ");
-  await expect(page.getByRole("listbox", { name: "Agent mentions" })).toHaveCount(0);
-  await input.fill("Review with @re");
-  await expect(page.getByRole("option", { name: /Reviewer/ })).toBeVisible();
-  await input.press("Escape");
-  await expect(page.getByRole("listbox", { name: "Agent mentions" })).toHaveCount(0);
-
-  await page.getByRole("button", { name: "Open chat with Coder, Starting" }).click();
+  expect(mocks.directSendRequests).toEqual([{ agentId: "agent-coder", text: "k\nkeyboard path" }]);
+  expect(mocks.roomSendRequests).toHaveLength(0);
   await expect(page.getByTestId("agent-chat:agent-coder")).toBeVisible();
   await expect(page.getByTestId("typing-indicator:agent-coder")).toHaveCount(0);
   await expect(page.getByTestId("global-error")).toHaveCount(0);
@@ -704,20 +676,8 @@ test("keeps send available for stopped and starting agents while Quixote is conn
   });
 
   await page.getByRole("tab", { name: "Room", exact: true }).click();
-  await page.getByRole("textbox", { name: "Room message" }).fill("Ping @");
-  await expect(page.getByRole("listbox", { name: "Agent mentions" })).toBeVisible();
-  await expect(page.getByRole("option", { name: /Quixote/ })).toHaveCount(0);
-  await expect(page.getByRole("option", { name: /Coder/ })).toBeVisible();
-  await expect(page.getByRole("option", { name: /Reviewer/ })).toBeVisible();
-  await page.getByRole("textbox", { name: "Room message" }).press("Escape");
-  await page.getByRole("textbox", { name: "Room message" }).fill("Broadcast to every known agent.");
-  await expect(page.getByTestId("room-send")).toBeEnabled();
-  await page.getByTestId("room-send").click();
-  await expect.poll(() => mocks.roomSendRequests.length).toBe(1);
-  expect(mocks.roomSendRequests[0].agentIds).toEqual([
-    "agent-coder",
-    "agent-reviewer",
-  ]);
+  await expect(page.getByRole("main")).toHaveText(ROOM_NOTICE);
+  expect(mocks.roomSendRequests).toHaveLength(0);
 
   mocks.setState({
     ...MOCK_STATE,
@@ -725,8 +685,6 @@ test("keeps send available for stopped and starting agents while Quixote is conn
     error: "Reconnecting",
   });
   await page.reload();
-  await page.getByRole("textbox", { name: "Room message" }).fill("Wait for Quixote.");
-  await expect(page.getByTestId("room-send")).toBeDisabled();
   await page.locator('[data-testid="agent-row:agent-reviewer"]').click();
   await page.getByRole("textbox", { name: "Message Reviewer" }).fill("Wait for Quixote.");
   await expect(page.locator(".agent-chat .composer").getByRole("button", { name: "Send" })).toBeDisabled();

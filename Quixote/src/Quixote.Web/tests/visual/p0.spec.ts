@@ -14,8 +14,8 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByLabel(/Open chat with Coder/)).toBeVisible();
 });
 
-for (const direct of [true, false]) {
-  test(`${direct ? "Direct" : "Room"} sends once and preserves newer drafts`, async ({ page }) => {
+for (const [sender, recipient] of [["Coder", "Writer"], ["Writer", "Coder"]]) {
+  test(`${sender} sends once and preserves newer drafts`, async ({ page }) => {
     let posts = 0;
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
@@ -24,27 +24,26 @@ for (const direct of [true, false]) {
       await gate;
       await route.fulfill({ json: {} });
     });
-    const coder = page.getByLabel(/Open chat with Coder/);
-    const room = page.getByRole("tab", { name: "Room" });
-    if (direct) await coder.click();
-    const input = page.getByLabel(direct ? "Message Coder" : "Room message", { exact: true });
+    const chat = page.getByLabel(new RegExp("Open chat with " + sender));
+    await chat.click();
+    const input = page.getByLabel(`Message ${sender}`, { exact: true });
     await input.fill("First");
     await input.press("Enter");
     await input.press("Enter");
     await expect.poll(() => posts).toBe(1);
     await input.fill("Edited");
     await input.fill("First");
-    await page.getByLabel(/Open chat with Writer/).click();
-    await expect(page.getByLabel("Message Writer")).toHaveValue("");
-    await (direct ? room : coder).click();
-    const other = page.getByLabel(direct ? "Room message" : "Message Coder", { exact: true });
+    await page.getByRole("tab", { name: "Room" }).click();
+    await expect(page.getByRole("main")).toContainText("Multi-agent group chats are currently a work in progress.");
+    await page.getByLabel(new RegExp("Open chat with " + recipient)).click();
+    const other = page.getByLabel(`Message ${recipient}`, { exact: true });
     await expect(other).toHaveValue("");
     await other.fill("Second");
     const response = page.waitForResponse(/messages$/);
     release();
     await response;
     await expect(other).toHaveValue("Second");
-    await (direct ? coder : room).click();
+    await chat.click();
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
     await expect(input).toHaveValue("First");
     expect(posts).toBe(1);
