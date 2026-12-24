@@ -54,17 +54,9 @@ If no new tests were added, explain why under `# Testing` and list the exact che
 ## Boundaries & Style
 
 - **Architecture & Ownership:**
-  - `AgentEngine/` (`GroupChAIt.Core`, `GroupChAIt.McpBridge`) owns agent execution, room/session
-    state, ACP sessions, MCP server storage/bridge, and secrets/OAuth/API keys/credentials.
-  - `Quixote.Engine` owns the `IAgentEngine` contract, optional capability interfaces, and shared
-    models/errors.
-  - `Quixote.Engines.GroupChAIt` adapts `AgentEngine/`'s loopback HTTP/SSE API to `Quixote.Engine`.
-  - `Quixote.Host` embeds `AgentEngine/` (`EmbeddedAgentEngineHost`), serves the local HTTP/SSE UI
-    API, and owns Quixote agent framing (`AgentFramingService`) and room notes (`RoomNotesService`).
-  - `Quixote.Desktop` owns the Electron window shell and supervises `Quixote.Runner` (which delegates backend lifecycle to `Quixote.Host`); `Quixote.Web` owns the React UI.
-  - Keep runtime calls to `AgentEngine/` behind the `Quixote.Engine` `IAgentEngine` boundary (note:
-    `McpManagement` is currently advertised in `EngineCapabilities` and dispatched through
-    `GroupChAItEngine` methods until promoted to a shared interface).
+  - `Quixote.Engine` owns the minimal `IProviderRuntime` contract, shared runtime models, and the clean-room ACP-over-stdio adapter (`AcpProviderRuntime`) for Copilot, Gemini, Antigravity, and Claude. (Legacy `AgentEngine/` and `Quixote.Engines.GroupChAIt` have been removed.)
+  - `Quixote.Host` owns decoupled thread/session state (`AgentThreadService`) and the local HTTP + SSE API; `Quixote.Desktop` supervises `Quixote.Runner` and wraps the `Quixote.Web` React single-agent overlay UI.
+  - **Isolated Worktrees:** Every agent working on a code task must create its own temporary `git worktree` for its feature branch instead of editing the shared repo checkout directly, and remove the worktree once merged.
 - **Framing & Secrets:** Quixote owns agent framing, system prompts, and room notes. Secrets, OAuth,
   API keys, and credentials stay owned by `AgentEngine/`.
 - **Keep changes minimal:** Make the smallest complete change; avoid unrequested abstractions, demo/mock code, or bloat.
