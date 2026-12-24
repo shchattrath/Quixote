@@ -471,7 +471,8 @@ public sealed class AcpSessionManagerTests : IAsyncLifetime
       Enumerable.Range(0, 6)
         .Select(_ => _acp.TryWakeAsync(_profileId, "read pending")));
 
-    await WaitAsync(() => !Snapshot().IsWorking);
+    // The session can be idle between the startup /join and the queued wake.
+    await WaitAsync(() => ReadPrompts().Contains("read pending") && !Snapshot().IsWorking);
     var launches = File.ReadAllLines(Path.Combine(_root, "args.txt"));
 
     Assert.Single(accepted, value => value);
