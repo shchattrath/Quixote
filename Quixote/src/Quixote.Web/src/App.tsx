@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Moon, Play, RotateCw, Square, Sun, Terminal } from "lucide-react";
 import { api } from "./api";
+import {
+  applyChunk,
+  applyPermissionRequested,
+  applyPermissionResolved,
+  applyStateEvent,
+  applyToolUpdate,
+} from "./sessionState";
 import type {
-  ChunkEvent,
   ConnectionState,
-  PermissionRequest,
-  PermissionResolvedEvent,
   ProviderInfo,
   SessionMessage,
   SessionSnapshot,
-  StateEvent,
-  ToolUpdateEvent,
-  TurnCompletedEvent,
 } from "./types";
 
 type Theme = "light" | "dark";
@@ -54,41 +55,6 @@ function stateTone(state: ConnectionState): "ok" | "warn" | "danger" | "idle" {
   if (state === "Starting" || state === "Working" || state === "WaitingPermission") return "warn";
   if (state === "Error" || state === "Stalled" || state === "AuthRequired") return "danger";
   return "idle";
-}
-
-function parseEvent<T>(event: Event): T | null {
-  try {
-    return JSON.parse((event as MessageEvent).data) as T;
-  } catch {
-    return null;
-  }
-}
-
-function applyChunk(
-  messages: SessionMessage[],
-  role: "assistant" | "thought",
-  chunk: ChunkEvent,
-): SessionMessage[] {
-  if (!chunk.text) return messages;
-  const next = [...messages];
-  const targetId = chunk.messageId || null;
-  const idx = targetId
-    ? next.findIndex((item) => item.id === targetId)
-    : next.length > 0 && next[next.length - 1].role === role
-      ? next.length - 1
-      : -1;
-
-  if (idx >= 0) {
-    next[idx] = { ...next[idx], text: next[idx].text + chunk.text };
-  } else {
-    next.push({
-      id: targetId ?? `${role}-${Date.now()}-${next.length}`,
-      role,
-      text: chunk.text,
-      timestamp: new Date().toISOString(),
-    });
-  }
-  return next;
 }
 
 export default function App() {
@@ -138,99 +104,29 @@ export default function App() {
   }, [loadInitial]);
 
   useEffect(() => {
-    const source = new EventSource("/api/events");
-
-    source.onopen = () => {
-      setSseDisconnected(false);
-      if (hadDisconnectRef.current) {
-        hadDisconnectRef.current = false;
+    return api.subscribeEvents({
+      onOpen: () => {
+        setSseDisconnected(false);
+        if (hadDisconnectRef.current) {
+          hadDisconnectRef.current = false;
+          void api.session().then(setSession).catch(() => {});
+        }
+      },
+      onError: () => {
+        hadDisconnectRef.current = true;
+        setSseDisconnected(true);
+      },
+      onState: (data) => setSession((current) => applyStateEvent(current, data)),
+      onTextChunk: (data) => setSession((current) => applyChunk(current, "assistant", data)),
+      onThoughtChunk: (data) => setSession((current) => applyChunk(current, "thought", data)),
+      onToolUpdate: (data) => setSession((current) => applyToolUpdate(current, data)),
+      onPermissionRequested: (req) => setSession((current) => applyPermissionRequested(current, req)),
+      onPermissionResolved: (data) => setSession((current) => applyPermissionResolved(current, data)),
+      onTurnCompleted: (data) => {
+        if (data.error) setError(data.error);
         void api.session().then(setSession).catch(() => {});
-      }
-    };
-
-    source.onerror = () => {
-      hadDisconnectRef.current = true;
-      setSseDisconnected(true);
-    };
-
-    source.addEventListener("state", (event) => {
-      const data = parseEvent<StateEvent>(event);
-      if (!data) return;
-      setSession((current) => ({
-        ...current,
-        state: data.state,
-        reason: data.reason ?? null,
-        pendingPermissions:
-          data.state === "Ready" || data.state === "Offline" || data.state === "Error"
-            ? []
-            : current.pendingPermissions,
-      }));
+      },
     });
-
-    const onChunk = (role: "assistant" | "thought") => (event: Event) => {
-      const data = parseEvent<ChunkEvent>(event);
-      if (!data) return;
-      setSession((current) => ({
-        ...current,
-        messages: applyChunk(current.messages, role, data),
-      }));
-    };
-
-    source.addEventListener("text_chunk", onChunk("assistant"));
-    source.addEventListener("thought_chunk", onChunk("thought"));
-
-    source.addEventListener("tool_update", (event) => {
-      const data = parseEvent<ToolUpdateEvent>(event);
-      if (!data) return;
-      setSession((current) => {
-        const messages = [...current.messages];
-        const idx = messages.findIndex((item) => item.role === "tool" && item.toolCallId === data.id);
-        const nextTool: SessionMessage = {
-          id: idx >= 0 ? messages[idx].id : `tool-${data.id}`,
-          role: "tool",
-          text: data.title || (idx >= 0 ? messages[idx].text : data.id),
-          timestamp: idx >= 0 ? messages[idx].timestamp : new Date().toISOString(),
-          toolCallId: data.id,
-          toolStatus: data.status ?? (idx >= 0 ? messages[idx].toolStatus : "running"),
-          toolKind: data.kind ?? (idx >= 0 ? messages[idx].toolKind : null),
-        };
-        if (idx >= 0) messages[idx] = nextTool;
-        else messages.push(nextTool);
-        return { ...current, messages };
-      });
-    });
-
-    source.addEventListener("permission_requested", (event) => {
-      const req = parseEvent<PermissionRequest>(event);
-      if (!req) return;
-      setSession((current) => ({
-        ...current,
-        state: "WaitingPermission",
-        pendingPermissions: [
-          ...current.pendingPermissions.filter((item) => item.requestId !== req.requestId),
-          req,
-        ],
-      }));
-    });
-
-    source.addEventListener("permission_resolved", (event) => {
-      const data = parseEvent<PermissionResolvedEvent>(event);
-      if (!data) return;
-      setSession((current) => ({
-        ...current,
-        pendingPermissions: current.pendingPermissions.filter(
-          (item) => item.requestId !== data.requestId,
-        ),
-      }));
-    });
-
-    source.addEventListener("turn_completed", (event) => {
-      const data = parseEvent<TurnCompletedEvent>(event);
-      if (data?.error) setError(data.error);
-      void api.session().then(setSession).catch(() => {});
-    });
-
-    return () => source.close();
   }, []);
 
   const lastMessageLength = session.messages[session.messages.length - 1]?.text.length ?? 0;
