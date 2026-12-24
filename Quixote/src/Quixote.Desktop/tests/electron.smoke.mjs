@@ -68,9 +68,7 @@ async function runSmoke() {
     });
     win.on("pageerror", (err) => consoleErrors.push(err.message));
 
-    await win.waitForSelector('[data-testid="engine-status"]', { timeout: 25_000 });
-    const statusAttr = await win.getAttribute('[data-testid="engine-status"]', "data-state");
-    assert.equal(statusAttr, "available", "Expected engine status to be available");
+    await win.waitForSelector('[data-testid="engine-status"][data-state="available"]', { timeout: 25_000 });
 
     const loadedUrl = win.url();
     assert.match(loadedUrl, /^http:\/\/127\.0\.0\.1:\d+\//, `Expected loopback URL, got ${loadedUrl}`);
