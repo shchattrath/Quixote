@@ -1,14 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Moon, Play, RotateCw, Square, Sun, Terminal } from "lucide-react";
 import { api } from "./api";
+import { ChatWindowCard } from "./ChatWindowCard";
+import { MarkdownContent } from "./MarkdownContent";
 import {
   applyChunk,
   applyPermissionRequested,
   applyPermissionResolved,
   applyStateEvent,
   applyToolUpdate,
+  applyWindowClosed,
+  applyWindowCreated,
+  applyWindowPatched,
 } from "./sessionState";
 import type {
+  ChatWindow,
   ConnectionState,
   ProviderInfo,
   SessionMessage,
@@ -126,6 +132,9 @@ export default function App() {
         if (data.error) setError(data.error);
         void api.session().then(setSession).catch(() => {});
       },
+      onWindowCreated: (win) => setSession((current) => applyWindowCreated(current, win)),
+      onWindowPatched: (win) => setSession((current) => applyWindowPatched(current, win)),
+      onWindowClosed: (data) => setSession((current) => applyWindowClosed(current, data)),
     });
   }, []);
 
@@ -353,7 +362,7 @@ export default function App() {
         )}
 
         {session.messages.map((message) => (
-          <MessageItem key={message.id} message={message} />
+          <MessageItem key={message.id} message={message} windows={session.windows} theme={theme} />
         ))}
 
         {session.pendingPermissions.map((permission) => (
@@ -444,7 +453,15 @@ export default function App() {
   );
 }
 
-function MessageItem({ message }: { message: SessionMessage }) {
+function MessageItem({
+  message,
+  windows,
+  theme,
+}: {
+  message: SessionMessage;
+  windows?: Record<string, ChatWindow>;
+  theme: Theme;
+}) {
   const time = new Date(message.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
   if (message.role === "user") {
@@ -476,10 +493,16 @@ function MessageItem({ message }: { message: SessionMessage }) {
     );
   }
 
+  if (message.role === "window") {
+    const win = message.windowId ? windows?.[message.windowId] : undefined;
+    if (!win) return null;
+    return <ChatWindowCard window={win} theme={theme} />;
+  }
+
   return (
     <article className="bubble agent" data-testid={`message:assistant:${message.id}`}>
       <div className="bubble-main">
-        <div className="bubble-text">{message.text}</div>
+        <MarkdownContent text={message.text} />
         <div className="bubble-time">{time}</div>
       </div>
     </article>

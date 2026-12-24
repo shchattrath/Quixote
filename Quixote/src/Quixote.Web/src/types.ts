@@ -8,6 +8,21 @@ export type ConnectionState =
   | "Stalled"
   | "Error";
 
+export type ChatWindowStatus = "streaming" | "ready" | "error" | "closed";
+export type ChatWindowPlacement = "inline" | "dock" | "float";
+
+export interface ChatWindow {
+  id: string;
+  type: "mermaid" | "code_preview" | "diff" | "chart" | "html" | (string & {});
+  title: string;
+  status: ChatWindowStatus;
+  payload: Record<string, unknown>;
+  version: number;
+  updatedAt: string;
+  error?: string | null;
+  placement?: ChatWindowPlacement | null;
+}
+
 export interface ProviderInfo {
   id: string;
   displayName: string;
@@ -21,12 +36,13 @@ export interface HealthResponse {
 
 export interface SessionMessage {
   id: string;
-  role: "user" | "assistant" | "thought" | "tool";
+  role: "user" | "assistant" | "thought" | "tool" | "window";
   text: string;
   timestamp: string;
   toolCallId?: string | null;
   toolStatus?: string | null;
   toolKind?: string | null;
+  windowId?: string | null;
 }
 
 export interface PermissionOption {
@@ -51,6 +67,7 @@ export interface SessionSnapshot {
   sessionId: string | null;
   messages: SessionMessage[];
   pendingPermissions: PermissionRequest[];
+  windows?: Record<string, ChatWindow>;
 }
 
 export interface StartSessionRequest {
@@ -93,4 +110,8 @@ export interface TurnCompletedEvent {
   stopReason?: string;
   error?: string | null;
   errorCode?: number | null;
+}
+
+export interface WindowClosedEvent {
+  id: string;
 }

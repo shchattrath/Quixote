@@ -140,7 +140,7 @@ function configureSecurityPolicies() {
       "script-src 'self' 'sha256-+Cqndwm918d05kNVBzgX0yvxYXoDnDMMG/cYdpiU7gE='",
       "style-src 'self' 'unsafe-inline'",
       "font-src 'self'",
-      "img-src 'self' data: https: http:",
+      "img-src 'self' data: blob:",
       "connect-src 'self'",
       "object-src 'none'",
       "base-uri 'self'",
