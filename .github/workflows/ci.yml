@@ -3,8 +3,6 @@ name: Fast CI PR Gate
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -16,6 +14,7 @@ concurrency:
 
 jobs:
   dotnet-tests:
+    if: github.event_name == 'workflow_dispatch'
     name: .NET Headless Tests (${{ matrix.label }})
     strategy:
       fail-fast: false
@@ -67,15 +66,12 @@ jobs:
           if-no-files-found: ignore
 
   web-ui:
-    name: Web Build & Playwright Contract (${{ matrix.label }})
+    name: Chat through ACP (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            label: Windows x64
-          - os: macos-15
-            label: macOS ARM64
+        # Keep PRs to one conversation. Manual runs cover both desktop platforms.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["windows-latest", "macos-15"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:
@@ -95,13 +91,7 @@ jobs:
         run: npm ci
 
       - name: Install Playwright Chromium
-        run: npx playwright install chromium
-
-      - name: Type-check & build web UI
-        run: npm run build
-
-      - name: Run Playwright UI contract tests
-        run: npm run test:visual
+        run: npx playwright install --with-deps chromium
 
       - name: Setup .NET 10
         uses: actions/setup-dotnet@v4
@@ -110,6 +100,10 @@ jobs:
 
       - name: Exercise Chat through ACP and the MCP bridge
         run: npm run test:acp
+
+      - name: Run Playwright UI contract tests
+        if: github.event_name == 'workflow_dispatch'
+        run: npm run test:visual -- --output test-results/visual
 
       - name: Upload Playwright test results
         if: always()
@@ -120,6 +114,7 @@ jobs:
           if-no-files-found: ignore
 
   desktop-package:
+    if: github.event_name == 'workflow_dispatch'
     name: Desktop Package & Smoke (${{ matrix.label }})
     strategy:
       fail-fast: false

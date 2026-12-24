@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test:visual": "playwright test",
-    "test:acp": "dotnet build ../../tests/ConversationAgent -c Release && playwright test -c playwright.acp.config.ts"
+    "test:acp": "npm run build && dotnet build ../../tests/ConversationAgent -c Release && playwright test -c playwright.acp.config.ts"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.0",
