@@ -23,10 +23,8 @@ jobs:
         include:
           - os: windows-latest
             label: Windows x64
-            shell: pwsh
           - os: macos-15
             label: macOS ARM64
-            shell: bash
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -38,7 +36,6 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Test GroupChAIt Engine
-        shell: ${{ matrix.shell }}
         run: >
           dotnet test AgentEngine/tests/GroupChAIt.Tests/GroupChAIt.Tests.csproj
           -c Release
@@ -46,7 +43,6 @@ jobs:
           --logger "trx;LogFileName=GroupChAIt.Tests.trx"
 
       - name: Test Quixote Core, Host & Runner
-        shell: ${{ matrix.shell }}
         run: >
           dotnet test Quixote/tests/Quixote.Tests/Quixote.Tests.csproj
           -c Release
@@ -54,7 +50,6 @@ jobs:
           --logger "trx;LogFileName=Quixote.Tests.trx"
 
       - name: Test GroupChAIt Engine Adapter
-        shell: ${{ matrix.shell }}
         run: >
           dotnet test Quixote/tests/Quixote.Engines.GroupChAIt.Tests/Quixote.Engines.GroupChAIt.Tests.csproj
           -c Release
@@ -79,16 +74,13 @@ jobs:
         include:
           - os: windows-latest
             label: Windows x64
-            shell: pwsh
           - os: macos-15
             label: macOS ARM64
-            shell: bash
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:
       run:
         working-directory: Quixote/src/Quixote.Web
-        shell: ${{ matrix.shell }}
     steps:
       - uses: actions/checkout@v4
 
@@ -111,6 +103,14 @@ jobs:
       - name: Run Playwright UI contract tests
         run: npm run test:visual
 
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Exercise Chat through ACP and the MCP bridge
+        run: npm run test:acp
+
       - name: Upload Playwright test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -127,18 +127,15 @@ jobs:
         include:
           - os: windows-latest
             label: Windows x64
-            shell: pwsh
             rid: win-x64
           - os: macos-15
             label: macOS ARM64
-            shell: bash
             rid: osx-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     defaults:
       run:
         working-directory: Quixote/src/Quixote.Desktop
-        shell: ${{ matrix.shell }}
     steps:
       - uses: actions/checkout@v4
 
