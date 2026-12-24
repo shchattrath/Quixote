@@ -1,151 +1,96 @@
-export type DeliveryStatus = "Unknown" | "Queued" | "Starting" | "Running" | "Completed" | "Failed" | "Interrupted" | "Cancelled";
+export type ConnectionState =
+  | "Offline"
+  | "Starting"
+  | "AuthRequired"
+  | "Ready"
+  | "Working"
+  | "WaitingPermission"
+  | "Stalled"
+  | "Error";
 
-export interface Framing {
-  systemPrompt: string;
-  role: string | null;
-  instructions: string | null;
-}
-
-export interface PromptOption {
-  label: string;
-  description: string | null;
-}
-
-export interface PromptQuestion {
+export interface ProviderInfo {
   id: string;
-  header: string | null;
-  question: string;
-  options: PromptOption[] | null;
+  displayName: string;
+  supportsConfigOptions: boolean;
 }
 
-export interface PendingPrompt {
-  requestId: string;
-  requiresEngineUi: boolean;
-  questions: PromptQuestion[];
+export interface HealthResponse {
+  status: string;
+  providers: ProviderInfo[];
 }
 
-export interface PendingApproval {
-  requestId: string;
-  kind: string | null;
-  command: string | null;
-  workingDirectory: string | null;
-  reason: string | null;
-  grantRoot: string | null;
-  permissionsJson: string | null;
+export interface SessionMessage {
+  id: string;
+  role: "user" | "assistant" | "thought" | "tool";
+  text: string;
+  timestamp: string;
+  toolCallId?: string | null;
+  toolStatus?: string | null;
+  toolKind?: string | null;
 }
 
-export interface PendingHandoff {
-  requestId: string;
+export interface PermissionOption {
+  optionId: string;
+  name: string;
   kind: string;
 }
 
-export interface Agent {
-  id: string;
-  name: string;
-  pending: {
-    prompts: PendingPrompt[];
-    approvals: PendingApproval[];
-    handoffs: PendingHandoff[];
-  };
-  framing: Framing;
-  runtimeState: string | null;
-  workingDirectory: string | null;
-  provider: string | null;
-  model: string | null;
-  role: string | null;
-  detail: string | null;
+export interface PermissionRequest {
+  requestId: string;
+  toolCallId?: string | null;
+  title: string;
+  detail?: string | null;
+  options: PermissionOption[];
 }
 
-export interface DeliveryReceipt {
-  id: string;
-  recipientAgentId: string;
-  status: DeliveryStatus;
-  position: number | null;
-}
-
-export interface Message {
-  id: string;
-  agentId: string;
-  text: string;
-  createdAt: string;
-  deliveries: DeliveryReceipt[];
-}
-
-export interface AppState {
-  engineId: string;
-  capabilityNames: string[];
-  groupChAItBaseUrl: string;
-  isAvailable: boolean;
-  error: string | null;
-  lead: { name: string; role: string; identity: string; framing: Framing };
-  agents: Agent[];
-  notes: Note[];
-  roomControl: RoomControlState | null;
-  deliveryStates: DeliveryState[];
-  messages: Message[];
-}
-
-export interface RoomControlState {
-  isPaused: boolean;
+export interface SessionSnapshot {
+  state: ConnectionState;
   reason: string | null;
+  providerId: string | null;
+  cwd: string | null;
+  sessionId: string | null;
+  messages: SessionMessage[];
+  pendingPermissions: PermissionRequest[];
 }
 
-export interface AgentLifecycleRequest {
-  name: string;
-  workingDirectory?: string | null;
-  provider?: string | null;
-  model?: string | null;
-  framing: Framing | null;
+export interface StartSessionRequest {
+  providerId: string;
+  cwd: string;
+  model?: string;
+  reasoningEffort?: string;
+  allowAllActions?: boolean;
 }
 
-export interface AgentLifecycleInfo {
+export interface PromptResponse {
+  stopReason: string;
+  error?: string | null;
+  errorCode?: number | null;
+}
+
+export interface StateEvent {
+  state: ConnectionState;
+  reason?: string | null;
+}
+
+export interface ChunkEvent {
+  messageId?: string | null;
+  text: string;
+}
+
+export interface ToolUpdateEvent {
   id: string;
-  name: string;
-  runtimeState: string;
-  workingDirectory: string | null;
-  provider: string | null;
-  model: string | null;
-  role: string | null;
-  detail: string | null;
+  title?: string | null;
+  status?: string | null;
+  kind?: string | null;
 }
 
-export interface Note {
-  key: string;
-  content: string;
-  authorName: string;
-  updatedAt: string;
+export interface PermissionResolvedEvent {
+  requestId: string;
+  optionId?: string | null;
 }
 
-export interface DeliveryState {
-  id: string;
-  status: DeliveryStatus;
-  turnId: string | null;
-  error: string | null;
-  answer: string | null;
-}
-
-export interface AgentSettingsUpdate {
-  provider?: string | null;
-  model?: string | null;
-  reasoningEffort?: string | null;
-  providerAccountId?: string | null;
-}
-
-export interface McpServerConfig {
-  id?: string;
-  name: string;
-  description: string;
-  logoUrl: string | null;
-  transport: "http" | "stdio";
-  endpoint: string;
-  args?: string[];
-  enabled: boolean;
-  agentIds: string[];
-}
-
-export interface McpServer extends McpServerConfig {
-  id: string;
-  argumentCount: number;
-  connectionState: string;
-  lastTestResult: string | null;
+export interface TurnCompletedEvent {
+  stopReason?: string;
+  error?: string | null;
+  errorCode?: number | null;
 }

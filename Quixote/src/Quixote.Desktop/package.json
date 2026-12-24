@@ -6,7 +6,8 @@
   "main": "src/main.js",
   "scripts": {
     "stage": "node scripts/stage-resources.mjs",
-    "start": "electron .",
+    "start": "node scripts/stage-resources.mjs && electron .",
+    "start:unstaged": "electron .",
     "package": "node scripts/stage-resources.mjs && electron-forge package",
     "make": "node scripts/stage-resources.mjs && electron-forge make",
     "test:unit": "node --test tests/runner.test.mjs",

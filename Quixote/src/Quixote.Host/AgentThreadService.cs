@@ -1,0 +1,339 @@
+using System.Collections.Concurrent;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Channels;
+using Quixote.Engine;
+
+namespace Quixote.Host;
+
+public sealed record ThreadMessage(
+  string Id,
+  string Role,
+  string Text,
+  DateTimeOffset Timestamp,
+  string? ToolCallId = null,
+  string? ToolStatus = null,
+  string? ToolKind = null);
+
+public sealed record SessionSnapshot(
+  RuntimeConnectionState State,
+  string? Reason,
+  string? ProviderId,
+  string? Cwd,
+  string? SessionId,
+  IReadOnlyList<ThreadMessage> Messages,
+  IReadOnlyList<PermissionRequest> PendingPermissions);
+
+public sealed record SseEvent(string Type, string JsonData);
+
+/// <summary>
+/// Owns the single-agent thread history and runtime state, decoupled from the child ACP process.
+/// </summary>
+public sealed class AgentThreadService : IAsyncDisposable
+{
+  private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+  private readonly IProviderRuntime _runtime;
+  private readonly object _gate = new();
+  private readonly List<ThreadMessage> _messages = [];
+  private readonly Dictionary<string, int> _toolIndex = new(StringComparer.Ordinal);
+  private readonly Dictionary<string, PermissionRequest> _pendingPermissions = new(StringComparer.Ordinal);
+  private readonly ConcurrentDictionary<Guid, Channel<SseEvent>> _subscribers = new();
+  private readonly StringBuilder _streamText = new();
+  private readonly StringBuilder _streamThought = new();
+
+  private int _streamTextIndex = -1;
+  private int _streamThoughtIndex = -1;
+  private string? _lastReason;
+
+  public AgentThreadService(IProviderRuntime runtime)
+  {
+    _runtime = runtime;
+    _runtime.OnStateChanged += HandleStateChanged;
+    _runtime.OnTextChunk += HandleTextChunk;
+    _runtime.OnThoughtChunk += HandleThoughtChunk;
+    _runtime.OnToolUpdate += HandleToolUpdate;
+    _runtime.OnPermissionRequested += HandlePermissionRequested;
+    _runtime.OnTurnCompleted += HandleTurnCompleted;
+  }
+
+  public SessionSnapshot GetSnapshot()
+  {
+    lock (_gate)
+    {
+      FlushStreams();
+      return new SessionSnapshot(
+        _runtime.State,
+        _lastReason,
+        _runtime.ProviderId,
+        _runtime.Cwd,
+        _runtime.SessionId,
+        [.. _messages],
+        [.. _pendingPermissions.Values]);
+    }
+  }
+
+  public async Task<SessionSnapshot> StartAsync(
+    string cwd,
+    IReadOnlyList<McpServerConfig>? mcpServers,
+    RuntimeStartOptions options,
+    CancellationToken ct = default)
+  {
+    lock (_gate)
+    {
+      _messages.Clear();
+      _toolIndex.Clear();
+      _pendingPermissions.Clear();
+      ResetStreams();
+      _lastReason = null;
+    }
+
+    await _runtime.StartAsync(cwd, mcpServers, options, ct).ConfigureAwait(false);
+    return GetSnapshot();
+  }
+
+  public Task<TurnResult> SendPromptAsync(IReadOnlyList<PromptBlock> blocks, CancellationToken ct = default)
+  {
+    if (blocks.Count == 0)
+    {
+      throw new ArgumentException("At least one prompt block is required.", nameof(blocks));
+    }
+
+    if (_runtime.State != RuntimeConnectionState.Ready)
+    {
+      throw new InvalidOperationException($"Cannot send prompt while runtime is {_runtime.State}.");
+    }
+
+    var combined = string.Join("\n", blocks.Select(b => b.Text));
+    lock (_gate)
+    {
+      EndStreams();
+      _messages.Add(new ThreadMessage(
+        Guid.NewGuid().ToString("N"),
+        "user",
+        combined,
+        DateTimeOffset.UtcNow));
+    }
+
+    return _runtime.SendPromptAsync(blocks, ct);
+  }
+
+  public Task CancelTurnAsync(CancellationToken ct = default) => _runtime.CancelTurnAsync(ct);
+
+  public Task RespondPermissionAsync(string requestId, string? optionId, CancellationToken ct = default)
+  {
+    lock (_gate)
+    {
+      _pendingPermissions.Remove(requestId);
+    }
+    Broadcast("permission_resolved", new { requestId, optionId });
+    return _runtime.RespondPermissionAsync(requestId, optionId, ct);
+  }
+
+  public Task SetConfigOptionAsync(string key, string value, CancellationToken ct = default) =>
+    _runtime.SetConfigOptionAsync(key, value, ct);
+
+  public async Task<SessionSnapshot> StopAsync(CancellationToken ct = default)
+  {
+    lock (_gate)
+    {
+      _pendingPermissions.Clear();
+      EndStreams();
+    }
+    await _runtime.StopAsync(ct).ConfigureAwait(false);
+    return GetSnapshot();
+  }
+
+  public (Guid Id, ChannelReader<SseEvent> Reader) Subscribe()
+  {
+    var id = Guid.NewGuid();
+    var channel = Channel.CreateBounded<SseEvent>(new BoundedChannelOptions(256)
+    {
+      FullMode = BoundedChannelFullMode.DropOldest
+    });
+    _subscribers[id] = channel;
+    return (id, channel.Reader);
+  }
+
+  public void Unsubscribe(Guid id)
+  {
+    if (_subscribers.TryRemove(id, out var channel))
+    {
+      channel.Writer.TryComplete();
+    }
+  }
+
+  public async ValueTask DisposeAsync()
+  {
+    _runtime.OnStateChanged -= HandleStateChanged;
+    _runtime.OnTextChunk -= HandleTextChunk;
+    _runtime.OnThoughtChunk -= HandleThoughtChunk;
+    _runtime.OnToolUpdate -= HandleToolUpdate;
+    _runtime.OnPermissionRequested -= HandlePermissionRequested;
+    _runtime.OnTurnCompleted -= HandleTurnCompleted;
+
+    foreach (var (_, channel) in _subscribers)
+    {
+      channel.Writer.TryComplete();
+    }
+    _subscribers.Clear();
+    await _runtime.DisposeAsync().ConfigureAwait(false);
+  }
+
+  private void HandleStateChanged(RuntimeConnectionState state, string? reason)
+  {
+    lock (_gate)
+    {
+      _lastReason = reason;
+      if (state is RuntimeConnectionState.Ready or RuntimeConnectionState.Offline or RuntimeConnectionState.Error or RuntimeConnectionState.AuthRequired)
+      {
+        _pendingPermissions.Clear();
+        EndStreams();
+      }
+    }
+
+    Broadcast("state", new { state = state.ToString(), reason });
+  }
+
+  private void HandleTextChunk(string text)
+  {
+    string messageId;
+    lock (_gate)
+    {
+      if (_streamTextIndex < 0)
+      {
+        _streamText.Clear();
+        _streamText.Append(text);
+        messageId = Guid.NewGuid().ToString("N");
+        _messages.Add(new ThreadMessage(
+          messageId,
+          "assistant",
+          text,
+          DateTimeOffset.UtcNow));
+        _streamTextIndex = _messages.Count - 1;
+      }
+      else
+      {
+        _streamText.Append(text);
+        messageId = _messages[_streamTextIndex].Id;
+      }
+    }
+
+    Broadcast("text_chunk", new { messageId, text });
+  }
+
+  private void HandleThoughtChunk(string text)
+  {
+    string messageId;
+    lock (_gate)
+    {
+      if (_streamThoughtIndex < 0)
+      {
+        _streamThought.Clear();
+        _streamThought.Append(text);
+        messageId = Guid.NewGuid().ToString("N");
+        _messages.Add(new ThreadMessage(
+          messageId,
+          "thought",
+          text,
+          DateTimeOffset.UtcNow));
+        _streamThoughtIndex = _messages.Count - 1;
+      }
+      else
+      {
+        _streamThought.Append(text);
+        messageId = _messages[_streamThoughtIndex].Id;
+      }
+    }
+
+    Broadcast("thought_chunk", new { messageId, text });
+  }
+
+  private void HandleToolUpdate(ToolUpdate tool)
+  {
+    lock (_gate)
+    {
+      EndStreams();
+      if (_toolIndex.TryGetValue(tool.Id, out var index) && index < _messages.Count)
+      {
+        var existing = _messages[index];
+        _messages[index] = existing with
+        {
+          Text = tool.Title ?? existing.Text,
+          ToolStatus = tool.Status ?? existing.ToolStatus,
+          ToolKind = tool.Kind ?? existing.ToolKind
+        };
+      }
+      else
+      {
+        _messages.Add(new ThreadMessage(
+          Guid.NewGuid().ToString("N"),
+          "tool",
+          tool.Title ?? "Tool call",
+          DateTimeOffset.UtcNow,
+          ToolCallId: tool.Id,
+          ToolStatus: tool.Status,
+          ToolKind: tool.Kind));
+        _toolIndex[tool.Id] = _messages.Count - 1;
+      }
+    }
+
+    Broadcast("tool_update", tool);
+  }
+
+  private void HandlePermissionRequested(PermissionRequest request)
+  {
+    lock (_gate)
+    {
+      _pendingPermissions[request.RequestId] = request;
+    }
+
+    Broadcast("permission_requested", request);
+  }
+
+  private void HandleTurnCompleted(TurnResult result)
+  {
+    lock (_gate)
+    {
+      _pendingPermissions.Clear();
+      EndStreams();
+    }
+
+    Broadcast("turn_completed", result);
+  }
+
+  private void FlushStreams()
+  {
+    if (_streamTextIndex >= 0 && _streamTextIndex < _messages.Count)
+    {
+      _messages[_streamTextIndex] = _messages[_streamTextIndex] with { Text = _streamText.ToString() };
+    }
+    if (_streamThoughtIndex >= 0 && _streamThoughtIndex < _messages.Count)
+    {
+      _messages[_streamThoughtIndex] = _messages[_streamThoughtIndex] with { Text = _streamThought.ToString() };
+    }
+  }
+
+  private void EndStreams()
+  {
+    FlushStreams();
+    ResetStreams();
+  }
+
+  private void ResetStreams()
+  {
+    _streamTextIndex = -1;
+    _streamThoughtIndex = -1;
+    _streamText.Clear();
+    _streamThought.Clear();
+  }
+
+  private void Broadcast(string type, object payload)
+  {
+    var evt = new SseEvent(type, JsonSerializer.Serialize(payload, JsonOptions));
+    foreach (var (_, channel) in _subscribers)
+    {
+      channel.Writer.TryWrite(evt);
+    }
+  }
+}

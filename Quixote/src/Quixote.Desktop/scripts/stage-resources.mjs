@@ -8,7 +8,6 @@ const desktopRoot = path.resolve(__dirname, "..");
 const repoRoot = path.resolve(desktopRoot, "..", "..", "..");
 const webRoot = path.join(repoRoot, "Quixote", "src", "Quixote.Web");
 const runnerProject = path.join(repoRoot, "Quixote", "src", "Quixote.Runner", "Quixote.Runner.csproj");
-const bridgeProject = path.join(repoRoot, "AgentEngine", "src", "GroupChAIt.McpBridge", "GroupChAIt.McpBridge.csproj");
 const stagedRoot = path.join(desktopRoot, "staged-resources");
 
 function defaultRid() {
@@ -39,7 +38,6 @@ const stagedWeb = path.join(stagedRoot, "wwwroot");
 fs.cpSync(path.join(webRoot, "dist"), stagedWeb, { recursive: true });
 
 const stagedRunner = path.join(stagedRoot, "runner");
-const stagedBridge = path.join(stagedRoot, "mcp-bridge");
 
 // Self-contained publish without NativeAOT/trimming so the packaged app runs without a .NET SDK.
 run(
@@ -47,15 +45,9 @@ run(
   ["publish", runnerProject, "-c", "Release", "-r", rid, "--self-contained", "true", "-o", stagedRunner],
   repoRoot,
 );
-run(
-  "dotnet",
-  ["publish", bridgeProject, "-c", "Release", "-r", rid, "--self-contained", "true", "-o", stagedBridge],
-  repoRoot,
-);
 
 if (!isWinRid && process.platform !== "win32") {
   fs.chmodSync(path.join(stagedRunner, "Quixote.Runner"), 0o755);
-  fs.chmodSync(path.join(stagedBridge, "GroupChAIt.McpBridge"), 0o755);
 }
 
 console.log(`Staged Quixote desktop resources for ${rid} in ${stagedRoot}`);

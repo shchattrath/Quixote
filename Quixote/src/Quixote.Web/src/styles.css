@@ -385,13 +385,66 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
 }
 .status-dot.danger { background: var(--rust); }
 
+.nav-bottom {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .engine-control {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  margin-top: auto;
   padding: 18px 9px 0;
   border-top: 1px solid var(--line);
+}
+
+.settings-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 820px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 24px;
+  overflow-y: auto;
+}
+
+.settings-bar {
+  display: flex;
+  gap: 6px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+}
+
+.settings-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font: 500 13px/1 var(--sans);
+  cursor: pointer;
+}
+
+.settings-tab.active {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+.multi-agent-notice {
+  margin: 4px 0 0;
+  padding: 16px 20px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  color: var(--ink-soft);
+  font: 0.95rem/1.5 var(--serif);
+  text-align: center;
 }
 
 .live {
@@ -1471,4 +1524,94 @@ select.input { width: auto; cursor: pointer; }
 .prompt-dialog-actions {
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* Single-agent ACP overlay shell */
+.overlay-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+.overlay-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.overlay-brand,
+.overlay-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.compact-input {
+  height: 32px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.cwd-input {
+  width: 180px;
+}
+
+.overlay-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 8px 24px 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.status-pill.tone-ok { color: var(--sage-dark); background: var(--sage-soft); }
+.status-pill.tone-warn { color: var(--working-ink); background: var(--working-soft); }
+.status-pill.tone-danger { color: var(--danger); background: var(--danger-soft); }
+.status-pill.tone-idle { color: var(--muted); background: var(--idle-soft); }
+
+.thought-card {
+  align-self: flex-start;
+  max-width: min(760px, 92%);
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.thought-card summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.tool-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  max-width: min(760px, 92%);
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--ink-soft);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.tool-title {
+  overflow-wrap: anywhere;
+}
+
+.input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
