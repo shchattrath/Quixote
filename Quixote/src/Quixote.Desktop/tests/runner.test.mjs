@@ -44,7 +44,6 @@ test("resolveRuntimePaths selects platform binaries for packaged bundles", () =>
     platform: "darwin",
   });
   assert.equal(mac.runnerPath, path.join("/Applications/Quixote App.app/Contents/Resources", "runner", "Quixote.Runner"));
-  assert.equal(mac.mcpBridgePath, path.join("/Applications/Quixote App.app/Contents/Resources", "mcp-bridge", "GroupChAIt.McpBridge"));
   assert.equal(mac.wwwRootPath, path.join("/Applications/Quixote App.app/Contents/Resources", "wwwroot"));
 
   const win = resolveRuntimePaths({
@@ -55,7 +54,6 @@ test("resolveRuntimePaths selects platform binaries for packaged bundles", () =>
     platform: "win32",
   });
   assert.ok(win.runnerPath.endsWith("Quixote.Runner.exe"));
-  assert.ok(win.mcpBridgePath.endsWith("GroupChAIt.McpBridge.exe"));
 });
 
 test("buildRuntimeEnvironment augments minimal macOS Finder PATH", () => {
@@ -70,7 +68,6 @@ test("RunnerSupervisor rejects missing executable and malformed readiness output
   const missing = new RunnerSupervisor({
     runnerPath: path.join(os.tmpdir(), "nonexistent-quixote-runner-" + Date.now()),
     wwwRootPath: os.tmpdir(),
-    mcpBridgePath: os.tmpdir(),
   });
   await assert.rejects(() => missing.start(), /missing/i);
 

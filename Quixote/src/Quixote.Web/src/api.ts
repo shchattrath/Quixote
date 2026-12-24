@@ -1,4 +1,4 @@
-import type { AgentLifecycleInfo, AgentLifecycleRequest, AgentSettingsUpdate, AppState, DeliveryState, Framing, McpServer, McpServerConfig, Message } from "./types";
+import type { HealthResponse, PromptResponse, SessionSnapshot, StartSessionRequest } from "./types";
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(path, {
@@ -34,40 +34,16 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 const enc = encodeURIComponent;
 
 export const api = {
-  state: () => call<AppState>("GET", "/api/state"),
-  send: (agentId: string, text: string) =>
-    call<Message>("POST", "/api/messages", { agentId, text }),
-  delivery: (agentId: string, deliveryId: string) =>
-    call<DeliveryState>("GET", `/api/deliveries/${enc(agentId)}/${enc(deliveryId)}`),
-  framing: (agentId: string, framing: Framing) =>
-    call<Framing>("PUT", `/api/framing/${enc(agentId)}`, framing),
-  leadFraming: (framing: Framing) =>
-    call<Framing>("PUT", "/api/framing/lead", framing),
-  updateSettings: (agentId: string, settings: AgentSettingsUpdate) =>
-    call<unknown>("PUT", `/api/settings/${enc(agentId)}`, settings),
-  cancelTurn: (agentId: string, deliveryId?: string) =>
-    call("POST", `/api/turns/${enc(agentId)}/cancel`, { deliveryId }),
-  createAgent: (request: AgentLifecycleRequest) =>
-    call<AgentLifecycleInfo>("POST", "/api/agents", request),
-  updateAgent: (agentId: string, request: AgentLifecycleRequest) =>
-    call<AgentLifecycleInfo>("PUT", `/api/agents/${enc(agentId)}`, request),
-  deleteAgent: (agentId: string) =>
-    call("DELETE", `/api/agents/${enc(agentId)}`),
-  startAgent: (agentId: string, workingDirectory?: string) =>
-    call<AgentLifecycleInfo>("POST", `/api/agents/${enc(agentId)}/start`, { workingDirectory }),
-  stopAgent: (agentId: string) =>
-    call<AgentLifecycleInfo>("POST", `/api/agents/${enc(agentId)}/stop`),
-  prompt: (agentId: string, requestId: string, answers: Record<string, string[]>) =>
-    call("POST", `/api/prompts/${enc(agentId)}/${enc(requestId)}`, { answers }),
-  approval: (agentId: string, requestId: string, accept: boolean) =>
-    call("POST", `/api/approvals/${enc(agentId)}/${enc(requestId)}`, { accept }),
-  clear: (agentId: string) => call("POST", `/api/context/${enc(agentId)}`),
-  mcpServers: () =>
-    call<{ items: McpServer[] }>("GET", "/api/mcp/servers"),
-  createMcpServer: (config: McpServerConfig) =>
-    call<McpServer>("POST", "/api/mcp/servers", config),
-  updateMcpServer: (serverId: string, config: McpServerConfig) =>
-    call<McpServer>("PUT", `/api/mcp/servers/${enc(serverId)}`, config),
-  deleteMcpServer: (serverId: string) =>
-    call("DELETE", `/api/mcp/servers/${enc(serverId)}`),
+  health: () => call<HealthResponse>("GET", "/api/health"),
+  session: () => call<SessionSnapshot>("GET", "/api/session"),
+  start: (request: StartSessionRequest) =>
+    call<SessionSnapshot>("POST", "/api/session/start", request),
+  stop: () => call<SessionSnapshot>("POST", "/api/session/stop"),
+  prompt: (text: string) =>
+    call<PromptResponse>("POST", "/api/session/prompt", { text }),
+  cancel: () => call<{ cancelled: boolean }>("POST", "/api/session/cancel"),
+  setConfig: (key: string, value: string) =>
+    call<{ updated: boolean }>("POST", "/api/session/config", { key, value }),
+  respondPermission: (requestId: string, optionId: string | null) =>
+    call<{ resolved: boolean }>("POST", `/api/session/permissions/${enc(requestId)}`, { optionId }),
 };

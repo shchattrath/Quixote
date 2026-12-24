@@ -98,28 +98,22 @@ function resolveRuntimePaths({
   platform = process.platform,
 }) {
   const runnerBinary = exeName("Quixote.Runner", platform);
-  const bridgeBinary = exeName("GroupChAIt.McpBridge", platform);
 
   if (isPackaged) {
     return {
       runnerPath: env.QUIXOTE_RUNNER_PATH || path.join(resourcesPath, "runner", runnerBinary),
       wwwRootPath: env.QUIXOTE_WWWROOT_PATH || path.join(resourcesPath, "wwwroot"),
-      mcpBridgePath: env.QUIXOTE_MCP_BRIDGE_PATH || path.join(resourcesPath, "mcp-bridge", bridgeBinary),
     };
   }
 
   const repoRoot = path.resolve(desktopRoot, "..", "..", "..");
   const stagedRoot = path.join(desktopRoot, "staged-resources");
   const stagedRunner = path.join(stagedRoot, "runner", runnerBinary);
-  const stagedBridge = path.join(stagedRoot, "mcp-bridge", bridgeBinary);
   const stagedWeb = path.join(stagedRoot, "wwwroot");
 
   const defaultRunner = fs.existsSync(stagedRunner)
     ? stagedRunner
     : path.join(repoRoot, "Quixote", "src", "Quixote.Runner", "bin", "Release", "net10.0", runnerBinary);
-  const defaultBridge = fs.existsSync(stagedBridge)
-    ? stagedBridge
-    : path.join(repoRoot, "AgentEngine", "src", "GroupChAIt.McpBridge", "bin", "Release", "net10.0", bridgeBinary);
   const defaultWeb = fs.existsSync(path.join(stagedWeb, "index.html"))
     ? stagedWeb
     : path.join(repoRoot, "Quixote", "src", "Quixote.Web", "dist");
@@ -127,7 +121,6 @@ function resolveRuntimePaths({
   return {
     runnerPath: env.QUIXOTE_RUNNER_PATH || defaultRunner,
     wwwRootPath: env.QUIXOTE_WWWROOT_PATH || defaultWeb,
-    mcpBridgePath: env.QUIXOTE_MCP_BRIDGE_PATH || defaultBridge,
   };
 }
 
@@ -135,7 +128,6 @@ class RunnerSupervisor {
   constructor(options) {
     this.runnerPath = options.runnerPath;
     this.wwwRootPath = options.wwwRootPath;
-    this.mcpBridgePath = options.mcpBridgePath;
     this.env = options.env || buildRuntimeEnvironment();
     this.extraArgs = options.extraArgs || [];
     this.startTimeoutMs = options.startTimeoutMs || DEFAULT_START_TIMEOUT_MS;
@@ -157,8 +149,6 @@ class RunnerSupervisor {
     const args = [
       "--wwwroot",
       this.wwwRootPath,
-      "--mcp-bridge",
-      this.mcpBridgePath,
       ...this.extraArgs,
     ];
 
