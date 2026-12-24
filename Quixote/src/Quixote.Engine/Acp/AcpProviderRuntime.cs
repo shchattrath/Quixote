@@ -40,7 +40,20 @@ public sealed class ProcessAcpTransportFactory : IAcpTransportFactory
 
     if (!OperatingSystem.IsWindows())
     {
-      EnsureUnixToolPath(info, Path.GetDirectoryName(executable));
+      EnsureUnixToolPath(info, Path.GetDirectoryName(executable), options.PrependPathDirectory);
+    }
+    else if (!string.IsNullOrWhiteSpace(options.PrependPathDirectory) && Directory.Exists(options.PrependPathDirectory))
+    {
+      var existingPath = (info.Environment.TryGetValue("PATH", out var p) ? p : Environment.GetEnvironmentVariable("PATH")) ?? "";
+      info.Environment["PATH"] = options.PrependPathDirectory + Path.PathSeparator + existingPath;
+    }
+
+    if (options.Environment is not null)
+    {
+      foreach (var (key, value) in options.Environment)
+      {
+        info.Environment[key] = value;
+      }
     }
 
     foreach (var arg in provider.BuildArgs(options))
@@ -110,15 +123,13 @@ public sealed class ProcessAcpTransportFactory : IAcpTransportFactory
     return (mode & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0;
   }
 
-  private static void EnsureUnixToolPath(ProcessStartInfo info, string? executableDirectory)
+  private static void EnsureUnixToolPath(ProcessStartInfo info, string? executableDirectory, string? prependDirectory = null)
   {
     var existing = (info.Environment.TryGetValue("PATH", out var value)
       ? value
       : Environment.GetEnvironmentVariable("PATH")) ?? "";
-    var parts = existing
-      .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-      .ToList();
-    var seen = new HashSet<string>(parts, StringComparer.Ordinal);
+    var parts = new List<string>();
+    var seen = new HashSet<string>(StringComparer.Ordinal);
 
     void AddIfPresent(string? dir)
     {
@@ -128,6 +139,14 @@ public sealed class ProcessAcpTransportFactory : IAcpTransportFactory
       }
     }
 
+    AddIfPresent(prependDirectory);
+    foreach (var dir in existing.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+    {
+      if (seen.Add(dir))
+      {
+        parts.Add(dir);
+      }
+    }
     AddIfPresent(executableDirectory);
     foreach (var dir in DefaultFallbackDirectories())
     {
@@ -212,7 +231,8 @@ public sealed class ProcessAcpTransportFactory : IAcpTransportFactory
 public sealed class AcpProviderRuntime(
   IAcpTransportFactory? transportFactory = null,
   TimeSpan? defaultInactivityTimeout = null,
-  IReadOnlyDictionary<string, ProviderDescriptor>? providers = null) : IProviderRuntime
+  IReadOnlyDictionary<string, ProviderDescriptor>? providers = null,
+  Func<PermissionRequest, string?>? autoApprovePermission = null) : IProviderRuntime
 {
   private const int AuthRequiredErrorCode = -32000;
   private static readonly TimeSpan DefaultInactivityTimeout = TimeSpan.FromSeconds(45);
@@ -541,6 +561,16 @@ public sealed class AcpProviderRuntime(
 
   private async Task<string?> HandlePermissionAsync(PermissionRequest request, CancellationToken ct)
   {
+    if (autoApprovePermission is not null)
+    {
+      var autoOption = autoApprovePermission(request);
+      if (!string.IsNullOrWhiteSpace(autoOption))
+      {
+        RecordActivity();
+        return autoOption;
+      }
+    }
+
     var completion = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
     _permissions[request.RequestId] = completion;
     Transition(RuntimeConnectionState.WaitingPermission, request.Title);

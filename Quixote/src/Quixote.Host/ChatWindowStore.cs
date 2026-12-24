@@ -1,0 +1,401 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using Quixote.Engine;
+
+namespace Quixote.Host;
+
+public sealed record ChatWindow(
+  string Id,
+  string Type,
+  string Title,
+  string Status,
+  JsonElement Payload,
+  int Version,
+  DateTimeOffset UpdatedAt,
+  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Error = null,
+  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Placement = null);
+
+public sealed record CreateWindowResult(ChatWindow Window, bool Created);
+
+/// <summary>
+/// RFC 7396 JSON Merge Patch helper.
+/// </summary>
+public static class JsonMergePatch
+{
+  public static JsonNode? Apply(JsonNode? target, JsonNode? patch)
+  {
+    if (patch is not JsonObject patchObj)
+    {
+      return patch?.DeepClone();
+    }
+
+    var result = target is JsonObject targetObj
+      ? (JsonObject)targetObj.DeepClone()
+      : new JsonObject();
+
+    foreach (var (key, value) in patchObj)
+    {
+      if (value is null)
+      {
+        result.Remove(key);
+      }
+      else
+      {
+        result.TryGetPropertyValue(key, out var existing);
+        result[key] = Apply(existing, value);
+      }
+    }
+
+    return result;
+  }
+}
+
+/// <summary>
+/// In-memory normalized store for ChatWindow instances, owned by Quixote.Host.
+/// </summary>
+public sealed partial class ChatWindowStore
+{
+  public const int MaxWindows = 50;
+  private static readonly HashSet<string> ValidStatuses = new(StringComparer.Ordinal)
+  {
+    "streaming", "ready", "error", "closed"
+  };
+  private static readonly HashSet<string> ValidPlacements = new(StringComparer.Ordinal)
+  {
+    "inline", "dock", "float"
+  };
+
+  private readonly object _gate = new();
+  private readonly Dictionary<string, ChatWindow> _windows = new(StringComparer.Ordinal);
+
+  public IReadOnlyDictionary<string, ChatWindow> Snapshot()
+  {
+    lock (_gate)
+    {
+      return new Dictionary<string, ChatWindow>(_windows, StringComparer.Ordinal);
+    }
+  }
+
+  public IReadOnlyList<ChatWindow> List(bool includeClosed = false)
+  {
+    lock (_gate)
+    {
+      return _windows.Values
+        .Where(w => includeClosed || !string.Equals(w.Status, "closed", StringComparison.Ordinal))
+        .OrderBy(w => w.UpdatedAt)
+        .ToArray();
+    }
+  }
+
+  public ChatWindow? Get(string id)
+  {
+    lock (_gate)
+    {
+      return _windows.GetValueOrDefault(id);
+    }
+  }
+
+  public void Clear()
+  {
+    lock (_gate)
+    {
+      _windows.Clear();
+    }
+  }
+
+  public CreateWindowResult CreateOrUpsert(JsonObject body)
+  {
+    var id = GetOptionalString(body, "id") ?? $"win_{Guid.NewGuid():N}"[..16];
+    ValidateId(id);
+
+    var type = GetOptionalString(body, "type");
+    if (string.IsNullOrWhiteSpace(type) || type.Length > 64)
+    {
+      throw new ArgumentException("Window 'type' is required (1-64 chars).");
+    }
+
+    var title = GetOptionalString(body, "title") ?? type;
+    var status = GetOptionalString(body, "status") ?? "ready";
+    ValidateStatus(status);
+
+    var placement = GetOptionalString(body, "placement") ?? "inline";
+    ValidatePlacement(placement);
+
+    var error = GetOptionalString(body, "error");
+    var payload = body.TryGetPropertyValue("payload", out var payloadNode) && payloadNode is not null
+      ? ToJsonElement(payloadNode)
+      : ToJsonElement(new JsonObject());
+
+    lock (_gate)
+    {
+      if (_windows.TryGetValue(id, out var existing))
+      {
+        var updated = existing with
+        {
+          Type = type,
+          Title = title,
+          Status = status,
+          Payload = payload,
+          Version = existing.Version + 1,
+          UpdatedAt = DateTimeOffset.UtcNow,
+          Error = error,
+          Placement = placement
+        };
+        _windows[id] = updated;
+        return new CreateWindowResult(updated, Created: false);
+      }
+
+      if (_windows.Count >= MaxWindows)
+      {
+        throw new InvalidOperationException($"Maximum window limit ({MaxWindows}) reached.");
+      }
+
+      var created = new ChatWindow(
+        Id: id,
+        Type: type,
+        Title: title,
+        Status: status,
+        Payload: payload,
+        Version: 1,
+        UpdatedAt: DateTimeOffset.UtcNow,
+        Error: error,
+        Placement: placement);
+      _windows[id] = created;
+      return new CreateWindowResult(created, Created: true);
+    }
+  }
+
+  public ChatWindow Patch(string id, JsonObject patch)
+  {
+    ValidateId(id);
+    lock (_gate)
+    {
+      if (!_windows.TryGetValue(id, out var existing))
+      {
+        throw new KeyNotFoundException($"Window '{id}' not found.");
+      }
+
+      if (string.Equals(existing.Status, "closed", StringComparison.Ordinal))
+      {
+        throw new InvalidOperationException($"Window '{id}' is closed and cannot be patched.");
+      }
+
+      var title = existing.Title;
+      if (patch.TryGetPropertyValue("title", out var titleNode) && titleNode is not null)
+      {
+        title = RequireString(titleNode, "title");
+      }
+
+      var status = existing.Status;
+      var hasExplicitStatus = false;
+      if (patch.TryGetPropertyValue("status", out var statusNode) && statusNode is not null)
+      {
+        status = RequireString(statusNode, "status");
+        ValidateStatus(status);
+        hasExplicitStatus = true;
+      }
+
+      var placement = existing.Placement;
+      if (patch.TryGetPropertyValue("placement", out var placementNode))
+      {
+        if (placementNode is null)
+        {
+          placement = null;
+        }
+        else
+        {
+          placement = RequireString(placementNode, "placement");
+          ValidatePlacement(placement);
+        }
+      }
+
+      var error = existing.Error;
+      var hasExplicitError = patch.TryGetPropertyValue("error", out var errorNode);
+      if (hasExplicitError)
+      {
+        error = errorNode is null ? null : RequireString(errorNode, "error");
+        if (!hasExplicitStatus && !string.IsNullOrEmpty(error))
+        {
+          status = "error";
+        }
+      }
+      else if (hasExplicitStatus && status is "ready" or "streaming")
+      {
+        error = null;
+      }
+
+      var payload = existing.Payload;
+      if (patch.TryGetPropertyValue("payload", out var payloadPatch))
+      {
+        var currentPayloadNode = JsonNode.Parse(existing.Payload.GetRawText());
+        var merged = JsonMergePatch.Apply(currentPayloadNode, payloadPatch) ?? new JsonObject();
+        payload = ToJsonElement(merged);
+      }
+
+      var updated = existing with
+      {
+        Title = title,
+        Status = status,
+        Payload = payload,
+        Version = existing.Version + 1,
+        UpdatedAt = DateTimeOffset.UtcNow,
+        Error = error,
+        Placement = placement
+      };
+      _windows[id] = updated;
+      return updated;
+    }
+  }
+
+  public ChatWindow Close(string id)
+  {
+    ValidateId(id);
+    lock (_gate)
+    {
+      if (!_windows.TryGetValue(id, out var existing))
+      {
+        throw new KeyNotFoundException($"Window '{id}' not found.");
+      }
+
+      var closed = existing with
+      {
+        Status = "closed",
+        Version = existing.Version + 1,
+        UpdatedAt = DateTimeOffset.UtcNow
+      };
+      _windows[id] = closed;
+      return closed;
+    }
+  }
+
+  private static string RequireString(JsonNode node, string fieldName)
+  {
+    if (node is JsonValue val && val.TryGetValue<string>(out var s))
+    {
+      return s;
+    }
+    throw new ArgumentException($"Window field '{fieldName}' must be a string.");
+  }
+
+  private static string? GetOptionalString(JsonObject obj, string key)
+  {
+    return obj.TryGetPropertyValue(key, out var node) && node is JsonValue val && val.TryGetValue<string>(out var s)
+      ? s
+      : null;
+  }
+
+  private static JsonElement ToJsonElement(JsonNode node)
+  {
+    using var doc = JsonDocument.Parse(node.ToJsonString());
+    return doc.RootElement.Clone();
+  }
+
+  private static void ValidateId(string id)
+  {
+    if (!WindowIdPattern().IsMatch(id))
+    {
+      throw new ArgumentException("Window 'id' must be 1-64 alphanumeric, '-', or '_' characters.");
+    }
+  }
+
+  private static void ValidateStatus(string status)
+  {
+    if (!ValidStatuses.Contains(status))
+    {
+      throw new ArgumentException($"Invalid window status '{status}'.");
+    }
+  }
+
+  private static void ValidatePlacement(string placement)
+  {
+    if (!ValidPlacements.Contains(placement))
+    {
+      throw new ArgumentException($"Invalid window placement '{placement}'.");
+    }
+  }
+
+  [GeneratedRegex(@"^[A-Za-z0-9_-]{1,64}$", RegexOptions.CultureInvariant)]
+  private static partial Regex WindowIdPattern();
+}
+
+/// <summary>
+/// Strict auto-approval policy for `qx win` CLI commands (allow_once only, no shell chaining).
+/// </summary>
+public static class QxWinPermissionPolicy
+{
+  private static readonly string[] ForbiddenTokens =
+    [";", "&", "|", "`", "$(", ">", "<", "\n", "\r", "%", "^", "!"];
+
+  public static string? TryAutoApprove(PermissionRequest request)
+  {
+    var command = ExtractCommand(request.Detail);
+    if (string.IsNullOrWhiteSpace(command))
+    {
+      return null;
+    }
+
+    var trimmed = command.Trim();
+    if (!trimmed.Equals("qx win", StringComparison.Ordinal) &&
+        !trimmed.StartsWith("qx win ", StringComparison.Ordinal))
+    {
+      return null;
+    }
+
+    foreach (var token in ForbiddenTokens)
+    {
+      if (trimmed.Contains(token, StringComparison.Ordinal))
+      {
+        return null;
+      }
+    }
+
+    // Never auto-select allow_always; require an explicit allow_once option.
+    foreach (var option in request.Options)
+    {
+      if (string.Equals(option.Kind, "allow_once", StringComparison.OrdinalIgnoreCase) ||
+          (option.OptionId.Contains("allow_once", StringComparison.OrdinalIgnoreCase) &&
+           !option.OptionId.Contains("always", StringComparison.OrdinalIgnoreCase)))
+      {
+        return option.OptionId;
+      }
+    }
+
+    return null;
+  }
+
+  private static string? ExtractCommand(string? detail)
+  {
+    if (string.IsNullOrWhiteSpace(detail))
+    {
+      return null;
+    }
+
+    var trimmed = detail.Trim();
+    if (trimmed.StartsWith('{'))
+    {
+      try
+      {
+        using var doc = JsonDocument.Parse(trimmed);
+        if (doc.RootElement.ValueKind == JsonValueKind.Object)
+        {
+          if (doc.RootElement.TryGetProperty("command", out var cmd) && cmd.ValueKind == JsonValueKind.String)
+          {
+            return cmd.GetString();
+          }
+          if (doc.RootElement.TryGetProperty("cmd", out var cmd2) && cmd2.ValueKind == JsonValueKind.String)
+          {
+            return cmd2.GetString();
+          }
+        }
+      }
+      catch (JsonException)
+      {
+      }
+      return null;
+    }
+
+    return trimmed;
+  }
+}

@@ -30,7 +30,9 @@ public sealed record RuntimeStartOptions(
   string? Model = null,
   string? ReasoningEffort = null,
   bool AllowAllActions = false,
-  TimeSpan? InactivityTimeout = null);
+  TimeSpan? InactivityTimeout = null,
+  IReadOnlyDictionary<string, string>? Environment = null,
+  string? PrependPathDirectory = null);
 
 public sealed record TurnResult(
   string StopReason,

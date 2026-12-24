@@ -1,0 +1,56 @@
+#!/bin/sh
+set -eu
+
+if [ "${1:-}" != "win" ]; then
+  echo "Usage: qx win <create|patch|close|list|get> [args]" >&2
+  exit 2
+fi
+shift
+
+: "${QUIXOTE_HOST_URL:?QUIXOTE_HOST_URL is not set}"
+: "${QUIXOTE_SESSION_TOKEN:?QUIXOTE_SESSION_TOKEN is not set}"
+
+SUB="${1:-}"
+[ -n "$SUB" ] && shift || { echo "Usage: qx win <create|patch|close|list|get>" >&2; exit 2; }
+
+AUTH="Authorization: Bearer ${QUIXOTE_SESSION_TOKEN}"
+BASE="${QUIXOTE_HOST_URL%/}/api/windows"
+
+case "$SUB" in
+  list)
+    exec curl --fail-with-body -sS -H "$AUTH" "$BASE"
+    ;;
+  get)
+    ID="${1:?Missing window id}"
+    exec curl --fail-with-body -sS -H "$AUTH" "$BASE/$ID"
+    ;;
+  close)
+    ID="${1:?Missing window id}"
+    exec curl --fail-with-body -sS -X DELETE -H "$AUTH" "$BASE/$ID"
+    ;;
+  create|patch)
+    ID=""
+    if [ "$SUB" = "patch" ]; then
+      ID="${1:?Missing window id}"
+      shift
+    fi
+    BODY=""
+    if [ "${1:-}" = "--json" ]; then
+      BODY="${2:?Missing JSON body}"
+    elif [ "${1:-}" = "--stdin" ] || [ ! -t 0 ]; then
+      BODY="$(cat)"
+    else
+      echo "Provide JSON via --json '<json>' or piped stdin." >&2
+      exit 2
+    fi
+    if [ "$SUB" = "create" ]; then
+      printf '%s' "$BODY" | curl --fail-with-body -sS -X POST -H "$AUTH" -H "Content-Type: application/json" --data-binary @- "$BASE"
+    else
+      printf '%s' "$BODY" | curl --fail-with-body -sS -X PATCH -H "$AUTH" -H "Content-Type: application/json" --data-binary @- "$BASE/$ID"
+    fi
+    ;;
+  *)
+    echo "Unknown subcommand: $SUB" >&2
+    exit 2
+    ;;
+esac
