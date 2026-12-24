@@ -149,7 +149,12 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         await WriteJsonAsync(res, 200, new
         {
           status = "ok",
-          providers = ProviderCatalog.BuiltIn.Values.Select(p => new { id = p.Id, displayName = p.DisplayName })
+          providers = ProviderCatalog.BuiltIn.Values.Select(p => new
+          {
+            id = p.Id,
+            displayName = p.DisplayName,
+            supportsConfigOptions = p.SupportsConfigOptions
+          })
         }).ConfigureAwait(false);
         return;
       }
@@ -235,7 +240,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
       await WriteJsonAsync(res, 404, new { error = "Not found." }).ConfigureAwait(false);
     }
-    catch (ArgumentException error)
+    catch (Exception error) when (error is ArgumentException or JsonException)
     {
       await WriteJsonAsync(res, 400, new { error = error.Message }).ConfigureAwait(false);
     }
@@ -246,6 +251,10 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     catch (InvalidOperationException error)
     {
       await WriteJsonAsync(res, 409, new { error = error.Message }).ConfigureAwait(false);
+    }
+    catch (AcpRpcException error)
+    {
+      await WriteJsonAsync(res, 502, new { error = error.Message, code = error.Code }).ConfigureAwait(false);
     }
     catch (Exception error) when (error is not OutOfMemoryException)
     {
@@ -292,8 +301,9 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       relative = "index.html";
     }
 
+    var rootPrefix = Path.TrimEndingDirectorySeparator(_wwwRoot!) + Path.DirectorySeparatorChar;
     var candidate = Path.GetFullPath(Path.Combine(_wwwRoot!, relative));
-    if (!candidate.StartsWith(_wwwRoot!, StringComparison.Ordinal) || !File.Exists(candidate))
+    if (!candidate.StartsWith(rootPrefix, StringComparison.Ordinal) || !File.Exists(candidate))
     {
       candidate = Path.Combine(_wwwRoot!, "index.html");
       if (!File.Exists(candidate))

@@ -326,7 +326,8 @@ public sealed class AcpTransportClient(TextReader reader, TextWriter writer) : I
       if (hasId)
       {
         var requestId = id.Clone();
-        _ = Task.Run(() => HandleRequestAsync(requestId, method, parameters));
+        var stopToken = _stop.Token;
+        _ = Task.Run(() => HandleRequestAsync(requestId, method, parameters, stopToken));
       }
       else
       {
@@ -399,7 +400,7 @@ public sealed class AcpTransportClient(TextReader reader, TextWriter writer) : I
     }
   }
 
-  private async Task HandleRequestAsync(JsonElement id, string method, JsonElement parameters)
+  private async Task HandleRequestAsync(JsonElement id, string method, JsonElement parameters, CancellationToken stopToken)
   {
     JsonObject? result = null;
     if (method == "session/request_permission")
@@ -410,9 +411,9 @@ public sealed class AcpTransportClient(TextReader reader, TextWriter writer) : I
       {
         try
         {
-          optionId = await OnPermissionRequested(request, _stop.Token).ConfigureAwait(false);
+          optionId = await OnPermissionRequested(request, stopToken).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (Exception error) when (error is OperationCanceledException or ObjectDisposedException)
         {
           optionId = null;
         }
@@ -446,7 +447,7 @@ public sealed class AcpTransportClient(TextReader reader, TextWriter writer) : I
 
     try
     {
-      await WriteAsync(message, _stop.Token).ConfigureAwait(false);
+      await WriteAsync(message, stopToken).ConfigureAwait(false);
     }
     catch (Exception error) when (
       error is IOException or ObjectDisposedException or OperationCanceledException)

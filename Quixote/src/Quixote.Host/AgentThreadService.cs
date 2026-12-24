@@ -94,6 +94,16 @@ public sealed class AgentThreadService : IAsyncDisposable
 
   public Task<TurnResult> SendPromptAsync(IReadOnlyList<PromptBlock> blocks, CancellationToken ct = default)
   {
+    if (blocks.Count == 0)
+    {
+      throw new ArgumentException("At least one prompt block is required.", nameof(blocks));
+    }
+
+    if (_runtime.State != RuntimeConnectionState.Ready)
+    {
+      throw new InvalidOperationException($"Cannot send prompt while runtime is {_runtime.State}.");
+    }
+
     var combined = string.Join("\n", blocks.Select(b => b.Text));
     lock (_gate)
     {
@@ -116,6 +126,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     {
       _pendingPermissions.Remove(requestId);
     }
+    Broadcast("permission_resolved", new { requestId, optionId });
     return _runtime.RespondPermissionAsync(requestId, optionId, ct);
   }
 
@@ -154,6 +165,13 @@ public sealed class AgentThreadService : IAsyncDisposable
 
   public async ValueTask DisposeAsync()
   {
+    _runtime.OnStateChanged -= HandleStateChanged;
+    _runtime.OnTextChunk -= HandleTextChunk;
+    _runtime.OnThoughtChunk -= HandleThoughtChunk;
+    _runtime.OnToolUpdate -= HandleToolUpdate;
+    _runtime.OnPermissionRequested -= HandlePermissionRequested;
+    _runtime.OnTurnCompleted -= HandleTurnCompleted;
+
     foreach (var (_, channel) in _subscribers)
     {
       channel.Writer.TryComplete();
@@ -167,8 +185,9 @@ public sealed class AgentThreadService : IAsyncDisposable
     lock (_gate)
     {
       _lastReason = reason;
-      if (state is RuntimeConnectionState.Ready or RuntimeConnectionState.Offline or RuntimeConnectionState.Error)
+      if (state is RuntimeConnectionState.Ready or RuntimeConnectionState.Offline or RuntimeConnectionState.Error or RuntimeConnectionState.AuthRequired)
       {
+        _pendingPermissions.Clear();
         EndStreams();
       }
     }
@@ -178,14 +197,16 @@ public sealed class AgentThreadService : IAsyncDisposable
 
   private void HandleTextChunk(string text)
   {
+    string messageId;
     lock (_gate)
     {
       if (_streamTextIndex < 0)
       {
         _streamText.Clear();
         _streamText.Append(text);
+        messageId = Guid.NewGuid().ToString("N");
         _messages.Add(new ThreadMessage(
-          Guid.NewGuid().ToString("N"),
+          messageId,
           "assistant",
           text,
           DateTimeOffset.UtcNow));
@@ -194,22 +215,25 @@ public sealed class AgentThreadService : IAsyncDisposable
       else
       {
         _streamText.Append(text);
+        messageId = _messages[_streamTextIndex].Id;
       }
     }
 
-    Broadcast("text_chunk", new { text });
+    Broadcast("text_chunk", new { messageId, text });
   }
 
   private void HandleThoughtChunk(string text)
   {
+    string messageId;
     lock (_gate)
     {
       if (_streamThoughtIndex < 0)
       {
         _streamThought.Clear();
         _streamThought.Append(text);
+        messageId = Guid.NewGuid().ToString("N");
         _messages.Add(new ThreadMessage(
-          Guid.NewGuid().ToString("N"),
+          messageId,
           "thought",
           text,
           DateTimeOffset.UtcNow));
@@ -218,10 +242,11 @@ public sealed class AgentThreadService : IAsyncDisposable
       else
       {
         _streamThought.Append(text);
+        messageId = _messages[_streamThoughtIndex].Id;
       }
     }
 
-    Broadcast("thought_chunk", new { text });
+    Broadcast("thought_chunk", new { messageId, text });
   }
 
   private void HandleToolUpdate(ToolUpdate tool)
@@ -270,6 +295,7 @@ public sealed class AgentThreadService : IAsyncDisposable
   {
     lock (_gate)
     {
+      _pendingPermissions.Clear();
       EndStreams();
     }
 

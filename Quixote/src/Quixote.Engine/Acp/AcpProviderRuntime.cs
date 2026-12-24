@@ -227,7 +227,7 @@ public sealed class AcpProviderRuntime(
   private TimeSpan _inactivityTimeout;
   private CancellationTokenSource? _activeTurnCts;
   private long _lastActivityTicks;
-  private bool _stopping;
+  private volatile bool _stopping;
 
   public RuntimeConnectionState State { get; private set; } = RuntimeConnectionState.Offline;
   public string? SessionId { get; private set; }
@@ -277,12 +277,18 @@ public sealed class AcpProviderRuntime(
       _client.Start();
       RecordActivity();
 
-      await _client.InitializeAsync(ct: ct).ConfigureAwait(false);
-      SessionId = await _client.NewSessionAsync(Cwd, mcpServers, ct).ConfigureAwait(false);
+      using var startTimeoutCts = _inactivityTimeout > TimeSpan.Zero && _inactivityTimeout != Timeout.InfiniteTimeSpan
+        ? CancellationTokenSource.CreateLinkedTokenSource(ct)
+        : null;
+      startTimeoutCts?.CancelAfter(_inactivityTimeout);
+      var startToken = startTimeoutCts?.Token ?? ct;
+
+      await _client.InitializeAsync(ct: startToken).ConfigureAwait(false);
+      SessionId = await _client.NewSessionAsync(Cwd, mcpServers, startToken).ConfigureAwait(false);
 
       if (provider.SupportsConfigOptions)
       {
-        await ApplyBestEffortConfigAsync(options, ct).ConfigureAwait(false);
+        await ApplyBestEffortConfigAsync(options, startToken).ConfigureAwait(false);
       }
 
       Transition(RuntimeConnectionState.Ready);
@@ -312,10 +318,14 @@ public sealed class AcpProviderRuntime(
       throw new ArgumentException("At least one prompt block is required.", nameof(blocks));
     }
 
-    var (client, sessionId) = RequireReady();
+    var (client, sessionId) = RequireReadyForPrompt();
     using var turnCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
     lock (_gate)
     {
+      if (State != RuntimeConnectionState.Ready || _activeTurnCts is not null)
+      {
+        throw new InvalidOperationException("A turn is already in progress.");
+      }
       _activeTurnCts = turnCts;
     }
 
@@ -444,7 +454,12 @@ public sealed class AcpProviderRuntime(
     string value,
     CancellationToken ct = default)
   {
-    var (client, sessionId) = RequireReady();
+    if (_provider is not null && !_provider.SupportsConfigOptions)
+    {
+      throw new InvalidOperationException(
+        $"{_provider.DisplayName} does not support runtime config option updates.");
+    }
+    var (client, sessionId) = RequireActiveSession();
     await client.SetConfigOptionAsync(sessionId, key, value, ct).ConfigureAwait(false);
   }
 
@@ -452,9 +467,14 @@ public sealed class AcpProviderRuntime(
   {
     _stopping = true;
     CancelPendingPermissions();
+    CancellationTokenSource? turnCts;
+    lock (_gate)
+    {
+      turnCts = _activeTurnCts;
+    }
     try
     {
-      _activeTurnCts?.Cancel();
+      turnCts?.Cancel();
     }
     catch (ObjectDisposedException)
     {
@@ -538,7 +558,7 @@ public sealed class AcpProviderRuntime(
   private void HandleClosed(Exception? error)
   {
     CancelPendingPermissions();
-    if (_stopping || State is RuntimeConnectionState.Offline or RuntimeConnectionState.AuthRequired)
+    if (_stopping || State is RuntimeConnectionState.Offline or RuntimeConnectionState.AuthRequired or RuntimeConnectionState.Error)
     {
       return;
     }
@@ -586,7 +606,17 @@ public sealed class AcpProviderRuntime(
     }
   }
 
-  private (AcpTransportClient Client, string SessionId) RequireReady()
+  private (AcpTransportClient Client, string SessionId) RequireReadyForPrompt()
+  {
+    var (client, sessionId) = RequireActiveSession();
+    if (State != RuntimeConnectionState.Ready)
+    {
+      throw new InvalidOperationException($"Provider runtime is not ready (current state: {State}).");
+    }
+    return (client, sessionId);
+  }
+
+  private (AcpTransportClient Client, string SessionId) RequireActiveSession()
   {
     if (_client is null || SessionId is null || State is RuntimeConnectionState.Offline or RuntimeConnectionState.Error or RuntimeConnectionState.AuthRequired)
     {

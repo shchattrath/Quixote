@@ -309,6 +309,102 @@ public sealed class AcpProviderRuntimeTests
     Assert.Equal(RuntimeConnectionState.Ready, snapshot!.State);
     Assert.Contains(snapshot.Messages, m => m.Role == "user" && m.Text == "ping");
     Assert.Contains(snapshot.Messages, m => m.Role == "assistant" && m.Text == "Hello from host");
+
+    // Verify malformed JSON returns 400 (not 500).
+    var badRes = await http.PostAsync("/api/session/prompt", new StringContent("{bad json", Encoding.UTF8, "application/json"));
+    Assert.Equal(System.Net.HttpStatusCode.BadRequest, badRes.StatusCode);
+
+    // Verify SSE /api/events emits initial state, text_chunk (with messageId), and turn_completed.
+    using var sseCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+    using var sseReq = new HttpRequestMessage(HttpMethod.Get, "/api/events");
+    using var sseRes = await http.SendAsync(sseReq, HttpCompletionOption.ResponseHeadersRead, sseCts.Token);
+    sseRes.EnsureSuccessStatusCode();
+    await using var sseStream = await sseRes.Content.ReadAsStreamAsync(sseCts.Token);
+    using var sseReader = new StreamReader(sseStream, Encoding.UTF8);
+
+    var initialEvent = await sseReader.ReadLineAsync(sseCts.Token);
+    Assert.Equal("event: state", initialEvent);
+    var initialData = await sseReader.ReadLineAsync(sseCts.Token);
+    Assert.Contains("\"Ready\"", initialData);
+    await sseReader.ReadLineAsync(sseCts.Token); // blank line
+
+    var secondPromptTask = http.PostAsJsonAsync("/api/session/prompt", new { text = "ping2" }, sseCts.Token);
+    var seenEvents = new List<string>();
+    while (!seenEvents.Any(e => e.StartsWith("event: turn_completed", StringComparison.Ordinal)))
+    {
+      var line = await sseReader.ReadLineAsync(sseCts.Token);
+      if (line is null) break;
+      if (line.Length > 0) seenEvents.Add(line);
+    }
+    await secondPromptTask;
+    Assert.Contains(seenEvents, l => l.Contains("\"messageId\"", StringComparison.Ordinal) && l.Contains("Hello from host", StringComparison.Ordinal));
+  }
+
+  [Fact]
+  public async Task ConcurrentPrompt_IsRejectedWithoutCorruptingState()
+  {
+    var releasePrompt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var fake = new FakeAcpTransport(async (msg, reply) =>
+    {
+      var id = msg["id"]?.GetValue<long>();
+      var method = msg["method"]?.GetValue<string>();
+      if (method == "initialize")
+      {
+        reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["protocolVersion"] = 1 } });
+      }
+      else if (method == "session/new")
+      {
+        reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["sessionId"] = "sess-conc" } });
+      }
+      else if (method == "session/prompt")
+      {
+        await releasePrompt.Task;
+        reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["stopReason"] = "end_turn" } });
+      }
+    });
+
+    await using var runtime = new AcpProviderRuntime(new SingleTransportFactory(fake));
+    await runtime.StartAsync(Path.GetTempPath(), null, new RuntimeStartOptions("copilot"));
+
+    var firstTurn = runtime.SendPromptAsync([new PromptBlock("text", "first")]);
+    await Assert.ThrowsAsync<InvalidOperationException>(
+      () => runtime.SendPromptAsync([new PromptBlock("text", "second")]));
+
+    releasePrompt.SetResult(true);
+    var result = await firstTurn.WaitAsync(TimeSpan.FromSeconds(2));
+    Assert.Equal("end_turn", result.StopReason);
+    Assert.Equal(RuntimeConnectionState.Ready, runtime.State);
+  }
+
+  [Fact]
+  public async Task UnsupportedServerRequest_ReturnsMethodNotFound()
+  {
+    FakeAcpTransport? fake = null;
+    fake = new FakeAcpTransport(async (msg, reply) =>
+    {
+      var id = msg["id"]?.GetValue<long>();
+      var method = msg["method"]?.GetValue<string>();
+      if (method == "initialize")
+      {
+        reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["protocolVersion"] = 1 } });
+      }
+      else if (method == "session/new")
+      {
+        reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["sessionId"] = "sess-rpc" } });
+      }
+      else if (method == "session/prompt")
+      {
+        reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = 77, ["method"] = "unknown/method", ["params"] = new JsonObject() });
+        var resp = await fake!.WaitForClientResponseAsync(77);
+        Assert.Equal(-32601, resp["error"]?["code"]?.GetValue<int>());
+        reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["stopReason"] = "end_turn" } });
+      }
+    });
+
+    await using var runtime = new AcpProviderRuntime(new SingleTransportFactory(fake));
+    await runtime.StartAsync(Path.GetTempPath(), null, new RuntimeStartOptions("copilot"));
+    var result = await runtime.SendPromptAsync([new PromptBlock("text", "test")]);
+    Assert.Equal("end_turn", result.StopReason);
   }
 
   private sealed class SingleTransportFactory(IAcpTransport transport) : IAcpTransportFactory
