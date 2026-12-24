@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("starts a session, sends a prompt, and renders assistant/thought/tool messages", async ({ page }) => {
+test("starts a session, sends a prompt, and allows cancel while prompt is in flight", async ({ page }) => {
   let started = false;
 
   await page.route("**/api/events", async (route) => {
@@ -17,7 +17,7 @@ test("starts a session, sends a prompt, and renders assistant/thought/tool messa
       contentType: "application/json",
       body: JSON.stringify({
         status: "ok",
-        providers: [{ id: "copilot", displayName: "GitHub Copilot" }],
+        providers: [{ id: "copilot", displayName: "GitHub Copilot", supportsConfigOptions: true }],
       }),
     });
   });
@@ -65,13 +65,27 @@ test("starts a session, sends a prompt, and renders assistant/thought/tool messa
     });
   });
 
+  let resolvePrompt!: () => void;
   let promptBody: { text?: string } | null = null;
   await page.route("**/api/session/prompt", async (route) => {
     promptBody = route.request().postDataJSON();
+    await new Promise<void>((resolve) => {
+      resolvePrompt = resolve;
+    });
     await route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ stopReason: "end_turn" }),
+    });
+  });
+
+  let cancelled = false;
+  await page.route("**/api/session/cancel", async (route) => {
+    cancelled = true;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ cancelled: true }),
     });
   });
 
@@ -87,9 +101,18 @@ test("starts a session, sends a prompt, and renders assistant/thought/tool messa
   await page.getByTestId("chat-input").fill("Run tests");
   await page.getByTestId("chat-send").click();
   await expect.poll(() => promptBody?.text).toBe("Run tests");
+
+  // Cancel and Stop must stay enabled while api.prompt() is still in flight (no busy deadlock).
+  await expect(page.getByTestId("chat-cancel")).toBeEnabled();
+  await expect(page.getByTestId("session-stop")).toBeEnabled();
+  await page.getByTestId("chat-cancel").click();
+  await expect.poll(() => cancelled).toBe(true);
+  resolvePrompt();
 });
 
-test("resolves pending permission requests and supports cancel on stalled turns", async ({ page }) => {
+test("resolves permissions, allows cancel in WaitingPermission, and restores draft on prompt error", async ({ page }) => {
+  let state = "WaitingPermission";
+
   await page.route("**/api/events", async (route) => {
     await route.fulfill({
       status: 200,
@@ -104,7 +127,7 @@ test("resolves pending permission requests and supports cancel on stalled turns"
       contentType: "application/json",
       body: JSON.stringify({
         status: "ok",
-        providers: [{ id: "claude", displayName: "Claude Code" }],
+        providers: [{ id: "claude", displayName: "Claude Code", supportsConfigOptions: false }],
       }),
     });
   });
@@ -114,20 +137,23 @@ test("resolves pending permission requests and supports cancel on stalled turns"
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({
-        state: "Stalled",
-        reason: "No output for 30s",
+        state,
+        reason: null,
         providerId: "claude",
         cwd: ".",
         sessionId: "sess-2",
         messages: [],
-        pendingPermissions: [
-          {
-            requestId: "perm-1",
-            title: "Run shell command",
-            detail: "npm test",
-            options: [{ optionId: "allow_once", name: "Allow once", kind: "allow" }],
-          },
-        ],
+        pendingPermissions:
+          state === "WaitingPermission"
+            ? [
+                {
+                  requestId: "perm-1",
+                  title: "Run shell command",
+                  detail: "npm test",
+                  options: [{ optionId: "allow_once", name: "Allow once", kind: "allow" }],
+                },
+              ]
+            : [],
       }),
     });
   });
@@ -135,6 +161,7 @@ test("resolves pending permission requests and supports cancel on stalled turns"
   let resolvedOption: string | null | undefined;
   await page.route("**/api/session/permissions/perm-1", async (route) => {
     resolvedOption = route.request().postDataJSON()?.optionId;
+    state = "Ready";
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -142,23 +169,28 @@ test("resolves pending permission requests and supports cancel on stalled turns"
     });
   });
 
-  let cancelled = false;
-  await page.route("**/api/session/cancel", async (route) => {
-    cancelled = true;
+  await page.route("**/api/session/prompt", async (route) => {
     await route.fulfill({
-      status: 200,
+      status: 500,
       contentType: "application/json",
-      body: JSON.stringify({ cancelled: true }),
+      body: JSON.stringify({ error: "Provider disconnected" }),
     });
   });
 
   await page.goto("/");
-  await expect(page.getByTestId("connection-status")).toHaveAttribute("data-state", "Stalled");
-  await expect(page.getByTestId("status-banner")).toContainText("No output for 30s");
+  await expect(page.getByTestId("connection-status")).toHaveAttribute("data-state", "WaitingPermission");
+  await expect(page.getByTestId("chat-cancel")).toBeEnabled();
 
   await page.getByTestId("permission-option:perm-1:allow_once").click();
   await expect.poll(() => resolvedOption).toBe("allow_once");
 
-  await page.getByTestId("chat-cancel").click();
-  await expect.poll(() => cancelled).toBe(true);
+  // Reload in Ready state and verify prompt failure restores draft and reverts state.
+  await page.reload();
+  await expect(page.getByTestId("connection-status")).toHaveAttribute("data-state", "Ready");
+  await page.getByTestId("chat-input").fill("Keep my draft");
+  await page.getByTestId("chat-send").click();
+
+  await expect(page.getByTestId("status-banner")).toContainText("Provider disconnected");
+  await expect(page.getByTestId("connection-status")).toHaveAttribute("data-state", "Ready");
+  await expect(page.getByTestId("chat-input")).toHaveValue("Keep my draft");
 });

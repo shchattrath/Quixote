@@ -1,7 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Moon, Play, RotateCw, Square, Sun, Terminal } from "lucide-react";
 import { api } from "./api";
-import type { ConnectionState, PermissionRequest, ProviderInfo, SessionMessage, SessionSnapshot } from "./types";
+import type {
+  ChunkEvent,
+  ConnectionState,
+  PermissionRequest,
+  PermissionResolvedEvent,
+  ProviderInfo,
+  SessionMessage,
+  SessionSnapshot,
+  StateEvent,
+  ToolUpdateEvent,
+  TurnCompletedEvent,
+} from "./types";
 
 type Theme = "light" | "dark";
 
@@ -45,6 +56,41 @@ function stateTone(state: ConnectionState): "ok" | "warn" | "danger" | "idle" {
   return "idle";
 }
 
+function parseEvent<T>(event: Event): T | null {
+  try {
+    return JSON.parse((event as MessageEvent).data) as T;
+  } catch {
+    return null;
+  }
+}
+
+function applyChunk(
+  messages: SessionMessage[],
+  role: "assistant" | "thought",
+  chunk: ChunkEvent,
+): SessionMessage[] {
+  if (!chunk.text) return messages;
+  const next = [...messages];
+  const targetId = chunk.messageId || null;
+  const idx = targetId
+    ? next.findIndex((item) => item.id === targetId)
+    : next.length > 0 && next[next.length - 1].role === role
+      ? next.length - 1
+      : -1;
+
+  if (idx >= 0) {
+    next[idx] = { ...next[idx], text: next[idx].text + chunk.text };
+  } else {
+    next.push({
+      id: targetId ?? `${role}-${Date.now()}-${next.length}`,
+      role,
+      text: chunk.text,
+      timestamp: new Date().toISOString(),
+    });
+  }
+  return next;
+}
+
 export default function App() {
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [session, setSession] = useState<SessionSnapshot>(EMPTY_SESSION);
@@ -53,10 +99,12 @@ export default function App() {
   const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
   const [sseDisconnected, setSseDisconnected] = useState(false);
   const [theme, setTheme] = useState<Theme>(readInitialTheme);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const hadDisconnectRef = useRef(false);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -92,63 +140,48 @@ export default function App() {
   useEffect(() => {
     const source = new EventSource("/api/events");
 
-    source.onopen = () => setSseDisconnected(false);
+    source.onopen = () => {
+      setSseDisconnected(false);
+      if (hadDisconnectRef.current) {
+        hadDisconnectRef.current = false;
+        void api.session().then(setSession).catch(() => {});
+      }
+    };
+
     source.onerror = () => {
-      if (source.readyState === EventSource.CLOSED) setSseDisconnected(true);
+      hadDisconnectRef.current = true;
+      setSseDisconnected(true);
     };
 
     source.addEventListener("state", (event) => {
-      const data = JSON.parse((event as MessageEvent).data) as { state: ConnectionState; reason?: string | null };
-      setSession((current) => ({ ...current, state: data.state, reason: data.reason ?? null }));
+      const data = parseEvent<StateEvent>(event);
+      if (!data) return;
+      setSession((current) => ({
+        ...current,
+        state: data.state,
+        reason: data.reason ?? null,
+        pendingPermissions:
+          data.state === "Ready" || data.state === "Offline" || data.state === "Error"
+            ? []
+            : current.pendingPermissions,
+      }));
     });
 
-    source.addEventListener("text_chunk", (event) => {
-      const data = JSON.parse((event as MessageEvent).data) as { text: string };
-      if (!data.text) return;
-      setSession((current) => {
-        const messages = [...current.messages];
-        const last = messages[messages.length - 1];
-        if (last && last.role === "assistant") {
-          messages[messages.length - 1] = { ...last, text: last.text + data.text };
-        } else {
-          messages.push({
-            id: `assistant-${Date.now()}-${messages.length}`,
-            role: "assistant",
-            text: data.text,
-            timestamp: new Date().toISOString(),
-          });
-        }
-        return { ...current, messages };
-      });
-    });
+    const onChunk = (role: "assistant" | "thought") => (event: Event) => {
+      const data = parseEvent<ChunkEvent>(event);
+      if (!data) return;
+      setSession((current) => ({
+        ...current,
+        messages: applyChunk(current.messages, role, data),
+      }));
+    };
 
-    source.addEventListener("thought_chunk", (event) => {
-      const data = JSON.parse((event as MessageEvent).data) as { text: string };
-      if (!data.text) return;
-      setSession((current) => {
-        const messages = [...current.messages];
-        const last = messages[messages.length - 1];
-        if (last && last.role === "thought") {
-          messages[messages.length - 1] = { ...last, text: last.text + data.text };
-        } else {
-          messages.push({
-            id: `thought-${Date.now()}-${messages.length}`,
-            role: "thought",
-            text: data.text,
-            timestamp: new Date().toISOString(),
-          });
-        }
-        return { ...current, messages };
-      });
-    });
+    source.addEventListener("text_chunk", onChunk("assistant"));
+    source.addEventListener("thought_chunk", onChunk("thought"));
 
     source.addEventListener("tool_update", (event) => {
-      const data = JSON.parse((event as MessageEvent).data) as {
-        id: string;
-        title?: string | null;
-        status?: string | null;
-        kind?: string | null;
-      };
+      const data = parseEvent<ToolUpdateEvent>(event);
+      if (!data) return;
       setSession((current) => {
         const messages = [...current.messages];
         const idx = messages.findIndex((item) => item.role === "tool" && item.toolCallId === data.id);
@@ -168,7 +201,8 @@ export default function App() {
     });
 
     source.addEventListener("permission_requested", (event) => {
-      const req = JSON.parse((event as MessageEvent).data) as PermissionRequest;
+      const req = parseEvent<PermissionRequest>(event);
+      if (!req) return;
       setSession((current) => ({
         ...current,
         state: "WaitingPermission",
@@ -179,22 +213,34 @@ export default function App() {
       }));
     });
 
+    source.addEventListener("permission_resolved", (event) => {
+      const data = parseEvent<PermissionResolvedEvent>(event);
+      if (!data) return;
+      setSession((current) => ({
+        ...current,
+        pendingPermissions: current.pendingPermissions.filter(
+          (item) => item.requestId !== data.requestId,
+        ),
+      }));
+    });
+
     source.addEventListener("turn_completed", (event) => {
-      const data = JSON.parse((event as MessageEvent).data) as {
-        stopReason?: string;
-        error?: string | null;
-      };
-      if (data.error) setError(data.error);
+      const data = parseEvent<TurnCompletedEvent>(event);
+      if (data?.error) setError(data.error);
       void api.session().then(setSession).catch(() => {});
     });
 
     return () => source.close();
   }, []);
 
+  const lastMessageLength = session.messages[session.messages.length - 1]?.text.length ?? 0;
+
   useEffect(() => {
     const el = listRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [session.messages.length, session.pendingPermissions.length]);
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    if (nearBottom) el.scrollTop = el.scrollHeight;
+  }, [session.messages.length, lastMessageLength, session.pendingPermissions.length]);
 
   useEffect(() => {
     const el = inputRef.current;
@@ -232,25 +278,51 @@ export default function App() {
 
   const handleSend = () => {
     const text = draft.trim();
-    if (!text || busy || session.state !== "Ready") return;
+    if (!text || sending || busy || session.state !== "Ready") return;
+    const optimisticId = `user-${Date.now()}`;
     setDraft("");
+    setError("");
+    setSending(true);
     setSession((current) => ({
       ...current,
       state: "Working",
       messages: [
         ...current.messages,
-        { id: `user-${Date.now()}`, role: "user", text, timestamp: new Date().toISOString() },
+        { id: optimisticId, role: "user", text, timestamp: new Date().toISOString() },
       ],
     }));
-    void runAction(async () => {
-      const result = await api.prompt(text);
-      if (result.error) setError(result.error);
-    });
+
+    void api
+      .prompt(text)
+      .then((result) => {
+        if (result.error) {
+          setError(result.error);
+          setDraft((current) => current || text);
+          void api.session().then(setSession).catch(() => {
+            setSession((current) => ({
+              ...current,
+              state: "Ready",
+              messages: current.messages.filter((item) => item.id !== optimisticId),
+            }));
+          });
+        }
+      })
+      .catch((cause) => {
+        setError(cause instanceof Error ? cause.message : String(cause));
+        setDraft((current) => current || text);
+        setSession((current) => ({
+          ...current,
+          state: current.state === "Working" ? "Ready" : current.state,
+          messages: current.messages.filter((item) => item.id !== optimisticId),
+        }));
+      })
+      .finally(() => setSending(false));
   };
 
   const handleCancel = () =>
     void runAction(async () => {
       await api.cancel();
+      setSession((current) => ({ ...current, pendingPermissions: [] }));
     });
 
   const handlePermission = (requestId: string, optionId: string | null) =>
@@ -262,9 +334,16 @@ export default function App() {
       }));
     });
 
-  const isRunning = session.state === "Ready" || session.state === "Working" || session.state === "WaitingPermission" || session.state === "Starting" || session.state === "Stalled";
-  const canCancel = session.state === "Working" || session.state === "Stalled";
-  const effectiveState: ConnectionState = session.state;
+  const isRunning =
+    session.state === "Ready" ||
+    session.state === "Working" ||
+    session.state === "WaitingPermission" ||
+    session.state === "Starting" ||
+    session.state === "Stalled";
+  const canCancel =
+    session.state === "Working" ||
+    session.state === "Stalled" ||
+    session.state === "WaitingPermission";
 
   return (
     <div className="overlay-shell">
@@ -272,12 +351,14 @@ export default function App() {
         <div className="overlay-brand">
           <strong>Quixote</strong>
           <span
-            className={`pill status-pill tone-${stateTone(effectiveState)}`}
+            className={`pill status-pill tone-${stateTone(session.state)}`}
             data-testid="connection-status"
-            data-state={effectiveState}
+            data-state={session.state}
+            role="status"
+            aria-live="polite"
           >
-            <i className="dot" />
-            {STATE_LABELS[effectiveState]}
+            <i className="dot" aria-hidden="true" />
+            {STATE_LABELS[session.state]}
           </span>
         </div>
 
@@ -344,20 +425,25 @@ export default function App() {
       {(error || session.reason || sseDisconnected) && (
         <div className="banner error overlay-banner" data-testid="status-banner" role="alert">
           <span>
-            {sseDisconnected
-              ? "Event stream disconnected. Waiting to reconnect…"
-              : error || session.reason}
+            {error || session.reason || "Live event stream disconnected. Reconnecting…"}
           </span>
-          {canCancel && (
-            <button type="button" className="btn" onClick={handleCancel}>
-              Cancel turn
-            </button>
-          )}
-          {!isRunning && (
-            <button type="button" className="btn" onClick={handleStart}>
-              Retry
-            </button>
-          )}
+          <div className="row">
+            {canCancel && (
+              <button type="button" className="btn" disabled={busy} onClick={handleCancel}>
+                Cancel turn
+              </button>
+            )}
+            {!isRunning && (
+              <button type="button" className="btn" disabled={busy} onClick={handleStart}>
+                Retry
+              </button>
+            )}
+            {error && (
+              <button type="button" className="btn" onClick={() => setError("")}>
+                Dismiss
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -378,6 +464,8 @@ export default function App() {
           <section
             className="perm-card"
             data-testid={`permission-card:${permission.requestId}`}
+            aria-label={`Permission requested: ${permission.title}`}
+            aria-live="polite"
             key={permission.requestId}
           >
             <div className="perm-head">
@@ -424,7 +512,7 @@ export default function App() {
           placeholder={
             session.state === "Ready"
               ? "Ask anything…"
-              : `Session is ${STATE_LABELS[effectiveState].toLowerCase()}…`
+              : `Session is ${STATE_LABELS[session.state].toLowerCase()}…`
           }
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
@@ -449,7 +537,7 @@ export default function App() {
             type="button"
             className="btn primary"
             data-testid="chat-send"
-            disabled={busy || session.state !== "Ready" || !draft.trim()}
+            disabled={busy || sending || session.state !== "Ready" || !draft.trim()}
             onClick={handleSend}
           >
             Send

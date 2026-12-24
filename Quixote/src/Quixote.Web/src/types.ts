@@ -11,6 +11,7 @@ export type ConnectionState =
 export interface ProviderInfo {
   id: string;
   displayName: string;
+  supportsConfigOptions: boolean;
 }
 
 export interface HealthResponse {
@@ -63,5 +64,33 @@ export interface StartSessionRequest {
 export interface PromptResponse {
   stopReason: string;
   error?: string | null;
-  errorCode?: string | null;
+  errorCode?: number | null;
+}
+
+export interface StateEvent {
+  state: ConnectionState;
+  reason?: string | null;
+}
+
+export interface ChunkEvent {
+  messageId?: string | null;
+  text: string;
+}
+
+export interface ToolUpdateEvent {
+  id: string;
+  title?: string | null;
+  status?: string | null;
+  kind?: string | null;
+}
+
+export interface PermissionResolvedEvent {
+  requestId: string;
+  optionId?: string | null;
+}
+
+export interface TurnCompletedEvent {
+  stopReason?: string;
+  error?: string | null;
+  errorCode?: number | null;
 }

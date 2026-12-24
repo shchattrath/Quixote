@@ -1610,3 +1610,8 @@ select.input { width: auto; cursor: pointer; }
 .tool-title {
   overflow-wrap: anywhere;
 }
+
+.input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
