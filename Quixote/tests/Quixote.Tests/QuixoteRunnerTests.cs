@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
 using System.Text.Json;
 using Quixote.Host;
 
@@ -81,8 +82,10 @@ public sealed class QuixoteRunnerTests
       Assert.Equal(0, process.ExitCode);
       AssertLockReleased(Path.Combine(engineData, "host.lock"));
 
-      using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
-      await Assert.ThrowsAnyAsync<HttpRequestException>(() => http.GetAsync(url + "api/state"));
+      // Reclaim the endpoint directly. Windows can retry a refused HTTP connection.
+      var endpoint = new Uri(url);
+      using var listener = new TcpListener(IPAddress.Parse(endpoint.Host), endpoint.Port);
+      listener.Start();
     }
     finally
     {

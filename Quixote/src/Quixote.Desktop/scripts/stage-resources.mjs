@@ -25,15 +25,24 @@ function run(cmd, args, cwd) {
 
 const rid = defaultRid();
 const isWinRid = rid.startsWith("win-");
-const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
+// Node cannot execFile a Windows .cmd shim. Run the invoking npm CLI with Node.
+function runNpm(args) {
+  if (process.env.npm_execpath) {
+    run(process.execPath, [process.env.npm_execpath, ...args], webRoot);
+  } else if (process.platform === "win32") {
+    run("cmd.exe", ["/d", "/c", "npm", ...args], webRoot);
+  } else {
+    run("npm", args, webRoot);
+  }
+}
 
 fs.rmSync(stagedRoot, { recursive: true, force: true });
 fs.mkdirSync(stagedRoot, { recursive: true });
 
 if (!fs.existsSync(path.join(webRoot, "node_modules"))) {
-  run(npmCmd, ["ci"], webRoot);
+  runNpm(["ci"]);
 }
-run(npmCmd, ["run", "build"], webRoot);
+runNpm(["run", "build"]);
 
 const stagedWeb = path.join(stagedRoot, "wwwroot");
 fs.cpSync(path.join(webRoot, "dist"), stagedWeb, { recursive: true });
