@@ -1,4 +1,15 @@
-import type { HealthResponse, PromptResponse, SessionSnapshot, StartSessionRequest } from "./types";
+import type {
+  ChunkEvent,
+  HealthResponse,
+  PermissionRequest,
+  PermissionResolvedEvent,
+  PromptResponse,
+  SessionSnapshot,
+  StartSessionRequest,
+  StateEvent,
+  ToolUpdateEvent,
+  TurnCompletedEvent,
+} from "./types";
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(path, {
@@ -31,6 +42,26 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return value as T;
 }
 
+function parseEvent<T>(event: Event): T | null {
+  try {
+    return JSON.parse((event as MessageEvent).data) as T;
+  } catch {
+    return null;
+  }
+}
+
+export interface SessionEventHandlers {
+  onOpen: () => void;
+  onError: () => void;
+  onState: (data: StateEvent) => void;
+  onTextChunk: (data: ChunkEvent) => void;
+  onThoughtChunk: (data: ChunkEvent) => void;
+  onToolUpdate: (data: ToolUpdateEvent) => void;
+  onPermissionRequested: (data: PermissionRequest) => void;
+  onPermissionResolved: (data: PermissionResolvedEvent) => void;
+  onTurnCompleted: (data: TurnCompletedEvent) => void;
+}
+
 const enc = encodeURIComponent;
 
 export const api = {
@@ -46,4 +77,26 @@ export const api = {
     call<{ updated: boolean }>("POST", "/api/session/config", { key, value }),
   respondPermission: (requestId: string, optionId: string | null) =>
     call<{ resolved: boolean }>("POST", `/api/session/permissions/${enc(requestId)}`, { optionId }),
+  subscribeEvents: (handlers: SessionEventHandlers): (() => void) => {
+    const source = new EventSource("/api/events");
+    source.onopen = handlers.onOpen;
+    source.onerror = handlers.onError;
+
+    const listen = <T,>(name: string, fn: (data: T) => void) => {
+      source.addEventListener(name, (event) => {
+        const data = parseEvent<T>(event);
+        if (data) fn(data);
+      });
+    };
+
+    listen<StateEvent>("state", handlers.onState);
+    listen<ChunkEvent>("text_chunk", handlers.onTextChunk);
+    listen<ChunkEvent>("thought_chunk", handlers.onThoughtChunk);
+    listen<ToolUpdateEvent>("tool_update", handlers.onToolUpdate);
+    listen<PermissionRequest>("permission_requested", handlers.onPermissionRequested);
+    listen<PermissionResolvedEvent>("permission_resolved", handlers.onPermissionResolved);
+    listen<TurnCompletedEvent>("turn_completed", handlers.onTurnCompleted);
+
+    return () => source.close();
+  },
 };

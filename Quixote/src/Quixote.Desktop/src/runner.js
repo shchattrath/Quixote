@@ -142,9 +142,17 @@ class RunnerSupervisor {
   }
 
   start() {
+    if (this.child) {
+      return Promise.reject(new Error("Quixote backend is already running."));
+    }
     if (!fs.existsSync(this.runnerPath)) {
       return Promise.reject(new Error(`Quixote backend executable is missing at '${this.runnerPath}'.`));
     }
+
+    this.stopping = false;
+    this.stopPromise = null;
+    this.readyUrl = null;
+    this.stderrTail = "";
 
     const args = [
       "--wwwroot",
@@ -198,6 +206,8 @@ class RunnerSupervisor {
       });
 
       child.on("error", (err) => {
+        rl.close();
+        this.child = null;
         finishError(new Error(`Failed to launch Quixote backend: ${err.message}`));
       });
 
