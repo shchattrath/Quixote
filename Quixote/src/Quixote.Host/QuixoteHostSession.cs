@@ -1,177 +1,106 @@
-using System.Collections.Concurrent;
-using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using Quixote.Engine;
+using Quixote.Engine.Acp;
 
 namespace Quixote.Host;
 
-public sealed record QuixoteHostTeardownReport(
-  bool Succeeded,
-  bool LocalHostStopped,
-  bool AgentEngineStopped,
-  bool LockFileReleased,
-  bool TempDirectoryRemoved,
-  bool TempDirectoryPreserved,
-  int TerminatedChildProcessCount,
-  IReadOnlyList<string> LeakedResources,
-  IReadOnlyList<string> Errors);
-
-public sealed class QuixoteHostStartupException : Exception
-{
-  public QuixoteHostStartupException(
-    string message,
-    bool timedOut,
-    QuixoteHostTeardownReport teardownReport,
-    Exception? innerException = null)
-    : base(message, innerException)
-  {
-    TimedOut = timedOut;
-    TeardownReport = teardownReport;
-  }
-
-  public bool TimedOut { get; }
-  public QuixoteHostTeardownReport TeardownReport { get; }
-}
-
+/// <summary>
+/// Minimal loopback HTTP + SSE host for Quixote's single-agent overlay UX.
+/// </summary>
 public sealed class QuixoteHostSession : IAsyncDisposable
 {
-  private readonly QuixoteHostOptions _options;
-  private readonly EmbeddedAgentEngineHost _agentEngine;
-  private readonly ConcurrentBag<Process> _ownedProcesses = new();
-  private readonly ConcurrentQueue<Exception> _lifecycleErrors;
-  private readonly object _teardownGate = new();
-  private LocalAppHost? _localHost;
-  private Task<QuixoteHostTeardownReport>? _teardownTask;
-  private volatile bool _preserveEvidence;
+  private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+  private readonly HttpListener _listener;
+  private readonly AgentThreadService _thread;
+  private readonly string? _wwwRoot;
+  private readonly CancellationTokenSource _stop = new();
+  private readonly Task _acceptLoop;
+  private int _stopped;
 
   private QuixoteHostSession(
-    QuixoteHostOptions options,
-    EmbeddedAgentEngineHost agentEngine,
-    ConcurrentQueue<Exception> lifecycleErrors)
+    HttpListener listener,
+    string baseUrl,
+    AgentThreadService thread,
+    string? wwwRoot)
   {
-    _options = options;
-    _agentEngine = agentEngine;
-    _lifecycleErrors = lifecycleErrors;
+    _listener = listener;
+    WebUiUrl = baseUrl;
+    _thread = thread;
+    _wwwRoot = wwwRoot;
+    _acceptLoop = Task.Run(AcceptLoopAsync);
   }
 
-  public string WebUiUrl => _localHost?.WebUiUrl
-    ?? throw new InvalidOperationException("The Quixote host has not started or has already stopped.");
-  public string AgentEngineBaseUrl => _agentEngine.BaseUrl
-    ?? throw new InvalidOperationException("The embedded AgentEngine host has not started or has already stopped.");
-  public string PipeName => _agentEngine.PipeName;
-  public string QuixoteDataDirectory => _options.QuixoteDataDirectory;
-  public string AgentEngineDataDirectory => _options.AgentEngineDataDirectory;
-  public string? OwnedTempRoot => _options.OwnedTempRoot;
-  public QuixoteHostTeardownReport? LastTeardownReport { get; private set; }
-  public IReadOnlyList<Exception> LifecycleErrors => _lifecycleErrors.ToArray();
+  public string WebUiUrl { get; }
 
-  public static async Task<QuixoteHostSession> StartAsync(
+  public static Task<QuixoteHostSession> StartAsync(
     QuixoteHostOptions options,
-    CancellationToken cancellationToken = default)
+    CancellationToken ct = default)
   {
-    ArgumentNullException.ThrowIfNull(options);
-    if (options.StartupTimeout <= TimeSpan.Zero)
+    var wwwRoot = string.IsNullOrWhiteSpace(options.WwwRootPath)
+      ? null
+      : Path.GetFullPath(options.WwwRootPath);
+    if (options.RequireWebUi && (wwwRoot is null || !Directory.Exists(wwwRoot)))
     {
-      throw new ArgumentOutOfRangeException(nameof(options), "StartupTimeout must be positive.");
+      throw new DirectoryNotFoundException(
+        $"Web UI directory not found: '{options.WwwRootPath ?? "(null)"}'.");
     }
-    if (options.ShutdownTimeout <= TimeSpan.Zero)
+
+    var port = AllocateLoopbackPort();
+    var baseUrl = $"http://127.0.0.1:{port}/";
+    var listener = new HttpListener();
+    listener.Prefixes.Add(baseUrl);
+    listener.Start();
+
+    var runtime = options.RuntimeFactory is not null
+      ? options.RuntimeFactory()
+      : new AcpProviderRuntime(options.TransportFactory, options.InactivityTimeout);
+    var thread = new AgentThreadService(runtime);
+
+    return Task.FromResult(new QuixoteHostSession(listener, baseUrl.TrimEnd('/'), thread, wwwRoot));
+  }
+
+  public async Task<QuixoteTeardownResult> StopAsync()
+  {
+    if (Interlocked.Exchange(ref _stopped, 1) != 0)
     {
-      throw new ArgumentOutOfRangeException(nameof(options), "ShutdownTimeout must be positive.");
+      return new QuixoteTeardownResult(true, [], []);
     }
 
-    var lifecycleErrors = new ConcurrentQueue<Exception>();
-    var agentEngine = new EmbeddedAgentEngineHost(new EmbeddedAgentEngineOptions(
-      options.AgentEngineDataDirectory,
-      options.PipeName,
-      options.AgentEngineWwwRootPath,
-      options.McpBridgePath,
-      options.InstallExternalIntegrations,
-      options.DoorbellExtensionPath,
-      error => lifecycleErrors.Enqueue(error),
-      options.AcpSessionRunnerFactory));
-
-    var session = new QuixoteHostSession(options, agentEngine, lifecycleErrors);
-
-    using var timeoutCts = new CancellationTokenSource(options.StartupTimeout);
-    using var startupCts = CancellationTokenSource.CreateLinkedTokenSource(
-      cancellationToken,
-      timeoutCts.Token);
-    var startupToken = startupCts.Token;
-
+    var errors = new List<string>();
     try
     {
-      Directory.CreateDirectory(options.QuixoteDataDirectory);
-      await InvokeFaultInjectorAsync(
-        options,
-        QuixoteHostStartupStage.BeforeAgentEngineStart,
-        startupToken).ConfigureAwait(false);
-
-      await agentEngine.StartAsync(startupToken).ConfigureAwait(false);
-
-      await InvokeFaultInjectorAsync(
-        options,
-        QuixoteHostStartupStage.AfterAgentEngineStart,
-        startupToken).ConfigureAwait(false);
-
-      var engineBaseUrl = agentEngine.BaseUrl
-        ?? throw new InvalidOperationException("Embedded AgentEngine did not report a base URL.");
-
-      var localHost = new LocalAppHost(new LocalAppHostOptions(
-        engineBaseUrl,
-        agentEngine.AssistantId,
-        options.QuixoteDataDirectory,
-        options.WwwRootPath,
-        options.RequireWebUi,
-        error => session._lifecycleErrors.Enqueue(error)));
-      session._localHost = localHost;
-
-      await InvokeFaultInjectorAsync(
-        options,
-        QuixoteHostStartupStage.BeforeLocalHostStart,
-        startupToken).ConfigureAwait(false);
-
-      await localHost.StartAsync(startupToken).ConfigureAwait(false);
-
-      await InvokeFaultInjectorAsync(
-        options,
-        QuixoteHostStartupStage.AfterLocalHostStart,
-        startupToken).ConfigureAwait(false);
-
-      await InvokeFaultInjectorAsync(
-        options,
-        QuixoteHostStartupStage.BeforeReadinessCheck,
-        startupToken).ConfigureAwait(false);
-
-      await VerifyReadinessAsync(localHost.WebUiUrl!, startupToken).ConfigureAwait(false);
-      return session;
+      _stop.Cancel();
+      _listener.Stop();
+      _listener.Close();
     }
     catch (Exception error)
     {
-      var timedOut = timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested;
-      var teardownReport = await session.StopAsync().ConfigureAwait(false);
-      var message = timedOut
-        ? $"Quixote host startup timed out after {options.StartupTimeout.TotalSeconds:0.##}s."
-        : $"Quixote host failed to start: {error.Message}";
-      throw new QuixoteHostStartupException(message, timedOut, teardownReport, error);
+      errors.Add(error.Message);
     }
-  }
 
-  public void RegisterOwnedProcess(Process process)
-  {
-    ArgumentNullException.ThrowIfNull(process);
-    _ownedProcesses.Add(process);
-  }
-
-  public void PreserveEvidence()
-  {
-    _preserveEvidence = true;
-  }
-
-  public Task<QuixoteHostTeardownReport> StopAsync()
-  {
-    lock (_teardownGate)
+    try
     {
-      _teardownTask ??= StopCoreAsync();
-      return _teardownTask;
+      await _acceptLoop.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
     }
+    catch (Exception)
+    {
+    }
+
+    try
+    {
+      await _thread.DisposeAsync().ConfigureAwait(false);
+    }
+    catch (Exception error)
+    {
+      errors.Add(error.Message);
+    }
+
+    _stop.Dispose();
+    return new QuixoteTeardownResult(errors.Count == 0, errors, []);
   }
 
   public async ValueTask DisposeAsync()
@@ -179,196 +108,267 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     await StopAsync().ConfigureAwait(false);
   }
 
-  private async Task<QuixoteHostTeardownReport> StopCoreAsync()
+  private async Task AcceptLoopAsync()
   {
-    var errors = new List<string>();
-    var leakedResources = new List<string>();
-    var localHostStopped = true;
-    var agentEngineStopped = true;
-    var terminatedChildProcessCount = 0;
-
-    foreach (var process in _ownedProcesses)
+    while (!_stop.IsCancellationRequested)
     {
+      HttpListenerContext context;
       try
       {
-        if (!process.HasExited)
-        {
-          process.Kill(entireProcessTree: true);
-          var exited = process.WaitForExit((int)Math.Min(int.MaxValue, _options.ShutdownTimeout.TotalMilliseconds));
-          if (exited)
-          {
-            terminatedChildProcessCount++;
-          }
-          else
-          {
-            leakedResources.Add($"process:{process.Id}");
-            errors.Add($"Owned child process {process.Id} did not exit within shutdown timeout.");
-          }
-        }
+        context = await _listener.GetContextAsync().ConfigureAwait(false);
       }
-      catch (InvalidOperationException)
+      catch (Exception error) when (error is HttpListenerException or ObjectDisposedException)
       {
+        break;
       }
-      catch (Exception error)
-      {
-        errors.Add($"Failed to terminate owned process: {error.Message}");
-      }
-      finally
-      {
-        process.Dispose();
-      }
-    }
 
-    if (_localHost is not null)
-    {
-      var hostErrors = await _localHost.DisposeAsync(_options.ShutdownTimeout).ConfigureAwait(false);
-      if (_localHost.LastError is not null)
-      {
-        errors.Add($"LocalAppHost error: {_localHost.LastError.Message}");
-      }
-      foreach (var error in hostErrors)
-      {
-        localHostStopped = false;
-        errors.Add($"LocalAppHost teardown error: {error.Message}");
-      }
-    }
-
-    var engineErrors = await _agentEngine.DisposeAsync(_options.ShutdownTimeout).ConfigureAwait(false);
-    if (_agentEngine.LastError is not null)
-    {
-      errors.Add($"EmbeddedAgentEngineHost error: {_agentEngine.LastError.Message}");
-    }
-    foreach (var error in engineErrors)
-    {
-      agentEngineStopped = false;
-      errors.Add($"EmbeddedAgentEngineHost teardown error: {error.Message}");
-    }
-
-    while (_lifecycleErrors.TryDequeue(out var lifecycleError))
-    {
-      errors.Add($"Lifecycle error: {lifecycleError.Message}");
-    }
-
-    var lockFileReleased = IsLockFileReleased(_agentEngine.LockFilePath);
-    if (!lockFileReleased)
-    {
-      leakedResources.Add($"lock:{_agentEngine.LockFilePath}");
-      errors.Add($"Host lock file is still held: {_agentEngine.LockFilePath}");
-    }
-
-    var tempDirectoryRemoved = false;
-    var tempDirectoryPreserved = false;
-    if (!string.IsNullOrWhiteSpace(_options.OwnedTempRoot))
-    {
-      if (_preserveEvidence || !_options.DeleteOwnedTempRootOnDispose)
-      {
-        tempDirectoryPreserved = Directory.Exists(_options.OwnedTempRoot);
-      }
-      else
-      {
-        tempDirectoryRemoved = await TryDeleteDirectoryWithRetryAsync(
-          _options.OwnedTempRoot,
-          errors).ConfigureAwait(false);
-        if (!tempDirectoryRemoved && Directory.Exists(_options.OwnedTempRoot))
-        {
-          leakedResources.Add($"temp-dir:{_options.OwnedTempRoot}");
-        }
-      }
-    }
-
-    var report = new QuixoteHostTeardownReport(
-      Succeeded: localHostStopped && agentEngineStopped && lockFileReleased && leakedResources.Count == 0 && errors.Count == 0,
-      LocalHostStopped: localHostStopped,
-      AgentEngineStopped: agentEngineStopped,
-      LockFileReleased: lockFileReleased,
-      TempDirectoryRemoved: tempDirectoryRemoved,
-      TempDirectoryPreserved: tempDirectoryPreserved,
-      TerminatedChildProcessCount: terminatedChildProcessCount,
-      LeakedResources: leakedResources,
-      Errors: errors);
-
-    LastTeardownReport = report;
-    return report;
-  }
-
-  private static async Task InvokeFaultInjectorAsync(
-    QuixoteHostOptions options,
-    QuixoteHostStartupStage stage,
-    CancellationToken cancellationToken)
-  {
-    if (options.FaultInjector is not null)
-    {
-      await options.FaultInjector(stage, cancellationToken).ConfigureAwait(false);
+      _ = Task.Run(() => HandleRequestAsync(context));
     }
   }
 
-  private static async Task VerifyReadinessAsync(string webUiUrl, CancellationToken cancellationToken)
+  private async Task HandleRequestAsync(HttpListenerContext context)
   {
-    using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-    using var response = await client.GetAsync(
-      new Uri(new Uri(webUiUrl), "/api/state"),
-      cancellationToken).ConfigureAwait(false);
-    if (!response.IsSuccessStatusCode)
-    {
-      throw new InvalidOperationException(
-        $"Quixote host readiness probe failed with HTTP {(int)response.StatusCode}.");
-    }
-  }
+    var req = context.Request;
+    var res = context.Response;
+    res.Headers["Access-Control-Allow-Origin"] = "*";
+    res.Headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS";
+    res.Headers["Access-Control-Allow-Headers"] = "Content-Type";
 
-  private static bool IsLockFileReleased(string lockFilePath)
-  {
-    if (!File.Exists(lockFilePath))
+    if (req.HttpMethod == "OPTIONS")
     {
-      return true;
+      res.StatusCode = 204;
+      res.Close();
+      return;
     }
 
+    var path = req.Url?.AbsolutePath ?? "/";
     try
     {
-      using var stream = new FileStream(
-        lockFilePath,
-        FileMode.Open,
-        FileAccess.ReadWrite,
-        FileShare.None);
-      return true;
+      if (path == "/api/health" && req.HttpMethod == "GET")
+      {
+        await WriteJsonAsync(res, 200, new
+        {
+          status = "ok",
+          providers = ProviderCatalog.BuiltIn.Values.Select(p => new { id = p.Id, displayName = p.DisplayName })
+        }).ConfigureAwait(false);
+        return;
+      }
+
+      if (path == "/api/session" && req.HttpMethod == "GET")
+      {
+        await WriteJsonAsync(res, 200, _thread.GetSnapshot()).ConfigureAwait(false);
+        return;
+      }
+
+      if (path == "/api/session/start" && req.HttpMethod == "POST")
+      {
+        var body = await ReadJsonAsync<StartSessionRequest>(req).ConfigureAwait(false);
+        var snapshot = await _thread.StartAsync(
+          body.Cwd,
+          body.McpServers,
+          new RuntimeStartOptions(
+            body.ProviderId,
+            body.Model,
+            body.ReasoningEffort,
+            body.AllowAllActions),
+          _stop.Token).ConfigureAwait(false);
+        await WriteJsonAsync(res, 200, snapshot).ConfigureAwait(false);
+        return;
+      }
+
+      if (path == "/api/session/stop" && req.HttpMethod == "POST")
+      {
+        var snapshot = await _thread.StopAsync(_stop.Token).ConfigureAwait(false);
+        await WriteJsonAsync(res, 200, snapshot).ConfigureAwait(false);
+        return;
+      }
+
+      if (path == "/api/session/prompt" && req.HttpMethod == "POST")
+      {
+        var body = await ReadJsonAsync<PromptRequest>(req).ConfigureAwait(false);
+        var blocks = body.Blocks is { Count: > 0 }
+          ? body.Blocks
+          : string.IsNullOrWhiteSpace(body.Text)
+            ? throw new ArgumentException("Prompt text or blocks is required.")
+            : [new PromptBlock("text", body.Text)];
+        var result = await _thread.SendPromptAsync(blocks, _stop.Token).ConfigureAwait(false);
+        await WriteJsonAsync(res, 200, result).ConfigureAwait(false);
+        return;
+      }
+
+      if (path == "/api/session/cancel" && req.HttpMethod == "POST")
+      {
+        await _thread.CancelTurnAsync(_stop.Token).ConfigureAwait(false);
+        await WriteJsonAsync(res, 200, new { cancelled = true }).ConfigureAwait(false);
+        return;
+      }
+
+      if (path == "/api/session/config" && req.HttpMethod == "POST")
+      {
+        var body = await ReadJsonAsync<ConfigOptionRequest>(req).ConfigureAwait(false);
+        await _thread.SetConfigOptionAsync(body.Key, body.Value, _stop.Token).ConfigureAwait(false);
+        await WriteJsonAsync(res, 200, new { updated = true }).ConfigureAwait(false);
+        return;
+      }
+
+      const string permPrefix = "/api/session/permissions/";
+      if (path.StartsWith(permPrefix, StringComparison.Ordinal) && req.HttpMethod == "POST")
+      {
+        var requestId = Uri.UnescapeDataString(path[permPrefix.Length..]);
+        var body = await ReadJsonAsync<PermissionResponseRequest>(req).ConfigureAwait(false);
+        await _thread.RespondPermissionAsync(requestId, body.OptionId, _stop.Token).ConfigureAwait(false);
+        await WriteJsonAsync(res, 200, new { resolved = true }).ConfigureAwait(false);
+        return;
+      }
+
+      if (path == "/api/events" && req.HttpMethod == "GET")
+      {
+        await HandleSseAsync(res).ConfigureAwait(false);
+        return;
+      }
+
+      if (req.HttpMethod == "GET" && _wwwRoot is not null)
+      {
+        await ServeStaticAsync(res, path).ConfigureAwait(false);
+        return;
+      }
+
+      await WriteJsonAsync(res, 404, new { error = "Not found." }).ConfigureAwait(false);
     }
-    catch (IOException)
+    catch (ArgumentException error)
     {
-      return false;
+      await WriteJsonAsync(res, 400, new { error = error.Message }).ConfigureAwait(false);
+    }
+    catch (KeyNotFoundException error)
+    {
+      await WriteJsonAsync(res, 404, new { error = error.Message }).ConfigureAwait(false);
+    }
+    catch (InvalidOperationException error)
+    {
+      await WriteJsonAsync(res, 409, new { error = error.Message }).ConfigureAwait(false);
+    }
+    catch (Exception error) when (error is not OutOfMemoryException)
+    {
+      await WriteJsonAsync(res, 500, new { error = error.Message }).ConfigureAwait(false);
     }
   }
 
-  private static async Task<bool> TryDeleteDirectoryWithRetryAsync(
-    string directoryPath,
-    List<string> errors)
+  private async Task HandleSseAsync(HttpListenerResponse res)
   {
-    if (!Directory.Exists(directoryPath))
-    {
-      return true;
-    }
+    res.StatusCode = 200;
+    res.ContentType = "text/event-stream; charset=utf-8";
+    res.Headers["Cache-Control"] = "no-cache";
+    res.Headers["Connection"] = "keep-alive";
 
-    Exception? lastError = null;
-    for (var attempt = 0; attempt < 10; attempt++)
+    var (id, reader) = _thread.Subscribe();
+    try
     {
-      try
-      {
-        Directory.Delete(directoryPath, recursive: true);
-        return true;
-      }
-      catch (DirectoryNotFoundException)
-      {
-        return true;
-      }
-      catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-      {
-        lastError = error;
-        await Task.Delay(50).ConfigureAwait(false);
-      }
-    }
+      await using var writer = new StreamWriter(res.OutputStream, new UTF8Encoding(false), leaveOpen: true);
+      var snapshot = _thread.GetSnapshot();
+      await writer.WriteAsync($"event: state\ndata: {JsonSerializer.Serialize(new { state = snapshot.State.ToString(), reason = snapshot.Reason }, JsonOptions)}\n\n").ConfigureAwait(false);
+      await writer.FlushAsync().ConfigureAwait(false);
 
-    if (lastError is not null)
-    {
-      errors.Add($"Failed to delete temp directory '{directoryPath}': {lastError.Message}");
+      await foreach (var evt in reader.ReadAllAsync(_stop.Token).ConfigureAwait(false))
+      {
+        await writer.WriteAsync($"event: {evt.Type}\ndata: {evt.JsonData}\n\n").ConfigureAwait(false);
+        await writer.FlushAsync().ConfigureAwait(false);
+      }
     }
-    return false;
+    catch (Exception error) when (error is IOException or HttpListenerException or OperationCanceledException)
+    {
+    }
+    finally
+    {
+      _thread.Unsubscribe(id);
+      try { res.Close(); } catch { }
+    }
   }
+
+  private async Task ServeStaticAsync(HttpListenerResponse res, string path)
+  {
+    var relative = path.TrimStart('/');
+    if (string.IsNullOrEmpty(relative))
+    {
+      relative = "index.html";
+    }
+
+    var candidate = Path.GetFullPath(Path.Combine(_wwwRoot!, relative));
+    if (!candidate.StartsWith(_wwwRoot!, StringComparison.Ordinal) || !File.Exists(candidate))
+    {
+      candidate = Path.Combine(_wwwRoot!, "index.html");
+      if (!File.Exists(candidate))
+      {
+        await WriteJsonAsync(res, 404, new { error = "Not found." }).ConfigureAwait(false);
+        return;
+      }
+    }
+
+    res.StatusCode = 200;
+    res.ContentType = GetContentType(candidate);
+    var bytes = await File.ReadAllBytesAsync(candidate, _stop.Token).ConfigureAwait(false);
+    res.ContentLength64 = bytes.Length;
+    await res.OutputStream.WriteAsync(bytes, _stop.Token).ConfigureAwait(false);
+    res.Close();
+  }
+
+  private static string GetContentType(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+  {
+    ".html" => "text/html; charset=utf-8",
+    ".js" or ".mjs" => "application/javascript; charset=utf-8",
+    ".css" => "text/css; charset=utf-8",
+    ".json" => "application/json; charset=utf-8",
+    ".svg" => "image/svg+xml",
+    ".png" => "image/png",
+    ".ico" => "image/x-icon",
+    _ => "application/octet-stream"
+  };
+
+  private static async Task<T> ReadJsonAsync<T>(HttpListenerRequest req)
+  {
+    using var reader = new StreamReader(req.InputStream, Encoding.UTF8);
+    var raw = await reader.ReadToEndAsync().ConfigureAwait(false);
+    return JsonSerializer.Deserialize<T>(raw, JsonOptions) ??
+      throw new ArgumentException("Invalid JSON request body.");
+  }
+
+  private static async Task WriteJsonAsync(HttpListenerResponse res, int statusCode, object payload)
+  {
+    var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload, JsonOptions));
+    res.StatusCode = statusCode;
+    res.ContentType = "application/json; charset=utf-8";
+    res.ContentLength64 = bytes.Length;
+    try
+    {
+      await res.OutputStream.WriteAsync(bytes).ConfigureAwait(false);
+    }
+    catch (Exception error) when (error is IOException or HttpListenerException)
+    {
+    }
+    finally
+    {
+      try { res.Close(); } catch { }
+    }
+  }
+
+  private static int AllocateLoopbackPort()
+  {
+    using var listener = new TcpListener(IPAddress.Loopback, 0);
+    listener.Start();
+    return ((IPEndPoint)listener.LocalEndpoint).Port;
+  }
+
+  private sealed record StartSessionRequest(
+    string ProviderId,
+    string Cwd,
+    string? Model = null,
+    string? ReasoningEffort = null,
+    bool AllowAllActions = false,
+    IReadOnlyList<McpServerConfig>? McpServers = null);
+
+  private sealed record PromptRequest(
+    string? Text = null,
+    IReadOnlyList<PromptBlock>? Blocks = null);
+
+  private sealed record ConfigOptionRequest(string Key, string Value);
+  private sealed record PermissionResponseRequest(string? OptionId);
 }

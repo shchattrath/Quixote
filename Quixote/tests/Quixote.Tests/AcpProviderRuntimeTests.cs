@@ -1,0 +1,417 @@
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Channels;
+using Quixote.Engine;
+using Quixote.Engine.Acp;
+using Quixote.Host;
+
+namespace Quixote.Tests;
+
+public sealed class AcpProviderRuntimeTests
+{
+  [Fact]
+  public async Task HappyPath_StreamsTextThoughtToolAndPermission_AndReturnsStopReason()
+  {
+    FakeAcpTransport? fake = null;
+    fake = new FakeAcpTransport(async (msg, reply) =>
+    {
+      var id = msg["id"]?.GetValue<long>();
+      var method = msg["method"]?.GetValue<string>();
+      switch (method)
+      {
+        case "initialize":
+          reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["protocolVersion"] = 1 } });
+          break;
+        case "session/new":
+          reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["sessionId"] = "sess-1" } });
+          break;
+        case "session/prompt":
+          reply(new JsonObject
+          {
+            ["jsonrpc"] = "2.0",
+            ["method"] = "session/update",
+            ["params"] = new JsonObject
+            {
+              ["sessionId"] = "sess-1",
+              ["update"] = new JsonObject
+              {
+                ["sessionUpdate"] = "agent_thought_chunk",
+                ["content"] = new JsonObject { ["type"] = "text", ["text"] = "Thinking..." }
+              }
+            }
+          });
+          reply(new JsonObject
+          {
+            ["jsonrpc"] = "2.0",
+            ["method"] = "session/update",
+            ["params"] = new JsonObject
+            {
+              ["sessionId"] = "sess-1",
+              ["update"] = new JsonObject
+              {
+                ["sessionUpdate"] = "tool_call",
+                ["toolCallId"] = "tc-1",
+                ["title"] = "Read file",
+                ["status"] = "running",
+                ["kind"] = "fs_read"
+              }
+            }
+          });
+          reply(new JsonObject
+          {
+            ["jsonrpc"] = "2.0",
+            ["id"] = 99,
+            ["method"] = "session/request_permission",
+            ["params"] = new JsonObject
+            {
+              ["sessionId"] = "sess-1",
+              ["toolCall"] = new JsonObject { ["toolCallId"] = "tc-1", ["title"] = "Edit main.cs" },
+              ["options"] = new JsonArray
+              {
+                new JsonObject { ["optionId"] = "allow_once", ["name"] = "Allow Once", ["kind"] = "allow" }
+              }
+            }
+          });
+          var permResponse = await fake!.WaitForClientResponseAsync(99);
+          Assert.Equal("allow_once", permResponse["result"]?["outcome"]?["optionId"]?.GetValue<string>());
+
+          reply(new JsonObject
+          {
+            ["jsonrpc"] = "2.0",
+            ["method"] = "session/update",
+            ["params"] = new JsonObject
+            {
+              ["sessionId"] = "sess-1",
+              ["update"] = new JsonObject
+              {
+                ["sessionUpdate"] = "agent_message_chunk",
+                ["content"] = new JsonObject { ["type"] = "text", ["text"] = "Done!" }
+              }
+            }
+          });
+          reply(new JsonObject
+          {
+            ["jsonrpc"] = "2.0",
+            ["id"] = id,
+            ["result"] = new JsonObject { ["stopReason"] = "end_turn" }
+          });
+          break;
+      }
+    });
+
+    await using var runtime = new AcpProviderRuntime(new SingleTransportFactory(fake));
+    var texts = new List<string>();
+    var thoughts = new List<string>();
+    var tools = new List<ToolUpdate>();
+    runtime.OnTextChunk += t => texts.Add(t);
+    runtime.OnThoughtChunk += t => thoughts.Add(t);
+    runtime.OnToolUpdate += t => tools.Add(t);
+    runtime.OnPermissionRequested += req => _ = runtime.RespondPermissionAsync(req.RequestId, "allow_once");
+
+    var sessionId = await runtime.StartAsync(Path.GetTempPath(), null, new RuntimeStartOptions("copilot"));
+    Assert.Equal("sess-1", sessionId);
+    Assert.Equal(RuntimeConnectionState.Ready, runtime.State);
+
+    var result = await runtime.SendPromptAsync([new PromptBlock("text", "hi")]);
+    Assert.Equal("end_turn", result.StopReason);
+    Assert.Null(result.Error);
+    Assert.Equal(["Done!"], texts);
+    Assert.Equal(["Thinking..."], thoughts);
+    Assert.Single(tools);
+    Assert.Equal("tc-1", tools[0].Id);
+    Assert.Equal(RuntimeConnectionState.Ready, runtime.State);
+  }
+
+  [Fact]
+  public async Task AuthRequiredError_TransitionsToAuthRequiredWithProviderHint()
+  {
+    var fake = new FakeAcpTransport((msg, reply) =>
+    {
+      var id = msg["id"]?.GetValue<long>();
+      var method = msg["method"]?.GetValue<string>();
+      if (method == "initialize")
+      {
+        reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["protocolVersion"] = 1 } });
+      }
+      else if (method == "session/new")
+      {
+        reply(new JsonObject
+        {
+          ["jsonrpc"] = "2.0",
+          ["id"] = id,
+          ["error"] = new JsonObject { ["code"] = -32000, ["message"] = "Authentication required" }
+        });
+      }
+      return Task.CompletedTask;
+    });
+
+    await using var runtime = new AcpProviderRuntime(new SingleTransportFactory(fake));
+    var states = new List<(RuntimeConnectionState State, string? Reason)>();
+    runtime.OnStateChanged += (s, r) => states.Add((s, r));
+
+    var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+      () => runtime.StartAsync(Path.GetTempPath(), null, new RuntimeStartOptions("antigravity")));
+
+    Assert.Contains("agy", ex.Message, StringComparison.OrdinalIgnoreCase);
+    Assert.Equal(RuntimeConnectionState.AuthRequired, runtime.State);
+    Assert.Contains(states, s => s.State == RuntimeConnectionState.AuthRequired);
+  }
+
+  [Fact]
+  public async Task InactivityWatchdog_TransitionsToStalled_AndCancelRecoversToReady()
+  {
+    var cancelReceived = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var fake = new FakeAcpTransport((msg, reply) =>
+    {
+      var id = msg["id"]?.GetValue<long>();
+      var method = msg["method"]?.GetValue<string>();
+      if (method == "initialize")
+      {
+        reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["protocolVersion"] = 1 } });
+      }
+      else if (method == "session/new")
+      {
+        reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["sessionId"] = "sess-hang" } });
+      }
+      else if (method == "session/cancel")
+      {
+        cancelReceived.TrySetResult(true);
+      }
+      // Deliberately never reply to session/prompt (simulates offline / Wi-Fi hang).
+      return Task.CompletedTask;
+    });
+
+    await using var runtime = new AcpProviderRuntime(
+      new SingleTransportFactory(fake),
+      defaultInactivityTimeout: TimeSpan.FromMilliseconds(150));
+
+    var stalled = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+    runtime.OnStateChanged += (state, reason) =>
+    {
+      if (state == RuntimeConnectionState.Stalled)
+      {
+        stalled.TrySetResult(reason);
+      }
+    };
+
+    await runtime.StartAsync(Path.GetTempPath(), null, new RuntimeStartOptions("copilot"));
+    var promptTask = runtime.SendPromptAsync([new PromptBlock("text", "hello offline")]);
+
+    var stallReason = await stalled.Task.WaitAsync(TimeSpan.FromSeconds(3));
+    Assert.NotNull(stallReason);
+    Assert.Equal(RuntimeConnectionState.Stalled, runtime.State);
+
+    await runtime.CancelTurnAsync();
+    Assert.True(await cancelReceived.Task.WaitAsync(TimeSpan.FromSeconds(2)));
+
+    var result = await promptTask.WaitAsync(TimeSpan.FromSeconds(2));
+    Assert.Equal("cancelled", result.StopReason);
+    Assert.Equal(RuntimeConnectionState.Ready, runtime.State);
+  }
+
+  [Fact]
+  public async Task UnexpectedEof_TransitionsToErrorAndSurfacesTrailingStderr()
+  {
+    FakeAcpTransport? fake = null;
+    fake = new FakeAcpTransport((msg, reply) =>
+    {
+      var id = msg["id"]?.GetValue<long>();
+      var method = msg["method"]?.GetValue<string>();
+      if (method == "initialize")
+      {
+        reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["protocolVersion"] = 1 } });
+      }
+      else if (method == "session/new")
+      {
+        reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["sessionId"] = "sess-eof" } });
+      }
+      else if (method == "session/prompt")
+      {
+        fake!.SetStderr("fatal: network unreachable");
+        fake.SimulateEof();
+      }
+      return Task.CompletedTask;
+    });
+
+    await using var runtime = new AcpProviderRuntime(new SingleTransportFactory(fake));
+    await runtime.StartAsync(Path.GetTempPath(), null, new RuntimeStartOptions("gemini"));
+
+    var result = await runtime.SendPromptAsync([new PromptBlock("text", "crash")]);
+    Assert.Equal("error", result.StopReason);
+    Assert.Contains("network unreachable", result.Error);
+    Assert.Equal(RuntimeConnectionState.Error, runtime.State);
+  }
+
+  [Fact]
+  public async Task HostSession_HttpAndSse_RoundTripWorks()
+  {
+    var fake = new FakeAcpTransport((msg, reply) =>
+    {
+      var id = msg["id"]?.GetValue<long>();
+      var method = msg["method"]?.GetValue<string>();
+      if (method == "initialize")
+      {
+        reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["protocolVersion"] = 1 } });
+      }
+      else if (method == "session/new")
+      {
+        reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["sessionId"] = "sess-http" } });
+      }
+      else if (method == "session/prompt")
+      {
+        reply(new JsonObject
+        {
+          ["jsonrpc"] = "2.0",
+          ["method"] = "session/update",
+          ["params"] = new JsonObject
+          {
+            ["sessionId"] = "sess-http",
+            ["update"] = new JsonObject
+            {
+              ["sessionUpdate"] = "agent_message_chunk",
+              ["content"] = new JsonObject { ["type"] = "text", ["text"] = "Hello from host" }
+            }
+          }
+        });
+        reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["stopReason"] = "end_turn" } });
+      }
+      return Task.CompletedTask;
+    });
+
+    await using var host = await QuixoteHostSession.StartAsync(new QuixoteHostOptions
+    {
+      RequireWebUi = false,
+      TransportFactory = new SingleTransportFactory(fake)
+    });
+
+    using var http = new HttpClient { BaseAddress = new Uri(host.WebUiUrl) };
+    var health = await http.GetStringAsync("/api/health");
+    Assert.Contains("copilot", health);
+    Assert.Contains("gemini", health);
+    Assert.Contains("claude", health);
+
+    var startRes = await http.PostAsJsonAsync("/api/session/start", new
+    {
+      providerId = "copilot",
+      cwd = Path.GetTempPath()
+    });
+    startRes.EnsureSuccessStatusCode();
+
+    var promptRes = await http.PostAsJsonAsync("/api/session/prompt", new { text = "ping" });
+    promptRes.EnsureSuccessStatusCode();
+    var turn = await promptRes.Content.ReadFromJsonAsync<TurnResult>();
+    Assert.Equal("end_turn", turn?.StopReason);
+
+    var snapshot = await http.GetFromJsonAsync<SessionSnapshot>("/api/session");
+    Assert.NotNull(snapshot);
+    Assert.Equal(RuntimeConnectionState.Ready, snapshot!.State);
+    Assert.Contains(snapshot.Messages, m => m.Role == "user" && m.Text == "ping");
+    Assert.Contains(snapshot.Messages, m => m.Role == "assistant" && m.Text == "Hello from host");
+  }
+
+  private sealed class SingleTransportFactory(IAcpTransport transport) : IAcpTransportFactory
+  {
+    public IAcpTransport Create(ProviderDescriptor provider, string cwd, RuntimeStartOptions options) => transport;
+  }
+
+  private sealed class FakeAcpTransport : IAcpTransport
+  {
+    private readonly Channel<string> _serverToClient = Channel.CreateUnbounded<string>();
+    private readonly Dictionary<long, TaskCompletionSource<JsonObject>> _clientResponses = new();
+    private readonly Func<JsonObject, Action<JsonObject>, Task> _onClientMessage;
+    private string _stderr = "";
+
+    public FakeAcpTransport(Func<JsonObject, Action<JsonObject>, Task> onClientMessage)
+    {
+      _onClientMessage = onClientMessage;
+      Reader = new ChannelTextReader(_serverToClient.Reader);
+      Writer = new CallbackTextWriter(HandleClientLine);
+    }
+
+    public TextReader Reader { get; }
+    public TextWriter Writer { get; }
+
+    public void SetStderr(string text) => _stderr = text;
+    public string GetTrailingStderr() => _stderr;
+    public void SimulateEof() => _serverToClient.Writer.TryComplete();
+
+    public Task<JsonObject> WaitForClientResponseAsync(long id)
+    {
+      lock (_clientResponses)
+      {
+        if (!_clientResponses.TryGetValue(id, out var tcs))
+        {
+          tcs = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+          _clientResponses[id] = tcs;
+        }
+        return tcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+      }
+    }
+
+    public ValueTask DisposeAsync()
+    {
+      _serverToClient.Writer.TryComplete();
+      return ValueTask.CompletedTask;
+    }
+
+    private void HandleClientLine(string line)
+    {
+      var node = JsonNode.Parse(line)?.AsObject();
+      if (node is null)
+      {
+        return;
+      }
+
+      if (node["method"] is null && node["id"] is JsonValue idVal && idVal.TryGetValue<long>(out var respId))
+      {
+        lock (_clientResponses)
+        {
+          if (!_clientResponses.TryGetValue(respId, out var tcs))
+          {
+            tcs = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _clientResponses[respId] = tcs;
+          }
+          tcs.TrySetResult(node);
+        }
+        return;
+      }
+
+      _ = _onClientMessage(node, reply => _serverToClient.Writer.TryWrite(reply.ToJsonString()));
+    }
+
+    private sealed class ChannelTextReader(ChannelReader<string> reader) : TextReader
+    {
+      public override async Task<string?> ReadLineAsync()
+      {
+        while (await reader.WaitToReadAsync().ConfigureAwait(false))
+        {
+          if (reader.TryRead(out var line))
+          {
+            return line;
+          }
+        }
+        return null;
+      }
+    }
+
+    private sealed class CallbackTextWriter(Action<string> onLine) : TextWriter
+    {
+      public override Encoding Encoding => Encoding.UTF8;
+      public override void WriteLine(string? value)
+      {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+          onLine(value);
+        }
+      }
+      public override Task WriteLineAsync(string? value)
+      {
+        WriteLine(value);
+        return Task.CompletedTask;
+      }
+      public override Task FlushAsync() => Task.CompletedTask;
+    }
+  }
+}

@@ -1,0 +1,40 @@
+namespace Quixote.Engine;
+
+public interface IProviderRuntime : IAsyncDisposable
+{
+  RuntimeConnectionState State { get; }
+  string? SessionId { get; }
+  string? ProviderId { get; }
+  string? Cwd { get; }
+
+  event Action<RuntimeConnectionState, string?>? OnStateChanged;
+  event Action<string>? OnTextChunk;
+  event Action<string>? OnThoughtChunk;
+  event Action<ToolUpdate>? OnToolUpdate;
+  event Action<PermissionRequest>? OnPermissionRequested;
+  event Action<TurnResult>? OnTurnCompleted;
+
+  Task<string> StartAsync(
+    string cwd,
+    IReadOnlyList<McpServerConfig>? mcpServers,
+    RuntimeStartOptions options,
+    CancellationToken ct = default);
+
+  Task<TurnResult> SendPromptAsync(
+    IReadOnlyList<PromptBlock> blocks,
+    CancellationToken ct = default);
+
+  Task CancelTurnAsync(CancellationToken ct = default);
+
+  Task RespondPermissionAsync(
+    string requestId,
+    string? optionId,
+    CancellationToken ct = default);
+
+  Task SetConfigOptionAsync(
+    string key,
+    string value,
+    CancellationToken ct = default);
+
+  Task StopAsync(CancellationToken ct = default);
+}

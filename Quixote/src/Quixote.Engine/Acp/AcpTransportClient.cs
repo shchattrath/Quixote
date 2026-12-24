@@ -2,27 +2,17 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace GroupChAIt.Core.Acp;
-
-public sealed record AcpPermissionRequest(
-  string RequestId,
-  string? ToolCallId,
-  string Title,
-  string? Detail,
-  IReadOnlyList<AcpPermissionOption> Options);
-
-public sealed record AcpToolCallUpdate(
-  string ToolCallId,
-  string? Title,
-  string? Status);
+namespace Quixote.Engine.Acp;
 
 public sealed class AcpRpcException(int code, string message) : Exception(message)
 {
   public int Code { get; } = code;
 }
 
-// NDJSON JSON-RPC 2.0 client for `copilot --acp --stdio`, driven over any reader/writer pair.
-public sealed class AcpClient(TextReader reader, TextWriter writer) : IAsyncDisposable
+/// <summary>
+/// Minimal JSON-RPC 2.0 client over NDJSON stdio for ACP (Agent Client Protocol).
+/// </summary>
+public sealed class AcpTransportClient(TextReader reader, TextWriter writer) : IAsyncDisposable
 {
   private const int MaxDetailChars = 1000;
   private static readonly TimeSpan ShutdownWait = TimeSpan.FromMilliseconds(250);
@@ -35,34 +25,28 @@ public sealed class AcpClient(TextReader reader, TextWriter writer) : IAsyncDisp
   private volatile bool _closed;
   private Task? _readLoop;
 
-  public Action<string>? MessageChunk { get; set; }
-  public Action<AcpToolCallUpdate>? ToolCall { get; set; }
-
-  // Receives params.type of github.com/copilot/sessionEvent (e.g. assistant.turn_start, session.idle).
-  public Action<string>? SessionEvent { get; set; }
-
-  // Returns the chosen optionId, or null to cancel the request.
-  public Func<AcpPermissionRequest, CancellationToken, Task<string?>>? PermissionRequested { get; set; }
-
-  // Raised once when the incoming stream ends or breaks.
-  public Action<Exception?>? Closed { get; set; }
+  public Action? OnActivity { get; set; }
+  public Action<string>? OnTextChunk { get; set; }
+  public Action<string>? OnThoughtChunk { get; set; }
+  public Action<ToolUpdate>? OnToolUpdate { get; set; }
+  public Func<PermissionRequest, CancellationToken, Task<string?>>? OnPermissionRequested { get; set; }
+  public Action<Exception?>? OnClosed { get; set; }
 
   public void Start()
   {
     if (_readLoop is not null)
     {
-      throw new InvalidOperationException("The ACP client is already started.");
+      throw new InvalidOperationException("The ACP transport client is already started.");
     }
-
     _readLoop = Task.Run(ReadLoopAsync);
   }
 
-  public async Task<JsonElement> InitializeAsync(
-    string clientName = "GroupChAIt",
+  public Task<JsonElement> InitializeAsync(
+    string clientName = "Quixote",
     string clientVersion = "1.0.0",
-    CancellationToken cancellationToken = default)
+    CancellationToken ct = default)
   {
-    return await SendRequestAsync(
+    return SendRequestAsync(
       "initialize",
       new JsonObject
       {
@@ -72,31 +56,58 @@ public sealed class AcpClient(TextReader reader, TextWriter writer) : IAsyncDisp
           ["name"] = clientName,
           ["version"] = clientVersion
         },
-        ["clientCapabilities"] = new JsonObject
-        {
-          ["_meta"] = new JsonObject
-          {
-            ["github.com/copilot"] = new JsonObject
-            {
-              ["events"] = new JsonArray(
-                "assistant.turn_start",
-                "assistant.idle",
-                "session.idle")
-            }
-          }
-        }
+        ["clientCapabilities"] = new JsonObject()
       },
-      cancellationToken).ConfigureAwait(false);
+      ct);
   }
 
   public async Task<string> NewSessionAsync(
     string cwd,
-    CancellationToken cancellationToken = default)
+    IReadOnlyList<McpServerConfig>? mcpServers = null,
+    CancellationToken ct = default)
   {
+    var servers = new JsonArray();
+    if (mcpServers is not null)
+    {
+      foreach (var server in mcpServers)
+      {
+        var args = new JsonArray();
+        if (server.Args is not null)
+        {
+          foreach (var arg in server.Args)
+          {
+            args.Add(arg);
+          }
+        }
+
+        var env = new JsonArray();
+        if (server.Env is not null)
+        {
+          foreach (var (key, value) in server.Env)
+          {
+            env.Add(new JsonObject { ["name"] = key, ["value"] = value });
+          }
+        }
+
+        servers.Add(new JsonObject
+        {
+          ["name"] = server.Name,
+          ["command"] = server.Command,
+          ["args"] = args,
+          ["env"] = env
+        });
+      }
+    }
+
     var result = await SendRequestAsync(
       "session/new",
-      new JsonObject { ["cwd"] = cwd, ["mcpServers"] = new JsonArray() },
-      cancellationToken).ConfigureAwait(false);
+      new JsonObject
+      {
+        ["cwd"] = cwd,
+        ["mcpServers"] = servers
+      },
+      ct).ConfigureAwait(false);
+
     if (result.ValueKind == JsonValueKind.Object &&
       result.TryGetProperty("sessionId", out var id) &&
       id.ValueKind == JsonValueKind.String &&
@@ -108,24 +119,30 @@ public sealed class AcpClient(TextReader reader, TextWriter writer) : IAsyncDisp
     throw new InvalidDataException("session/new did not return a sessionId.");
   }
 
-  // Completes when the turn ends; returns the stop reason.
   public async Task<string> PromptAsync(
     string sessionId,
-    string text,
-    CancellationToken cancellationToken = default)
+    IReadOnlyList<PromptBlock> blocks,
+    CancellationToken ct = default)
   {
+    var prompt = new JsonArray();
+    foreach (var block in blocks)
+    {
+      prompt.Add(new JsonObject
+      {
+        ["type"] = string.IsNullOrWhiteSpace(block.Type) ? "text" : block.Type,
+        ["text"] = block.Text
+      });
+    }
+
     var result = await SendRequestAsync(
       "session/prompt",
       new JsonObject
       {
         ["sessionId"] = sessionId,
-        ["prompt"] = new JsonArray(new JsonObject
-        {
-          ["type"] = "text",
-          ["text"] = text
-        })
+        ["prompt"] = prompt
       },
-      cancellationToken).ConfigureAwait(false);
+      ct).ConfigureAwait(false);
+
     return result.ValueKind == JsonValueKind.Object &&
       result.TryGetProperty("stopReason", out var reason) &&
       reason.ValueKind == JsonValueKind.String
@@ -133,7 +150,7 @@ public sealed class AcpClient(TextReader reader, TextWriter writer) : IAsyncDisp
         : "end_turn";
   }
 
-  public Task CancelAsync(string sessionId, CancellationToken cancellationToken = default)
+  public Task CancelAsync(string sessionId, CancellationToken ct = default)
   {
     return WriteAsync(
       new JsonObject
@@ -142,7 +159,24 @@ public sealed class AcpClient(TextReader reader, TextWriter writer) : IAsyncDisp
         ["method"] = "session/cancel",
         ["params"] = new JsonObject { ["sessionId"] = sessionId }
       },
-      cancellationToken);
+      ct);
+  }
+
+  public Task<JsonElement> SetConfigOptionAsync(
+    string sessionId,
+    string configId,
+    string value,
+    CancellationToken ct = default)
+  {
+    return SendRequestAsync(
+      "session/set_config_option",
+      new JsonObject
+      {
+        ["sessionId"] = sessionId,
+        ["configId"] = configId,
+        ["value"] = value
+      },
+      ct);
   }
 
   public async ValueTask DisposeAsync()
@@ -167,7 +201,6 @@ public sealed class AcpClient(TextReader reader, TextWriter writer) : IAsyncDisp
       return;
     }
 
-    // The loop and in-flight request handlers still use these until the stream ends.
     _ = _readLoop.ContinueWith(_ => ReleaseResources(), TaskScheduler.Default);
     await Task.WhenAny(_readLoop, Task.Delay(ShutdownWait)).ConfigureAwait(false);
   }
@@ -181,19 +214,18 @@ public sealed class AcpClient(TextReader reader, TextWriter writer) : IAsyncDisp
   private async Task<JsonElement> SendRequestAsync(
     string method,
     JsonObject parameters,
-    CancellationToken cancellationToken)
+    CancellationToken ct)
   {
     if (_readLoop is null)
     {
-      throw new InvalidOperationException("The ACP client is not started.");
+      throw new InvalidOperationException("The ACP transport client is not started.");
     }
 
     var id = Interlocked.Increment(ref _nextId);
     var completion = new TaskCompletionSource<JsonElement>(
       TaskCreationOptions.RunContinuationsAsynchronously);
     _pending[id] = completion;
-    using var registration = cancellationToken.Register(
-      () => completion.TrySetCanceled(cancellationToken));
+    using var registration = ct.Register(() => completion.TrySetCanceled(ct));
     try
     {
       if (_closed)
@@ -209,7 +241,7 @@ public sealed class AcpClient(TextReader reader, TextWriter writer) : IAsyncDisp
           ["method"] = method,
           ["params"] = parameters
         },
-        cancellationToken).ConfigureAwait(false);
+        ct).ConfigureAwait(false);
       return await completion.Task.ConfigureAwait(false);
     }
     finally
@@ -218,10 +250,9 @@ public sealed class AcpClient(TextReader reader, TextWriter writer) : IAsyncDisp
     }
   }
 
-  // Writes are serialized by _writeGate so concurrent callers never interleave NDJSON lines.
-  private async Task WriteAsync(JsonNode message, CancellationToken cancellationToken)
+  private async Task WriteAsync(JsonNode message, CancellationToken ct)
   {
-    await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+    await _writeGate.WaitAsync(ct).ConfigureAwait(false);
     try
     {
       await writer.WriteLineAsync(message.ToJsonString()).ConfigureAwait(false);
@@ -251,6 +282,7 @@ public sealed class AcpClient(TextReader reader, TextWriter writer) : IAsyncDisp
           continue;
         }
 
+        Invoke(() => OnActivity?.Invoke());
         try
         {
           using var document = JsonDocument.Parse(line);
@@ -274,7 +306,7 @@ public sealed class AcpClient(TextReader reader, TextWriter writer) : IAsyncDisp
         pending.TrySetException(closed);
       }
 
-      Invoke(() => Closed?.Invoke(failure));
+      Invoke(() => OnClosed?.Invoke(failure));
     }
   }
 
@@ -300,7 +332,6 @@ public sealed class AcpClient(TextReader reader, TextWriter writer) : IAsyncDisp
       {
         HandleNotification(method, parameters);
       }
-
       return;
     }
 
@@ -324,76 +355,67 @@ public sealed class AcpClient(TextReader reader, TextWriter writer) : IAsyncDisp
 
   private void HandleNotification(string method, JsonElement parameters)
   {
-    if (parameters.ValueKind != JsonValueKind.Object)
+    if (method != "session/update" || parameters.ValueKind != JsonValueKind.Object)
     {
       return;
     }
 
-    switch (method)
+    if (!parameters.TryGetProperty("update", out var update) || update.ValueKind != JsonValueKind.Object)
     {
-      case "session/update":
-        if (parameters.TryGetProperty("update", out var update) &&
-          update.ValueKind == JsonValueKind.Object)
-        {
-          HandleUpdate(update);
-        }
-
-        break;
-
-      case "github.com/copilot/sessionEvent":
-        if (GetString(parameters, "type") is { } type)
-        {
-          Invoke(() => SessionEvent?.Invoke(type));
-        }
-
-        break;
+      return;
     }
-  }
 
-  private void HandleUpdate(JsonElement update)
-  {
-    switch (GetString(update, "sessionUpdate"))
+    var kind = GetString(update, "sessionUpdate") ?? GetString(update, "type");
+    switch (kind)
     {
       case "agent_message_chunk":
-        if (update.TryGetProperty("content", out var content) &&
-          content.ValueKind == JsonValueKind.Object &&
-          GetString(content, "type") == "text" &&
-          GetString(content, "text") is { Length: > 0 } text)
+      case "agent_message":
+        if (ExtractText(update) is { Length: > 0 } text)
         {
-          Invoke(() => MessageChunk?.Invoke(text));
+          Invoke(() => OnTextChunk?.Invoke(text));
         }
+        break;
 
+      case "agent_thought_chunk":
+      case "agent_thought":
+        if (ExtractText(update) is { Length: > 0 } thought)
+        {
+          Invoke(() => OnThoughtChunk?.Invoke(thought));
+        }
         break;
 
       case "tool_call":
       case "tool_call_update":
         if (GetString(update, "toolCallId") is { } toolCallId)
         {
-          var tool = new AcpToolCallUpdate(
+          var tool = new ToolUpdate(
             toolCallId,
             GetString(update, "title"),
-            GetString(update, "status"));
-          Invoke(() => ToolCall?.Invoke(tool));
+            GetString(update, "status"),
+            GetString(update, "kind"));
+          Invoke(() => OnToolUpdate?.Invoke(tool));
         }
-
         break;
     }
   }
 
-  // Agent-initiated requests (e.g. permission) are answered asynchronously; a permission request
-  // stays pending on a TaskCompletionSource until the UI resolves it or the session is cancelled.
   private async Task HandleRequestAsync(JsonElement id, string method, JsonElement parameters)
   {
-    JsonNode? result = null;
-    if (method == "session/request_permission" && PermissionRequested is { } handler)
+    JsonObject? result = null;
+    if (method == "session/request_permission")
     {
+      var request = ParsePermission(id, parameters);
       string? optionId = null;
-      try
+      if (OnPermissionRequested is not null)
       {
-        optionId = await handler(ParsePermission(id, parameters), _stop.Token).ConfigureAwait(false);
-      }
-      catch (Exception error) when (error is not OutOfMemoryException)
-      {
+        try
+        {
+          optionId = await OnPermissionRequested(request, _stop.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+          optionId = null;
+        }
       }
 
       result = new JsonObject
@@ -432,7 +454,18 @@ public sealed class AcpClient(TextReader reader, TextWriter writer) : IAsyncDisp
     }
   }
 
-  private static AcpPermissionRequest ParsePermission(JsonElement id, JsonElement parameters)
+  private static string? ExtractText(JsonElement update)
+  {
+    if (update.TryGetProperty("content", out var content) &&
+      content.ValueKind == JsonValueKind.Object &&
+      GetString(content, "type") == "text")
+    {
+      return GetString(content, "text");
+    }
+    return null;
+  }
+
+  private static PermissionRequest ParsePermission(JsonElement id, JsonElement parameters)
   {
     var requestId = id.ValueKind == JsonValueKind.String ? id.GetString()! : id.GetRawText();
     string? toolCallId = null;
@@ -451,24 +484,28 @@ public sealed class AcpClient(TextReader reader, TextWriter writer) : IAsyncDisp
       }
     }
 
-    var options = new List<AcpPermissionOption>();
+    var options = new List<PermissionOption>();
     if (parameters.ValueKind == JsonValueKind.Object &&
       parameters.TryGetProperty("options", out var array) &&
       array.ValueKind == JsonValueKind.Array)
     {
       foreach (var option in array.EnumerateArray())
       {
-        if (option.ValueKind == JsonValueKind.Object && GetString(option, "optionId") is { } optionId)
+        if (option.ValueKind == JsonValueKind.Object)
         {
-          options.Add(new AcpPermissionOption(
-            optionId,
-            GetString(option, "name") ?? optionId,
-            GetString(option, "kind") ?? ""));
+          var optionId = GetString(option, "optionId") ?? GetString(option, "id");
+          if (optionId is not null)
+          {
+            options.Add(new PermissionOption(
+              optionId,
+              GetString(option, "name") ?? optionId,
+              GetString(option, "kind") ?? ""));
+          }
         }
       }
     }
 
-    return new AcpPermissionRequest(
+    return new PermissionRequest(
       requestId,
       toolCallId,
       title ?? "Permission requested",
