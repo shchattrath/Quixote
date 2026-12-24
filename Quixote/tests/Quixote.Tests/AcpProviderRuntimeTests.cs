@@ -283,7 +283,7 @@ public sealed class AcpProviderRuntimeTests
     await using var host = await QuixoteHostSession.StartAsync(new QuixoteHostOptions
     {
       RequireWebUi = false,
-      TransportFactory = new SingleTransportFactory(fake)
+      RuntimeFactory = () => new AcpProviderRuntime(new SingleTransportFactory(fake))
     });
 
     using var http = new HttpClient { BaseAddress = new Uri(host.WebUiUrl) };
@@ -405,6 +405,57 @@ public sealed class AcpProviderRuntimeTests
     await runtime.StartAsync(Path.GetTempPath(), null, new RuntimeStartOptions("copilot"));
     var result = await runtime.SendPromptAsync([new PromptBlock("text", "test")]);
     Assert.Equal("end_turn", result.StopReason);
+  }
+
+  [Fact]
+  public async Task PermissionCancellation_AndDoubleStop_AreHandledCleanly()
+  {
+    FakeAcpTransport? fake = null;
+    fake = new FakeAcpTransport(async (msg, reply) =>
+    {
+      var id = msg["id"]?.GetValue<long>();
+      var method = msg["method"]?.GetValue<string>();
+      if (method == "initialize")
+      {
+        reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["protocolVersion"] = 1 } });
+      }
+      else if (method == "session/new")
+      {
+        reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["sessionId"] = "sess-perm" } });
+      }
+      else if (method == "session/prompt")
+      {
+        reply(new JsonObject
+        {
+          ["jsonrpc"] = "2.0",
+          ["id"] = 42,
+          ["method"] = "session/request_permission",
+          ["params"] = new JsonObject
+          {
+            ["sessionId"] = "sess-perm",
+            ["toolCall"] = new JsonObject { ["toolCallId"] = "tc-2", ["title"] = "Delete file" },
+            ["options"] = new JsonArray
+            {
+              new JsonObject { ["optionId"] = "allow_once", ["name"] = "Allow", ["kind"] = "allow" }
+            }
+          }
+        });
+        var resp = await fake!.WaitForClientResponseAsync(42);
+        Assert.Equal("cancelled", resp["result"]?["outcome"]?["outcome"]?.GetValue<string>());
+        reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["stopReason"] = "end_turn" } });
+      }
+    });
+
+    await using var runtime = new AcpProviderRuntime(new SingleTransportFactory(fake));
+    runtime.OnPermissionRequested += req => _ = runtime.RespondPermissionAsync(req.RequestId, null);
+
+    await runtime.StartAsync(Path.GetTempPath(), null, new RuntimeStartOptions("copilot"));
+    var result = await runtime.SendPromptAsync([new PromptBlock("text", "delete")]);
+    Assert.Equal("end_turn", result.StopReason);
+
+    await runtime.StopAsync();
+    await runtime.StopAsync();
+    Assert.Equal(RuntimeConnectionState.Offline, runtime.State);
   }
 
   private sealed class SingleTransportFactory(IAcpTransport transport) : IAcpTransportFactory

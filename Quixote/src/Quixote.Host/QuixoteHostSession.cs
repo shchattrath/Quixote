@@ -57,7 +57,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
     var runtime = options.RuntimeFactory is not null
       ? options.RuntimeFactory()
-      : new AcpProviderRuntime(options.TransportFactory, options.InactivityTimeout);
+      : new AcpProviderRuntime(defaultInactivityTimeout: options.InactivityTimeout);
     var thread = new AgentThreadService(runtime);
 
     return Task.FromResult(new QuixoteHostSession(listener, baseUrl.TrimEnd('/'), thread, wwwRoot));

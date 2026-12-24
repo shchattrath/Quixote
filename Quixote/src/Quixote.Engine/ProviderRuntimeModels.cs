@@ -61,7 +61,9 @@ public sealed record ProviderDescriptor(
   string[] ExecutableNames,
   Func<RuntimeStartOptions, IReadOnlyList<string>> BuildArgs,
   string AuthHint,
-  bool SupportsConfigOptions = true);
+  bool SupportsConfigOptions = true,
+  string ModelConfigKey = "model",
+  string ReasoningConfigKey = "thinking_level");
 
 public static class ProviderCatalog
 {
@@ -140,12 +142,15 @@ public static class ProviderCatalog
         AuthHint: "Claude Code ACP adapter is not authenticated. Sign in with 'claude' or set ANTHROPIC_API_KEY, then retry.")
     };
 
-  public static ProviderDescriptor GetRequired(string providerId)
+  public static ProviderDescriptor GetRequired(
+    string providerId,
+    IReadOnlyDictionary<string, ProviderDescriptor>? providers = null)
   {
-    if (string.IsNullOrWhiteSpace(providerId) || !BuiltIn.TryGetValue(providerId.Trim(), out var descriptor))
+    var catalog = providers ?? BuiltIn;
+    if (string.IsNullOrWhiteSpace(providerId) || !catalog.TryGetValue(providerId.Trim(), out var descriptor))
     {
       throw new ArgumentException(
-        $"Unknown provider '{providerId}'. Supported: {string.Join(", ", BuiltIn.Keys)}.");
+        $"Unknown provider '{providerId}'. Supported: {string.Join(", ", catalog.Keys)}.");
     }
     return descriptor;
   }

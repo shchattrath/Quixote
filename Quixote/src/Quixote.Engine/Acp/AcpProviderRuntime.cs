@@ -211,13 +211,15 @@ public sealed class ProcessAcpTransportFactory : IAcpTransportFactory
 
 public sealed class AcpProviderRuntime(
   IAcpTransportFactory? transportFactory = null,
-  TimeSpan? defaultInactivityTimeout = null) : IProviderRuntime
+  TimeSpan? defaultInactivityTimeout = null,
+  IReadOnlyDictionary<string, ProviderDescriptor>? providers = null) : IProviderRuntime
 {
   private const int AuthRequiredErrorCode = -32000;
   private static readonly TimeSpan DefaultInactivityTimeout = TimeSpan.FromSeconds(45);
 
   private readonly IAcpTransportFactory _transportFactory = transportFactory ?? new ProcessAcpTransportFactory();
   private readonly TimeSpan _defaultInactivityTimeout = defaultInactivityTimeout ?? DefaultInactivityTimeout;
+  private readonly IReadOnlyDictionary<string, ProviderDescriptor> _providers = providers ?? ProviderCatalog.BuiltIn;
   private readonly object _gate = new();
   private readonly ConcurrentDictionary<string, TaskCompletionSource<string?>> _permissions = new(StringComparer.Ordinal);
 
@@ -254,7 +256,7 @@ public sealed class AcpProviderRuntime(
 
     await StopAsync(ct).ConfigureAwait(false);
 
-    var provider = ProviderCatalog.GetRequired(options.ProviderId);
+    var provider = ProviderCatalog.GetRequired(options.ProviderId, _providers);
     _provider = provider;
     ProviderId = provider.Id;
     Cwd = Path.GetFullPath(cwd);
@@ -583,22 +585,22 @@ public sealed class AcpProviderRuntime(
       return;
     }
 
-    if (!string.IsNullOrWhiteSpace(options.Model))
+    if (!string.IsNullOrWhiteSpace(options.Model) && _provider is not null)
     {
       try
       {
-        await _client.SetConfigOptionAsync(SessionId, "model", options.Model, ct).ConfigureAwait(false);
+        await _client.SetConfigOptionAsync(SessionId, _provider.ModelConfigKey, options.Model, ct).ConfigureAwait(false);
       }
       catch (AcpRpcException)
       {
       }
     }
 
-    if (!string.IsNullOrWhiteSpace(options.ReasoningEffort))
+    if (!string.IsNullOrWhiteSpace(options.ReasoningEffort) && _provider is not null)
     {
       try
       {
-        await _client.SetConfigOptionAsync(SessionId, "thinking_level", options.ReasoningEffort, ct).ConfigureAwait(false);
+        await _client.SetConfigOptionAsync(SessionId, _provider.ReasoningConfigKey, options.ReasoningEffort, ct).ConfigureAwait(false);
       }
       catch (AcpRpcException)
       {

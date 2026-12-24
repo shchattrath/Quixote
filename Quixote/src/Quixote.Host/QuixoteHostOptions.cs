@@ -1,5 +1,4 @@
 using Quixote.Engine;
-using Quixote.Engine.Acp;
 
 namespace Quixote.Host;
 
@@ -13,7 +12,6 @@ public sealed record QuixoteHostOptions
   public bool RequireWebUi { get; init; } = true;
   public bool InstallExternalIntegrations { get; init; } = true;
   public TimeSpan? InactivityTimeout { get; init; }
-  public IAcpTransportFactory? TransportFactory { get; init; }
   public Func<IProviderRuntime>? RuntimeFactory { get; init; }
 
   public static QuixoteHostOptions CreateDefault() => new();
