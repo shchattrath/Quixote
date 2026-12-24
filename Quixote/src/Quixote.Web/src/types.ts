@@ -112,6 +112,11 @@ export interface TurnCompletedEvent {
   errorCode?: number | null;
 }
 
+export interface WindowCreatedEvent {
+  window: ChatWindow;
+  message?: SessionMessage | null;
+}
+
 export interface WindowClosedEvent {
   id: string;
 }

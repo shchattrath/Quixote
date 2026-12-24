@@ -11,6 +11,7 @@ import type {
   ToolUpdateEvent,
   TurnCompletedEvent,
   WindowClosedEvent,
+  WindowCreatedEvent,
 } from "./types";
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -62,7 +63,7 @@ export interface SessionEventHandlers {
   onPermissionRequested: (data: PermissionRequest) => void;
   onPermissionResolved: (data: PermissionResolvedEvent) => void;
   onTurnCompleted: (data: TurnCompletedEvent) => void;
-  onWindowCreated: (data: ChatWindow) => void;
+  onWindowCreated: (data: WindowCreatedEvent) => void;
   onWindowPatched: (data: ChatWindow) => void;
   onWindowClosed: (data: WindowClosedEvent) => void;
 }
@@ -101,7 +102,7 @@ export const api = {
     listen<PermissionRequest>("permission_requested", handlers.onPermissionRequested);
     listen<PermissionResolvedEvent>("permission_resolved", handlers.onPermissionResolved);
     listen<TurnCompletedEvent>("turn_completed", handlers.onTurnCompleted);
-    listen<ChatWindow>("window_created", handlers.onWindowCreated);
+    listen<WindowCreatedEvent>("window_created", handlers.onWindowCreated);
     listen<ChatWindow>("window_patched", handlers.onWindowPatched);
     listen<WindowClosedEvent>("window_closed", handlers.onWindowClosed);
 

@@ -8,6 +8,7 @@ import type {
   StateEvent,
   ToolUpdateEvent,
   WindowClosedEvent,
+  WindowCreatedEvent,
 } from "./types";
 
 export function applyStateEvent(current: SessionSnapshot, data: StateEvent): SessionSnapshot {
@@ -92,7 +93,12 @@ export function applyPermissionResolved(
   };
 }
 
-export function applyWindowCreated(current: SessionSnapshot, win: ChatWindow): SessionSnapshot {
+export function applyWindowCreated(
+  current: SessionSnapshot,
+  payload: WindowCreatedEvent | ChatWindow,
+): SessionSnapshot {
+  const win = "window" in payload ? payload.window : payload;
+  const anchor = "window" in payload ? payload.message : null;
   const windows = { ...(current.windows ?? {}), [win.id]: win };
   const hasAnchor = current.messages.some(
     (item) => item.role === "window" && item.windowId === win.id,
@@ -101,7 +107,7 @@ export function applyWindowCreated(current: SessionSnapshot, win: ChatWindow): S
     ? current.messages
     : [
         ...current.messages,
-        {
+        anchor ?? {
           id: `window-${win.id}`,
           role: "window" as const,
           text: win.title,
