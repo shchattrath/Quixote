@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using System.Threading.Channels;
 using Quixote.Engine;
 
@@ -11,9 +13,10 @@ public sealed record ThreadMessage(
   string Role,
   string Text,
   DateTimeOffset Timestamp,
-  string? ToolCallId = null,
-  string? ToolStatus = null,
-  string? ToolKind = null);
+  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ToolCallId = null,
+  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ToolStatus = null,
+  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ToolKind = null,
+  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WindowId = null);
 
 public sealed record SessionSnapshot(
   RuntimeConnectionState State,
@@ -22,7 +25,8 @@ public sealed record SessionSnapshot(
   string? Cwd,
   string? SessionId,
   IReadOnlyList<ThreadMessage> Messages,
-  IReadOnlyList<PermissionRequest> PendingPermissions);
+  IReadOnlyList<PermissionRequest> PendingPermissions,
+  IReadOnlyDictionary<string, ChatWindow> Windows);
 
 public sealed record SseEvent(string Type, string JsonData);
 
@@ -34,6 +38,7 @@ public sealed class AgentThreadService : IAsyncDisposable
   private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
   private readonly IProviderRuntime _runtime;
+  private readonly ChatWindowStore _windows = new();
   private readonly object _gate = new();
   private readonly List<ThreadMessage> _messages = [];
   private readonly Dictionary<string, int> _toolIndex = new(StringComparer.Ordinal);
@@ -69,7 +74,8 @@ public sealed class AgentThreadService : IAsyncDisposable
         _runtime.Cwd,
         _runtime.SessionId,
         [.. _messages],
-        [.. _pendingPermissions.Values]);
+        [.. _pendingPermissions.Values],
+        _windows.Snapshot());
     }
   }
 
@@ -84,6 +90,7 @@ public sealed class AgentThreadService : IAsyncDisposable
       _messages.Clear();
       _toolIndex.Clear();
       _pendingPermissions.Clear();
+      _windows.Clear();
       ResetStreams();
       _lastReason = null;
     }
@@ -132,6 +139,51 @@ public sealed class AgentThreadService : IAsyncDisposable
 
   public Task SetConfigOptionAsync(string key, string value, CancellationToken ct = default) =>
     _runtime.SetConfigOptionAsync(key, value, ct);
+
+  public ChatWindow CreateOrUpsertWindow(JsonObject body)
+  {
+    var result = _windows.CreateOrUpsert(body);
+    if (result.Created)
+    {
+      ThreadMessage anchor;
+      lock (_gate)
+      {
+        EndStreams();
+        anchor = new ThreadMessage(
+          Guid.NewGuid().ToString("N"),
+          "window",
+          result.Window.Title,
+          result.Window.UpdatedAt,
+          WindowId: result.Window.Id);
+        _messages.Add(anchor);
+      }
+      Broadcast("window_created", new { window = result.Window, message = anchor });
+    }
+    else
+    {
+      Broadcast("window_patched", result.Window);
+    }
+    return result.Window;
+  }
+
+  public ChatWindow PatchWindow(string id, JsonObject patch)
+  {
+    var updated = _windows.Patch(id, patch);
+    Broadcast("window_patched", updated);
+    return updated;
+  }
+
+  public ChatWindow CloseWindow(string id)
+  {
+    var closed = _windows.Close(id);
+    Broadcast("window_closed", new { id = closed.Id });
+    return closed;
+  }
+
+  public IReadOnlyList<ChatWindow> ListWindows(bool includeClosed = false) =>
+    _windows.List(includeClosed);
+
+  public ChatWindow? GetWindow(string id) => _windows.Get(id);
 
   public async Task<SessionSnapshot> StopAsync(CancellationToken ct = default)
   {

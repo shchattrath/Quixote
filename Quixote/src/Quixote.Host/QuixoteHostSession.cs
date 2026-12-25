@@ -1,7 +1,9 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Quixote.Engine;
 using Quixote.Engine.Acp;
 
@@ -12,11 +14,14 @@ namespace Quixote.Host;
 /// </summary>
 public sealed class QuixoteHostSession : IAsyncDisposable
 {
+  public const int MaxWindowBodyBytes = 512 * 1024;
   private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
   private readonly HttpListener _listener;
   private readonly AgentThreadService _thread;
   private readonly string? _wwwRoot;
+  private readonly string? _scriptsDirectory;
+  private readonly byte[] _sessionTokenBytes;
   private readonly CancellationTokenSource _stop = new();
   private readonly Task _acceptLoop;
   private int _stopped;
@@ -25,16 +30,22 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     HttpListener listener,
     string baseUrl,
     AgentThreadService thread,
-    string? wwwRoot)
+    string? wwwRoot,
+    string? scriptsDirectory,
+    string sessionToken)
   {
     _listener = listener;
     WebUiUrl = baseUrl;
     _thread = thread;
     _wwwRoot = wwwRoot;
+    _scriptsDirectory = scriptsDirectory;
+    SessionToken = sessionToken;
+    _sessionTokenBytes = Encoding.UTF8.GetBytes(sessionToken);
     _acceptLoop = Task.Run(AcceptLoopAsync);
   }
 
   public string WebUiUrl { get; }
+  internal string SessionToken { get; }
 
   public static Task<QuixoteHostSession> StartAsync(
     QuixoteHostOptions options,
@@ -57,10 +68,14 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
     var runtime = options.RuntimeFactory is not null
       ? options.RuntimeFactory()
-      : new AcpProviderRuntime(defaultInactivityTimeout: options.InactivityTimeout);
+      : new AcpProviderRuntime(
+          defaultInactivityTimeout: options.InactivityTimeout,
+          autoApprovePermission: QxWinPermissionPolicy.TryAutoApprove);
     var thread = new AgentThreadService(runtime);
+    var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+    var scriptsDir = ResolveScriptsDirectory();
 
-    return Task.FromResult(new QuixoteHostSession(listener, baseUrl.TrimEnd('/'), thread, wwwRoot));
+    return Task.FromResult(new QuixoteHostSession(listener, baseUrl.TrimEnd('/'), thread, wwwRoot, scriptsDir, token));
   }
 
   public async Task<QuixoteTeardownResult> StopAsync()
@@ -130,9 +145,9 @@ public sealed class QuixoteHostSession : IAsyncDisposable
   {
     var req = context.Request;
     var res = context.Response;
-    res.Headers["Access-Control-Allow-Origin"] = "*";
-    res.Headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS";
-    res.Headers["Access-Control-Allow-Headers"] = "Content-Type";
+    res.Headers["Access-Control-Allow-Origin"] = WebUiUrl;
+    res.Headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS";
+    res.Headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization";
 
     if (req.HttpMethod == "OPTIONS")
     {
@@ -168,6 +183,11 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       if (path == "/api/session/start" && req.HttpMethod == "POST")
       {
         var body = await ReadJsonAsync<StartSessionRequest>(req).ConfigureAwait(false);
+        var env = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+          ["QUIXOTE_HOST_URL"] = WebUiUrl,
+          ["QUIXOTE_SESSION_TOKEN"] = SessionToken
+        };
         var snapshot = await _thread.StartAsync(
           body.Cwd,
           body.McpServers,
@@ -175,7 +195,9 @@ public sealed class QuixoteHostSession : IAsyncDisposable
             body.ProviderId,
             body.Model,
             body.ReasoningEffort,
-            body.AllowAllActions),
+            body.AllowAllActions,
+            Environment: env,
+            PrependPathDirectory: _scriptsDirectory),
           _stop.Token).ConfigureAwait(false);
         await WriteJsonAsync(res, 200, snapshot).ConfigureAwait(false);
         return;
@@ -232,6 +254,12 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         return;
       }
 
+      if (path == "/api/windows" || path.StartsWith("/api/windows/", StringComparison.Ordinal))
+      {
+        await HandleWindowRouteAsync(req, res, path).ConfigureAwait(false);
+        return;
+      }
+
       if (req.HttpMethod == "GET" && _wwwRoot is not null)
       {
         await ServeStaticAsync(res, path).ConfigureAwait(false);
@@ -239,6 +267,10 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       }
 
       await WriteJsonAsync(res, 404, new { error = "Not found." }).ConfigureAwait(false);
+    }
+    catch (PayloadTooLargeException error)
+    {
+      await WriteJsonAsync(res, 413, new { error = error.Message }).ConfigureAwait(false);
     }
     catch (Exception error) when (error is ArgumentException or JsonException)
     {
@@ -333,13 +365,142 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     _ => "application/octet-stream"
   };
 
+  private async Task HandleWindowRouteAsync(HttpListenerRequest req, HttpListenerResponse res, string path)
+  {
+    if (!IsAuthorized(req))
+    {
+      await WriteJsonAsync(res, 401, new { error = "Unauthorized." }).ConfigureAwait(false);
+      return;
+    }
+
+    if (path == "/api/windows")
+    {
+      if (req.HttpMethod == "GET")
+      {
+        var includeClosed = string.Equals(req.QueryString["includeClosed"], "true", StringComparison.OrdinalIgnoreCase);
+        await WriteJsonAsync(res, 200, _thread.ListWindows(includeClosed)).ConfigureAwait(false);
+        return;
+      }
+
+      if (req.HttpMethod == "POST")
+      {
+        var body = await ReadJsonObjectAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
+        var window = _thread.CreateOrUpsertWindow(body);
+        await WriteJsonAsync(res, 200, window).ConfigureAwait(false);
+        return;
+      }
+    }
+
+    const string prefix = "/api/windows/";
+    if (path.StartsWith(prefix, StringComparison.Ordinal))
+    {
+      var id = Uri.UnescapeDataString(path[prefix.Length..]);
+      if (req.HttpMethod == "GET")
+      {
+        var window = _thread.GetWindow(id) ?? throw new KeyNotFoundException($"Window '{id}' not found.");
+        await WriteJsonAsync(res, 200, window).ConfigureAwait(false);
+        return;
+      }
+
+      if (req.HttpMethod == "PATCH")
+      {
+        var patch = await ReadJsonObjectAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
+        var updated = _thread.PatchWindow(id, patch);
+        await WriteJsonAsync(res, 200, updated).ConfigureAwait(false);
+        return;
+      }
+
+      if (req.HttpMethod == "DELETE")
+      {
+        var closed = _thread.CloseWindow(id);
+        await WriteJsonAsync(res, 200, closed).ConfigureAwait(false);
+        return;
+      }
+    }
+
+    await WriteJsonAsync(res, 404, new { error = "Not found." }).ConfigureAwait(false);
+  }
+
+  private bool IsAuthorized(HttpListenerRequest req)
+  {
+    var header = req.Headers["Authorization"];
+    if (string.IsNullOrWhiteSpace(header) || !header.StartsWith("Bearer ", StringComparison.Ordinal))
+    {
+      return false;
+    }
+
+    var provided = Encoding.UTF8.GetBytes(header["Bearer ".Length..].Trim());
+    return provided.Length == _sessionTokenBytes.Length &&
+      CryptographicOperations.FixedTimeEquals(provided, _sessionTokenBytes);
+  }
+
+  private static string? ResolveScriptsDirectory()
+  {
+    var candidate = Path.Combine(AppContext.BaseDirectory, "scripts");
+    if (!Directory.Exists(candidate))
+    {
+      return null;
+    }
+
+    if (!OperatingSystem.IsWindows())
+    {
+      var qxPath = Path.Combine(candidate, "qx");
+      if (File.Exists(qxPath))
+      {
+        try
+        {
+          var mode = File.GetUnixFileMode(qxPath);
+          if ((mode & UnixFileMode.UserExecute) == 0)
+          {
+            File.SetUnixFileMode(qxPath, mode | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
+          }
+        }
+        catch (Exception)
+        {
+        }
+      }
+    }
+
+    return candidate;
+  }
+
+  private static async Task<string> ReadBodyAsync(HttpListenerRequest req, int maxBytes)
+  {
+    if (req.ContentLength64 > maxBytes)
+    {
+      throw new PayloadTooLargeException($"Request body exceeds {maxBytes} byte limit.");
+    }
+
+    using var ms = new MemoryStream();
+    var buffer = new byte[8192];
+    int read;
+    while ((read = await req.InputStream.ReadAsync(buffer).ConfigureAwait(false)) > 0)
+    {
+      if (ms.Length + read > maxBytes)
+      {
+        throw new PayloadTooLargeException($"Request body exceeds {maxBytes} byte limit.");
+      }
+      ms.Write(buffer, 0, read);
+    }
+    return Encoding.UTF8.GetString(ms.ToArray());
+  }
+
+  private static async Task<JsonObject> ReadJsonObjectAsync(HttpListenerRequest req, int maxBytes)
+  {
+    var raw = await ReadBodyAsync(req, maxBytes).ConfigureAwait(false);
+    return JsonNode.Parse(raw) is JsonObject obj
+      ? obj
+      : throw new ArgumentException("Request body must be a JSON object.");
+  }
+
   private static async Task<T> ReadJsonAsync<T>(HttpListenerRequest req)
   {
-    using var reader = new StreamReader(req.InputStream, Encoding.UTF8);
-    var raw = await reader.ReadToEndAsync().ConfigureAwait(false);
+    var raw = await ReadBodyAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
     return JsonSerializer.Deserialize<T>(raw, JsonOptions) ??
       throw new ArgumentException("Invalid JSON request body.");
   }
+
+  private sealed class PayloadTooLargeException(string message) : Exception(message);
 
   private static async Task WriteJsonAsync(HttpListenerResponse res, int statusCode, object payload)
   {

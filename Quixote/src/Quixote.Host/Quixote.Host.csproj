@@ -13,4 +13,9 @@
   <ItemGroup>
     <ProjectReference Include="..\Quixote.Engine\Quixote.Engine.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <None Include="scripts\qx" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="scripts\qx.cmd" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>
