@@ -204,10 +204,11 @@ public sealed class AgentThreadService : IAsyncDisposable
   public Task SetConfigOptionAsync(string key, string value, CancellationToken ct = default) =>
     _runtime.SetConfigOptionAsync(key, value, ct);
 
-  public ChatWindow CreateOrUpsertWindow(JsonObject body)
+  public ChatWindow CreateOrUpsertWindow(JsonObject body, bool bump = false)
   {
+    var shouldBump = bump || ReadOptionalBool(body, "bump");
     var result = _windows.CreateOrUpsert(body);
-    return PublishUpsertedWindow(result);
+    return PublishUpsertedWindow(result, shouldBump);
   }
 
   public ChatWindow UpsertHtmlWindow(
@@ -216,13 +217,14 @@ public sealed class AgentThreadService : IAsyncDisposable
     string? title = null,
     string? placement = null,
     int? height = null,
-    string? status = null)
+    string? status = null,
+    bool bump = false)
   {
     var result = _windows.UpsertHtml(html, id, title, placement, height, status);
-    return PublishUpsertedWindow(result);
+    return PublishUpsertedWindow(result, bump);
   }
 
-  private ChatWindow PublishUpsertedWindow(CreateWindowResult result)
+  private ChatWindow PublishUpsertedWindow(CreateWindowResult result, bool bump)
   {
     if (result.Created)
     {
@@ -239,19 +241,86 @@ public sealed class AgentThreadService : IAsyncDisposable
         _messages.Add(anchor);
       }
       Broadcast("window_created", new { window = result.Window, message = anchor });
+      return result.Window;
     }
-    else
-    {
-      Broadcast("window_patched", result.Window);
-    }
-    return result.Window;
+
+    return PublishWindowUpdate(result.Window, bump);
   }
 
-  public ChatWindow PatchWindow(string id, JsonObject patch)
+  public ChatWindow PatchWindow(string id, JsonObject patch, bool bump = false)
   {
+    var shouldBump = bump || ReadOptionalBool(patch, "bump");
     var updated = _windows.Patch(id, patch);
-    Broadcast("window_patched", updated);
-    return updated;
+    return PublishWindowUpdate(updated, shouldBump);
+  }
+
+  private ChatWindow PublishWindowUpdate(ChatWindow window, bool bump)
+  {
+    Broadcast("window_patched", window);
+    if (bump && !string.Equals(window.Status, "closed", StringComparison.Ordinal))
+    {
+      ThreadMessage anchor;
+      lock (_gate)
+      {
+        EndStreams();
+        anchor = BumpWindowAnchorLocked(window);
+      }
+      Broadcast("window_bumped", new { id = window.Id, window, message = anchor });
+    }
+    return window;
+  }
+
+  private ThreadMessage BumpWindowAnchorLocked(ChatWindow window)
+  {
+    ThreadMessage? existingAnchor = null;
+    for (var i = _messages.Count - 1; i >= 0; i--)
+    {
+      if (string.Equals(_messages[i].Role, "window", StringComparison.Ordinal) &&
+          string.Equals(_messages[i].WindowId, window.Id, StringComparison.Ordinal))
+      {
+        existingAnchor = _messages[i];
+        RemoveMessageAtLocked(i);
+        break;
+      }
+    }
+
+    var moved = existingAnchor is not null
+      ? existingAnchor with { Text = window.Title, Timestamp = window.UpdatedAt }
+      : new ThreadMessage(
+          Guid.NewGuid().ToString("N"),
+          "window",
+          window.Title,
+          window.UpdatedAt,
+          WindowId: window.Id);
+    _messages.Add(moved);
+    return moved;
+  }
+
+  private void RemoveMessageAtLocked(int index)
+  {
+    _messages.RemoveAt(index);
+    if (_streamTextIndex > index) _streamTextIndex--;
+    if (_streamThoughtIndex > index) _streamThoughtIndex--;
+    if (_activePlanIndex > index) _activePlanIndex--;
+    foreach (var key in _toolIndex.Keys.ToArray())
+    {
+      if (_toolIndex[key] > index) _toolIndex[key]--;
+    }
+  }
+
+  private static bool ReadOptionalBool(JsonObject obj, string propertyName)
+  {
+    if (!obj.TryGetPropertyValue(propertyName, out var node) || node is null)
+    {
+      return false;
+    }
+
+    if (node is JsonValue val && val.TryGetValue<bool>(out var b))
+    {
+      return b;
+    }
+
+    throw new ArgumentException($"Window field '{propertyName}' must be a boolean.");
   }
 
   public ChatWindow CloseWindow(string id)
@@ -391,14 +460,7 @@ public sealed class AgentThreadService : IAsyncDisposable
       {
         if (_activePlanIndex >= 0 && _activePlanIndex < _messages.Count)
         {
-          var removedIndex = _activePlanIndex;
-          _messages.RemoveAt(removedIndex);
-          if (_streamTextIndex > removedIndex) _streamTextIndex--;
-          if (_streamThoughtIndex > removedIndex) _streamThoughtIndex--;
-          foreach (var key in _toolIndex.Keys.ToArray())
-          {
-            if (_toolIndex[key] > removedIndex) _toolIndex[key]--;
-          }
+          RemoveMessageAtLocked(_activePlanIndex);
         }
         _activePlanIndex = -1;
       }

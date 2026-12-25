@@ -35,6 +35,7 @@ case "$SUB" in
     HEIGHT=""
     PLACEMENT=""
     STATUS=""
+    BUMP=""
     while [ $# -gt 0 ]; do
       case "$1" in
         --id) ID="${2:?Missing value for --id}"; shift 2 ;;
@@ -43,6 +44,7 @@ case "$SUB" in
         --height) HEIGHT="${2:?Missing value for --height}"; shift 2 ;;
         --placement) PLACEMENT="${2:?Missing value for --placement}"; shift 2 ;;
         --status) STATUS="${2:?Missing value for --status}"; shift 2 ;;
+        --bump) BUMP="true"; shift ;;
         --stdin) FILE="-"; shift ;;
         *) echo "Unknown option for html: $1" >&2; exit 2 ;;
       esac
@@ -53,6 +55,7 @@ case "$SUB" in
     [ -n "$HEIGHT" ] && set -- "$@" -H "X-Quixote-Height: $HEIGHT"
     [ -n "$PLACEMENT" ] && set -- "$@" -H "X-Quixote-Placement: $PLACEMENT"
     [ -n "$STATUS" ] && set -- "$@" -H "X-Quixote-Status: $STATUS"
+    [ -n "$BUMP" ] && set -- "$@" -H "X-Quixote-Bump: true"
     if [ -n "$FILE" ] && [ "$FILE" != "-" ]; then
       exec curl "$@" --data-binary "@$FILE" "$BASE"
     elif [ "$FILE" = "-" ] || [ ! -t 0 ]; then
@@ -66,17 +69,27 @@ case "$SUB" in
     ID="${1:?Missing window id}"
     shift
     DATA=""
-    if [ "${1:-}" = "--json" ]; then
-      DATA="${2:?Missing JSON data}"
-    elif [ "${1:-}" = "--file" ]; then
-      DATA="$(cat "${2:?Missing file path}")"
-    elif [ "${1:-}" = "--stdin" ] || [ ! -t 0 ]; then
+    BUMP=""
+    USE_STDIN=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --json) DATA="${2:?Missing JSON data}"; shift 2 ;;
+        --file) DATA="$(cat "${2:?Missing file path}")"; shift 2 ;;
+        --stdin) USE_STDIN="1"; shift ;;
+        --bump) BUMP="true"; shift ;;
+        *) echo "Unknown option for data: $1" >&2; exit 2 ;;
+      esac
+    done
+    if [ -z "$DATA" ] && { [ -n "$USE_STDIN" ] || [ ! -t 0 ]; }; then
       DATA="$(cat)"
-    else
+    fi
+    if [ -z "$DATA" ]; then
       echo "Provide JSON via --json '<json>', --file <path>, or piped stdin." >&2
       exit 2
     fi
-    printf '{"payload":{"data":%s}}' "$DATA" | curl --fail-with-body -sS -X PATCH -H "$AUTH" -H "Content-Type: application/json" --data-binary @- "$BASE/$ID"
+    set -- --fail-with-body -sS -X PATCH -H "$AUTH" -H "Content-Type: application/json"
+    [ -n "$BUMP" ] && set -- "$@" -H "X-Quixote-Bump: true"
+    printf '{"payload":{"data":%s}}' "$DATA" | curl "$@" --data-binary @- "$BASE/$ID"
     ;;
   create|patch)
     ID=""

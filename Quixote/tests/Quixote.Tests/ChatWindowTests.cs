@@ -363,6 +363,29 @@ public sealed class ChatWindowTests
       var dataOut = await RunQxAsync("win", "data", "sim-1", "--json", "{\"rate\":0.15,\"mrr\":42000}");
       Assert.Contains("\"version\":2", dataOut);
       Assert.Contains("\"mrr\":42000", dataOut);
+
+      // Add another window so sim-1 is no longer last, then bump sim-1 via qx win html --bump and qx win data --bump
+      var secondOut = await RunQxAsync(
+        "win", "html", "--id", "sim-2", "--title", "Second Window", "--file", tempHtml);
+      Assert.Contains("\"id\":\"sim-2\"", secondOut);
+
+      using var http = new HttpClient { BaseAddress = new Uri(host.WebUiUrl) };
+      var beforeBump = await http.GetFromJsonAsync<JsonElement>("/api/session");
+      var beforeIds = beforeBump.GetProperty("messages").EnumerateArray()
+        .Select(m => m.GetProperty("windowId").GetString()).ToArray();
+      Assert.Equal(["sim-1", "sim-2"], beforeIds);
+
+      await RunQxAsync("win", "html", "--id", "sim-1", "--title", "Bumped Sim", "--file", tempHtml, "--bump");
+      var afterHtmlBump = await http.GetFromJsonAsync<JsonElement>("/api/session");
+      var afterHtmlIds = afterHtmlBump.GetProperty("messages").EnumerateArray()
+        .Select(m => m.GetProperty("windowId").GetString()).ToArray();
+      Assert.Equal(["sim-2", "sim-1"], afterHtmlIds);
+
+      await RunQxAsync("win", "data", "sim-2", "--bump", "--json", "{\"step\":2}");
+      var afterDataBump = await http.GetFromJsonAsync<JsonElement>("/api/session");
+      var afterDataIds = afterDataBump.GetProperty("messages").EnumerateArray()
+        .Select(m => m.GetProperty("windowId").GetString()).ToArray();
+      Assert.Equal(["sim-1", "sim-2"], afterDataIds);
     }
     finally
     {
@@ -443,6 +466,58 @@ public sealed class ChatWindowTests
     Assert.Equal(2, runtime.SentPrompts[2].Count);
     Assert.Equal("FRAMING_SNIPPET", runtime.SentPrompts[2][0].Text);
     Assert.Equal("After restart", runtime.SentPrompts[2][1].Text);
+  }
+
+  [Fact]
+  public async Task WindowBump_RepositionsAnchorWithoutDuplication_AndHandlesErrors()
+  {
+    await using var host = await QuixoteHostSession.StartAsync(
+      new QuixoteHostOptions { RequireWebUi = false });
+    using var client = new HttpClient { BaseAddress = new Uri(host.WebUiUrl) };
+    client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", host.SessionToken);
+
+    // Create win-a then win-b
+    Assert.Equal(HttpStatusCode.OK, (await client.PostAsync(
+      "/api/windows?id=win-a&title=A", new StringContent("<div>A</div>", Encoding.UTF8, "text/html"))).StatusCode);
+    Assert.Equal(HttpStatusCode.OK, (await client.PostAsync(
+      "/api/windows?id=win-b&title=B", new StringContent("<div>B</div>", Encoding.UTF8, "text/html"))).StatusCode);
+
+    // Update win-a WITHOUT bump -> stays in place before win-b
+    Assert.Equal(HttpStatusCode.OK, (await client.PatchAsync(
+      "/api/windows/win-a", new StringContent("""{"title":"A2"}""", Encoding.UTF8, "application/json"))).StatusCode);
+
+    var snap1 = await client.GetFromJsonAsync<JsonElement>("/api/session");
+    Assert.Equal(["win-a", "win-b"], snap1.GetProperty("messages").EnumerateArray().Select(m => m.GetProperty("windowId").GetString()).ToArray());
+
+    // Update win-a WITH JSON bump: true -> moves to end, no duplicate
+    Assert.Equal(HttpStatusCode.OK, (await client.PatchAsync(
+      "/api/windows/win-a", new StringContent("""{"bump":true,"payload":{"data":{"v":2}}}""", Encoding.UTF8, "application/json"))).StatusCode);
+
+    var snap2 = await client.GetFromJsonAsync<JsonElement>("/api/session");
+    Assert.Equal(["win-b", "win-a"], snap2.GetProperty("messages").EnumerateArray().Select(m => m.GetProperty("windowId").GetString()).ToArray());
+
+    // POST /api/windows?bump=true on win-b -> moves win-b to end, no duplicate
+    Assert.Equal(HttpStatusCode.OK, (await client.PostAsync(
+      "/api/windows?id=win-b&bump=true", new StringContent("<div>B2</div>", Encoding.UTF8, "text/html"))).StatusCode);
+
+    var snap3 = await client.GetFromJsonAsync<JsonElement>("/api/session");
+    Assert.Equal(["win-a", "win-b"], snap3.GetProperty("messages").EnumerateArray().Select(m => m.GetProperty("windowId").GetString()).ToArray());
+
+    // Bumping non-existent window -> 404
+    var missingRes = await client.PatchAsync(
+      "/api/windows/nope", new StringContent("""{"bump":true}""", Encoding.UTF8, "application/json"));
+    Assert.Equal(HttpStatusCode.NotFound, missingRes.StatusCode);
+
+    // Invalid bump value -> 400
+    var invalidBumpRes = await client.PatchAsync(
+      "/api/windows/win-a?bump=maybe", new StringContent("""{}""", Encoding.UTF8, "application/json"));
+    Assert.Equal(HttpStatusCode.BadRequest, invalidBumpRes.StatusCode);
+
+    // Closing win-a then bumping -> 409
+    Assert.Equal(HttpStatusCode.OK, (await client.DeleteAsync("/api/windows/win-a")).StatusCode);
+    var closedRes = await client.PatchAsync(
+      "/api/windows/win-a", new StringContent("""{"bump":true}""", Encoding.UTF8, "application/json"));
+    Assert.Equal(HttpStatusCode.Conflict, closedRes.StatusCode);
   }
 
   private sealed class RecordingRuntime : IProviderRuntime
