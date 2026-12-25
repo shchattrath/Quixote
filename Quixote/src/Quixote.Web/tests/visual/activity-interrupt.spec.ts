@@ -269,13 +269,13 @@ test("Composer stays enabled and interrupts via POST /api/session/prompt while W
 
   const input = page.getByTestId("chat-input");
   const sendBtn = page.getByTestId("chat-send");
-  const cancelBtn = page.getByTestId("chat-cancel");
 
-  // Enabled while Working
+  // Single morphing Cancel & Send button while Working (no separate chat-cancel button)
   await expect(input).toBeEnabled();
-  await expect(cancelBtn).toBeVisible();
-  await input.fill("Interrupt while working");
+  await expect(page.getByTestId("chat-cancel")).toHaveCount(0);
+  await expect(sendBtn).toHaveAttribute("data-mode", "cancel-and-send");
   await expect(sendBtn).toBeEnabled();
+  await input.fill("Interrupt while working");
   await sendBtn.click();
   await expect.poll(() => sentPrompts).toEqual(["Interrupt while working"]);
 
@@ -283,6 +283,7 @@ test("Composer stays enabled and interrupts via POST /api/session/prompt while W
   currentState = "Stalled";
   await page.reload();
   await expect(input).toBeEnabled();
+  await expect(sendBtn).toHaveAttribute("data-mode", "cancel-and-send");
   await input.fill("Interrupt while stalled");
   await expect(sendBtn).toBeEnabled();
   await sendBtn.click();
@@ -291,10 +292,11 @@ test("Composer stays enabled and interrupts via POST /api/session/prompt while W
     "Interrupt while stalled",
   ]);
 
-  // Disabled when Offline
+  // Disabled when Offline and morphed back to Send
   currentState = "Offline";
   await page.reload();
   await expect(input).toBeDisabled();
+  await expect(sendBtn).toHaveAttribute("data-mode", "send");
   await expect(sendBtn).toBeDisabled();
 });
 

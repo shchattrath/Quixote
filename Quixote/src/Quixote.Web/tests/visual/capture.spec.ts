@@ -105,10 +105,11 @@ test("starts a session, sends a prompt, and allows cancel while prompt is in fli
   await page.getByTestId("chat-send").click();
   await expect.poll(() => promptBody?.text).toBe("Run tests");
 
-  // Cancel and Stop must stay enabled while api.prompt() is still in flight (no busy deadlock).
-  await expect(page.getByTestId("chat-cancel")).toBeEnabled();
+  // Morphing Cancel & Send and Stop must stay enabled while api.prompt() is still in flight (no busy deadlock).
+  await expect(page.getByTestId("chat-send")).toHaveAttribute("data-mode", "cancel-and-send");
+  await expect(page.getByTestId("chat-send")).toBeEnabled();
   await expect(page.getByTestId("session-stop")).toBeEnabled();
-  await page.getByTestId("chat-cancel").click();
+  await page.getByTestId("chat-send").click();
   await expect.poll(() => cancelled).toBe(true);
   resolvePrompt();
 });
@@ -182,7 +183,8 @@ test("resolves permissions, allows cancel in WaitingPermission, and restores dra
 
   await page.goto("/");
   await expect(page.getByTestId("connection-status")).toHaveAttribute("data-state", "WaitingPermission");
-  await expect(page.getByTestId("chat-cancel")).toBeEnabled();
+  await expect(page.getByTestId("chat-send")).toHaveAttribute("data-mode", "cancel-and-send");
+  await expect(page.getByTestId("chat-send")).toBeEnabled();
 
   await page.getByTestId("permission-option:perm-1:allow_once").click();
   await expect.poll(() => resolvedOption).toBe("allow_once");
