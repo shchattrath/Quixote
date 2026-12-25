@@ -78,7 +78,10 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       : new AcpProviderRuntime(
           defaultInactivityTimeout: options.InactivityTimeout,
           autoApprovePermission: QxWinPermissionPolicy.TryAutoApprove);
-    var thread = new AgentThreadService(runtime, options.SessionFraming);
+    var threadStore = options.PersistThreads
+      ? new ThreadStore(options.QuixoteDataDirectory)
+      : null;
+    var thread = new AgentThreadService(runtime, options.SessionFraming, threadStore);
     var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
     var scriptsDir = ResolveScriptsDirectory();
 
@@ -272,6 +275,12 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       if (path == "/api/events" && req.HttpMethod == "GET")
       {
         await HandleSseAsync(res).ConfigureAwait(false);
+        return;
+      }
+
+      if (path == "/api/threads" || path.StartsWith("/api/threads/", StringComparison.Ordinal))
+      {
+        await HandleThreadRouteAsync(req, res, path).ConfigureAwait(false);
         return;
       }
 
@@ -501,6 +510,86 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     await WriteJsonAsync(res, 404, new { error = "Not found." }).ConfigureAwait(false);
   }
 
+  private async Task HandleThreadRouteAsync(HttpListenerRequest req, HttpListenerResponse res, string path)
+  {
+    if (path == "/api/threads")
+    {
+      if (req.HttpMethod == "GET")
+      {
+        var snapshot = _thread.GetSnapshot();
+        await WriteJsonAsync(res, 200, new
+        {
+          activeThreadId = snapshot.ActiveThreadId,
+          threads = _thread.ListThreads()
+        }).ConfigureAwait(false);
+        return;
+      }
+
+      if (req.HttpMethod == "POST")
+      {
+        var body = await ReadJsonAsync<CreateThreadRequest>(req, allowEmpty: true).ConfigureAwait(false)
+          ?? new CreateThreadRequest();
+        var (thread, snapshot) = await _thread.CreateNewThreadAsync(
+          body.Title,
+          body.ProviderId,
+          body.Cwd,
+          _stop.Token).ConfigureAwait(false);
+        await WriteJsonAsync(res, 200, new
+        {
+          activeThreadId = thread.Id,
+          thread,
+          snapshot
+        }).ConfigureAwait(false);
+        return;
+      }
+    }
+
+    const string prefix = "/api/threads/";
+    if (path.StartsWith(prefix, StringComparison.Ordinal))
+    {
+      var segments = path[prefix.Length..].Split('/');
+      if (segments.Length == 2 &&
+          string.Equals(segments[1], "select", StringComparison.Ordinal) &&
+          req.HttpMethod == "POST")
+      {
+        var id = Uri.UnescapeDataString(segments[0]);
+        var snapshot = await _thread.SelectThreadAsync(id, _stop.Token).ConfigureAwait(false);
+        await WriteJsonAsync(res, 200, new
+        {
+          activeThreadId = snapshot.ActiveThreadId,
+          snapshot
+        }).ConfigureAwait(false);
+        return;
+      }
+
+      if (segments.Length == 1)
+      {
+        var id = Uri.UnescapeDataString(segments[0]);
+        if (req.HttpMethod == "PATCH")
+        {
+          var body = await ReadJsonAsync<RenameThreadRequest>(req).ConfigureAwait(false);
+          var updated = _thread.RenameThread(id, body.Title ?? "");
+          await WriteJsonAsync(res, 200, updated).ConfigureAwait(false);
+          return;
+        }
+
+        if (req.HttpMethod == "DELETE")
+        {
+          var (deletedId, snapshot) = await _thread.DeleteThreadAsync(id, _stop.Token).ConfigureAwait(false);
+          await WriteJsonAsync(res, 200, new
+          {
+            deletedId,
+            activeThreadId = snapshot.ActiveThreadId,
+            snapshot
+          }).ConfigureAwait(false);
+          return;
+        }
+      }
+    }
+
+    await WriteJsonAsync(res, 404, new { error = "Not found." }).ConfigureAwait(false);
+  }
+
   private static bool IsHtmlContentType(string? contentType)
   {
     if (string.IsNullOrWhiteSpace(contentType))
@@ -624,9 +713,14 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       : throw new ArgumentException("Request body must be a JSON object.");
   }
 
-  private static async Task<T> ReadJsonAsync<T>(HttpListenerRequest req)
+  private static async Task<T> ReadJsonAsync<T>(HttpListenerRequest req, bool allowEmpty = false)
   {
     var raw = await ReadBodyAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
+    if (allowEmpty && string.IsNullOrWhiteSpace(raw))
+    {
+      return default!;
+    }
+
     return JsonSerializer.Deserialize<T>(raw, JsonOptions) ??
       throw new ArgumentException("Invalid JSON request body.");
   }
@@ -694,5 +788,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
   private sealed record ConfigOptionRequest(string Key, string Value);
   private sealed record SetModelRequest(string ModelId);
+  private sealed record CreateThreadRequest(string? Title = null, string? ProviderId = null, string? Cwd = null);
+  private sealed record RenameThreadRequest(string? Title = null);
   private sealed record PermissionResponseRequest(string? OptionId, bool AllowAllForSession = false);
 }

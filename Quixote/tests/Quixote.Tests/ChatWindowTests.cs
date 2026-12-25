@@ -16,7 +16,8 @@ public sealed class ChatWindowTests
   {
     await using var host = await QuixoteHostSession.StartAsync(new QuixoteHostOptions
     {
-      RequireWebUi = false
+      RequireWebUi = false,
+      PersistThreads = false
     });
 
     using var http = new HttpClient { BaseAddress = new Uri(host.WebUiUrl) };
@@ -163,7 +164,8 @@ public sealed class ChatWindowTests
 
     await using var host = await QuixoteHostSession.StartAsync(new QuixoteHostOptions
     {
-      RequireWebUi = false
+      RequireWebUi = false,
+      PersistThreads = false
     });
 
     async Task<string> RunQxAsync(string args, string? stdin = null)
@@ -215,7 +217,7 @@ public sealed class ChatWindowTests
   public async Task HtmlWindow_TextHtmlUpsert_FrameEndpoint_And_PreservesData()
   {
     await using var host = await QuixoteHostSession.StartAsync(
-      new QuixoteHostOptions { RequireWebUi = false });
+      new QuixoteHostOptions { RequireWebUi = false, PersistThreads = false });
     using var client = new HttpClient { BaseAddress = new Uri(host.WebUiUrl) };
 
     // 1. Upsert via POST /api/windows with Content-Type: text/html and query params
@@ -319,7 +321,7 @@ public sealed class ChatWindowTests
     }
 
     await using var host = await QuixoteHostSession.StartAsync(
-      new QuixoteHostOptions { RequireWebUi = false });
+      new QuixoteHostOptions { RequireWebUi = false, PersistThreads = false });
 
     var qxPath = Path.Combine(AppContext.BaseDirectory, "scripts", "qx");
     Assert.True(File.Exists(qxPath), $"Expected qx script at {qxPath}");
@@ -472,7 +474,7 @@ public sealed class ChatWindowTests
   public async Task WindowBump_RepositionsAnchorWithoutDuplication_AndHandlesErrors()
   {
     await using var host = await QuixoteHostSession.StartAsync(
-      new QuixoteHostOptions { RequireWebUi = false });
+      new QuixoteHostOptions { RequireWebUi = false, PersistThreads = false });
     using var client = new HttpClient { BaseAddress = new Uri(host.WebUiUrl) };
     client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", host.SessionToken);
 

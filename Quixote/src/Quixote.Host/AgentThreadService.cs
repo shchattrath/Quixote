@@ -116,12 +116,17 @@ public sealed class AgentThreadService : IAsyncDisposable
   public IReadOnlyList<ThreadSummary> ListThreads() =>
     _threadStore?.List() ?? [];
 
-  public async Task<ThreadSummary> CreateNewThreadAsync(
+  public async Task<(ThreadSummary Thread, SessionSnapshot Snapshot)> CreateNewThreadAsync(
     string? title = null,
     string? providerId = null,
     string? cwd = null,
     CancellationToken ct = default)
   {
+    if (_threadStore is null)
+    {
+      throw new InvalidOperationException("Thread persistence is disabled.");
+    }
+
     await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
     try
     {
@@ -152,10 +157,13 @@ public sealed class AgentThreadService : IAsyncDisposable
           persisted = BuildPersistedThreadLocked()!;
         }
 
-        _threadStore?.Save(persisted);
+        _threadStore.Save(persisted);
       }
 
-      return persisted.ToSummary();
+      var snapshot = GetSnapshot();
+      BroadcastThreadSnapshot(snapshot);
+      BroadcastThreadsChanged();
+      return (persisted.ToSummary(), snapshot);
     }
     finally
     {
@@ -193,7 +201,10 @@ public sealed class AgentThreadService : IAsyncDisposable
         HydrateThreadLocked(target);
       }
 
-      return GetSnapshot();
+      var snapshot = GetSnapshot();
+      BroadcastThreadSnapshot(snapshot);
+      BroadcastThreadsChanged();
+      return snapshot;
     }
     finally
     {
@@ -210,6 +221,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     }
 
     var normalized = ThreadStore.NormalizeTitle(title);
+    ThreadSummary result;
     lock (_persistGate)
     {
       PersistedThread? activeSnapshot = null;
@@ -227,11 +239,16 @@ public sealed class AgentThreadService : IAsyncDisposable
       if (activeSnapshot is not null)
       {
         _threadStore.Save(activeSnapshot);
-        return activeSnapshot.ToSummary();
+        result = activeSnapshot.ToSummary();
       }
-
-      return _threadStore.Rename(threadId, normalized);
+      else
+      {
+        result = _threadStore.Rename(threadId, normalized);
+      }
     }
+
+    BroadcastThreadsChanged();
+    return result;
   }
 
   public async Task<(string DeletedId, SessionSnapshot Snapshot)> DeleteThreadAsync(
@@ -262,6 +279,7 @@ public sealed class AgentThreadService : IAsyncDisposable
             throw new KeyNotFoundException($"Thread '{threadId}' not found.");
           }
         }
+        BroadcastThreadsChanged();
         return (threadId, GetSnapshot());
       }
 
@@ -297,7 +315,10 @@ public sealed class AgentThreadService : IAsyncDisposable
         }
       }
 
-      return (threadId, GetSnapshot());
+      var snapshot = GetSnapshot();
+      BroadcastThreadSnapshot(snapshot);
+      BroadcastThreadsChanged();
+      return (threadId, snapshot);
     }
     finally
     {
@@ -349,6 +370,7 @@ public sealed class AgentThreadService : IAsyncDisposable
       }
 
       TryPersistActiveThread();
+      BroadcastThreadsChanged(requireActive: true);
       return GetSnapshot();
     }
     finally
@@ -423,6 +445,7 @@ public sealed class AgentThreadService : IAsyncDisposable
       }
 
       TryPersistActiveThread();
+      BroadcastThreadsChanged(requireActive: true);
 
       var result = await _runtime.SendPromptAsync(outboundBlocks, ct).ConfigureAwait(false);
       if (prependedFraming)
@@ -558,6 +581,7 @@ public sealed class AgentThreadService : IAsyncDisposable
         }
       }
       TryPersistActiveThread();
+      BroadcastThreadsChanged(requireActive: true);
       Broadcast("model_changed", new { modelId = activeModelId });
       return activeModelId;
     }
@@ -606,6 +630,7 @@ public sealed class AgentThreadService : IAsyncDisposable
       }
       TryPersistActiveThread();
       Broadcast("window_created", new { window = result.Window, message = anchor });
+      BroadcastThreadsChanged(requireActive: true);
       return result.Window;
     }
 
@@ -622,7 +647,8 @@ public sealed class AgentThreadService : IAsyncDisposable
   private ChatWindow PublishWindowUpdate(ChatWindow window, bool bump)
   {
     Broadcast("window_patched", window);
-    if (bump && !string.Equals(window.Status, "closed", StringComparison.Ordinal))
+    var didBump = bump && !string.Equals(window.Status, "closed", StringComparison.Ordinal);
+    if (didBump)
     {
       ThreadMessage anchor;
       lock (_gate)
@@ -634,6 +660,10 @@ public sealed class AgentThreadService : IAsyncDisposable
       Broadcast("window_bumped", new { id = window.Id, window, message = anchor });
     }
     TryPersistActiveThread();
+    if (didBump)
+    {
+      BroadcastThreadsChanged(requireActive: true);
+    }
     return window;
   }
 
@@ -710,6 +740,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     {
       await StopRuntimeAndWaitForPromptAsync(ct).ConfigureAwait(false);
       TryPersistActiveThread();
+      BroadcastThreadsChanged(requireActive: true);
       return GetSnapshot();
     }
     finally
@@ -764,19 +795,20 @@ public sealed class AgentThreadService : IAsyncDisposable
     var shouldPersist = false;
     lock (_gate)
     {
+      if (!_acceptingRuntimeEvents) return;
       _lastReason = reason;
       if (state is RuntimeConnectionState.Ready or RuntimeConnectionState.Offline or RuntimeConnectionState.Error or RuntimeConnectionState.AuthRequired)
       {
         _pendingPermissions.Clear();
         EndStreams();
-        shouldPersist = state is RuntimeConnectionState.Offline or RuntimeConnectionState.Error or RuntimeConnectionState.AuthRequired &&
-                        _acceptingRuntimeEvents;
+        shouldPersist = state is RuntimeConnectionState.Offline or RuntimeConnectionState.Error or RuntimeConnectionState.AuthRequired;
       }
     }
 
     if (shouldPersist)
     {
       TryPersistActiveThread();
+      BroadcastThreadsChanged(requireActive: true);
     }
 
     Broadcast("state", new { state = state.ToString(), reason });
@@ -947,8 +979,41 @@ public sealed class AgentThreadService : IAsyncDisposable
     }
 
     TryPersistActiveThread();
+    BroadcastThreadsChanged(requireActive: true);
     Broadcast("turn_completed", result);
   }
+
+  private void BroadcastThreadsChanged(bool requireActive = false)
+  {
+    if (_threadStore is null)
+    {
+      return;
+    }
+
+    string? activeId;
+    IReadOnlyList<ThreadSummary> threads;
+    lock (_persistGate)
+    {
+      lock (_gate)
+      {
+        activeId = _activeThreadId;
+      }
+      if (requireActive && activeId is null)
+      {
+        return;
+      }
+      threads = _threadStore.List();
+    }
+
+    Broadcast("threads_changed", new
+    {
+      activeThreadId = activeId,
+      threads
+    });
+  }
+
+  private void BroadcastThreadSnapshot(SessionSnapshot snapshot) =>
+    Broadcast("thread_snapshot", snapshot);
 
   private void HydrateMostRecentThread()
   {
