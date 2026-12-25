@@ -26,7 +26,7 @@ public sealed class AgentThreadServiceThreadTests : IDisposable
 
     await using (var svc1 = new AgentThreadService(runtime1, "FRAMING", store))
     {
-      var created = await svc1.CreateNewThreadAsync(providerId: "copilot", cwd: "/tmp/proj");
+      var (created, _) = await svc1.CreateNewThreadAsync(providerId: "copilot", cwd: "/tmp/proj");
       await svc1.StartAsync("/tmp/proj", null, new RuntimeStartOptions("copilot", Model: "claude-sonnet-5.5"));
       await svc1.SendPromptAsync([new PromptBlock("text", "Build a dashboard\nwith charts")]);
       svc1.UpsertHtmlWindow("<h1>Hi</h1>", id: "dash-1", title: "Dashboard", status: "streaming");
@@ -72,7 +72,7 @@ public sealed class AgentThreadServiceThreadTests : IDisposable
     var runtime = new FakeThreadRuntime();
     await using var svc = new AgentThreadService(runtime, null, store);
 
-    var created = await svc.CreateNewThreadAsync();
+    var (created, _) = await svc.CreateNewThreadAsync();
     var renamed = svc.RenameThread(created.Id, "My Custom Thread");
     Assert.Equal("My Custom Thread", renamed.Title);
 
@@ -89,13 +89,13 @@ public sealed class AgentThreadServiceThreadTests : IDisposable
     var runtime = new FakeThreadRuntime(holdTurnUntilCancelled: true);
     await using var svc = new AgentThreadService(runtime, null, store);
 
-    var t1 = await svc.CreateNewThreadAsync(title: "Thread 1");
+    var (t1, _) = await svc.CreateNewThreadAsync(title: "Thread 1");
     await svc.StartAsync("/tmp", null, new RuntimeStartOptions("copilot"));
     var promptTask = svc.SendPromptAsync([new PromptBlock("text", "Long running prompt")]);
     await runtime.WaitForTurnStartedAsync();
 
     runtime.EmitText("partial reply");
-    var t2 = await svc.CreateNewThreadAsync(title: "Thread 2");
+    var (t2, _) = await svc.CreateNewThreadAsync(title: "Thread 2");
     await promptTask.WaitAsync(TimeSpan.FromSeconds(5));
 
     // Late out-of-band text emitted after switch must be ignored
@@ -118,12 +118,12 @@ public sealed class AgentThreadServiceThreadTests : IDisposable
     var runtime = new FakeThreadRuntime();
     await using var svc = new AgentThreadService(runtime, null, store);
 
-    var t1 = await svc.CreateNewThreadAsync(title: "One");
+    var (t1, _) = await svc.CreateNewThreadAsync(title: "One");
     await svc.StartAsync("/tmp", null, new RuntimeStartOptions("copilot", Model: "gpt-5"));
     await svc.SendPromptAsync([new PromptBlock("text", "Hello one")]);
     await svc.SetModelAsync("claude-sonnet-5.5");
 
-    var t2 = await svc.CreateNewThreadAsync(title: "Two");
+    var (t2, _) = await svc.CreateNewThreadAsync(title: "Two");
     await svc.StartAsync("/tmp", null, new RuntimeStartOptions("gemini"));
     await svc.SendPromptAsync([new PromptBlock("text", "Hello two")]);
 
@@ -167,9 +167,9 @@ public sealed class AgentThreadServiceThreadTests : IDisposable
     var runtime = new FakeThreadRuntime();
     await using var svc = new AgentThreadService(runtime, null, store);
 
-    var t1 = await svc.CreateNewThreadAsync(title: "First");
+    var (t1, _) = await svc.CreateNewThreadAsync(title: "First");
     await Task.Delay(15);
-    var t2 = await svc.CreateNewThreadAsync(title: "Second");
+    var (t2, _) = await svc.CreateNewThreadAsync(title: "Second");
     await svc.StartAsync("/tmp", null, new RuntimeStartOptions("copilot"));
 
     // Deleting inactive t1 leaves active t2 and running runtime untouched

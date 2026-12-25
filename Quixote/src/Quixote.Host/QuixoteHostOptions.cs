@@ -11,6 +11,7 @@ public sealed record QuixoteHostOptions
   public string? PipeName { get; init; }
   public bool RequireWebUi { get; init; } = true;
   public bool InstallExternalIntegrations { get; init; } = true;
+  public bool PersistThreads { get; init; } = true;
   public TimeSpan? InactivityTimeout { get; init; }
   public Func<IProviderRuntime>? RuntimeFactory { get; init; }
   public string? SessionFraming { get; init; } = QuixoteHostSession.DefaultAgentFraming;

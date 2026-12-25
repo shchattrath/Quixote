@@ -284,6 +284,7 @@ public sealed class AcpProviderRuntimeTests
     await using var host = await QuixoteHostSession.StartAsync(new QuixoteHostOptions
     {
       RequireWebUi = false,
+      PersistThreads = false,
       RuntimeFactory = () => new AcpProviderRuntime(new SingleTransportFactory(fake))
     });
 
@@ -506,6 +507,7 @@ public sealed class AcpProviderRuntimeTests
     await using var host = await QuixoteHostSession.StartAsync(new QuixoteHostOptions
     {
       RequireWebUi = false,
+      PersistThreads = false,
       RuntimeFactory = () => runtime
     });
 
