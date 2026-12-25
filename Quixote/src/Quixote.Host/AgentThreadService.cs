@@ -62,6 +62,7 @@ public sealed class AgentThreadService : IAsyncDisposable
   private bool _framingSent;
   private bool _allowAllForSession;
   private bool _acceptingRuntimeEvents = true;
+  private bool _needsContextHydration;
 
   private string? _activeThreadId;
   private string _activeThreadTitle = "New chat";
@@ -336,6 +337,9 @@ public sealed class AgentThreadService : IAsyncDisposable
     try
     {
       await StopRuntimeAndWaitForPromptAsync(ct).ConfigureAwait(false);
+
+      RuntimeStartOptions effectiveOptions;
+      bool hasPriorTurns;
       lock (_gate)
       {
         _toolIndex.Clear();
@@ -345,9 +349,28 @@ public sealed class AgentThreadService : IAsyncDisposable
         _framingSent = false;
         _allowAllForSession = false;
         _acceptingRuntimeEvents = true;
+
+        var normalizedCwd = Path.TrimEndingDirectorySeparator(Path.GetFullPath(cwd));
+        var sameProvider = !string.IsNullOrWhiteSpace(_threadProviderId) &&
+                           string.Equals(_threadProviderId, options.ProviderId, StringComparison.OrdinalIgnoreCase);
+        var pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var sameCwd = string.IsNullOrWhiteSpace(_threadCwd) ||
+                      string.Equals(
+                        Path.TrimEndingDirectorySeparator(Path.GetFullPath(_threadCwd)),
+                        normalizedCwd,
+                        pathComparison);
+        var canAutoResume = string.IsNullOrWhiteSpace(options.ResumeSessionId) &&
+                            !string.IsNullOrWhiteSpace(_threadAcpSessionId) &&
+                            sameProvider &&
+                            sameCwd;
+
+        effectiveOptions = canAutoResume
+          ? options with { ResumeSessionId = _threadAcpSessionId }
+          : options;
+        hasPriorTurns = _messages.Any(m => m.Role is "user" or "assistant" && !string.IsNullOrWhiteSpace(m.Text));
       }
 
-      await _runtime.StartAsync(cwd, mcpServers, options, ct).ConfigureAwait(false);
+      await _runtime.StartAsync(cwd, mcpServers, effectiveOptions, ct).ConfigureAwait(false);
 
       lock (_gate)
       {
@@ -366,6 +389,15 @@ public sealed class AgentThreadService : IAsyncDisposable
           _threadModelId = _runtime.CurrentModelId ?? options.Model ?? _threadModelId;
           _threadAcpSessionId = _runtime.SessionId;
           _threadUpdatedAt = DateTimeOffset.UtcNow;
+        }
+
+        if (_activeThreadId is null || !hasPriorTurns)
+        {
+          _needsContextHydration = false;
+        }
+        else if (!_runtime.SessionResumed)
+        {
+          _needsContextHydration = true;
         }
       }
 
@@ -413,6 +445,7 @@ public sealed class AgentThreadService : IAsyncDisposable
       var combined = string.Join("\n", blocks.Select(b => b.Text));
       IReadOnlyList<PromptBlock> outboundBlocks = blocks;
       var prependedFraming = false;
+      var prependedContext = false;
       lock (_gate)
       {
         if (!string.Equals(_activeThreadId, expectedThreadId, StringComparison.Ordinal))
@@ -422,8 +455,14 @@ public sealed class AgentThreadService : IAsyncDisposable
 
         EnsureActiveThreadLocked();
 
-        var hasPriorUserMessage = _messages.Any(m => string.Equals(m.Role, "user", StringComparison.Ordinal));
         EndStreams();
+        string? priorContext = _needsContextHydration ? BuildPriorConversationContext(_messages) : null;
+        if (_needsContextHydration && priorContext is null)
+        {
+          _needsContextHydration = false;
+        }
+
+        var hasPriorUserMessage = _messages.Any(m => string.Equals(m.Role, "user", StringComparison.Ordinal));
         var msgTime = DateTimeOffset.UtcNow;
         _messages.Add(new ThreadMessage(
           Guid.NewGuid().ToString("N"),
@@ -437,10 +476,21 @@ public sealed class AgentThreadService : IAsyncDisposable
         }
         _threadUpdatedAt = msgTime;
 
-        if (!_framingSent && _sessionFraming is not null)
+        if ((!_framingSent && _sessionFraming is not null) || priorContext is not null)
         {
-          prependedFraming = true;
-          outboundBlocks = [new PromptBlock("text", _sessionFraming), .. blocks];
+          var list = new List<PromptBlock>(blocks.Count + 2);
+          if (!_framingSent && _sessionFraming is not null)
+          {
+            prependedFraming = true;
+            list.Add(new PromptBlock("text", _sessionFraming));
+          }
+          if (priorContext is not null)
+          {
+            prependedContext = true;
+            list.Add(new PromptBlock("text", priorContext));
+          }
+          list.AddRange(blocks);
+          outboundBlocks = list;
         }
       }
 
@@ -448,11 +498,24 @@ public sealed class AgentThreadService : IAsyncDisposable
       BroadcastThreadsChanged(requireActive: true);
 
       var result = await _runtime.SendPromptAsync(outboundBlocks, ct).ConfigureAwait(false);
-      if (prependedFraming)
+      var succeeded = !string.Equals(result.StopReason, "error", StringComparison.OrdinalIgnoreCase) &&
+                      !string.Equals(result.StopReason, "cancelled", StringComparison.OrdinalIgnoreCase);
+      if (prependedFraming || (prependedContext && succeeded))
       {
         lock (_gate)
         {
-          _framingSent = true;
+          if (prependedFraming)
+          {
+            _framingSent = true;
+          }
+          if (prependedContext && succeeded)
+          {
+            _needsContextHydration = false;
+          }
+        }
+        if (prependedContext && succeeded)
+        {
+          TryPersistActiveThread();
         }
       }
       return result;
@@ -1050,6 +1113,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     _threadAcpSessionId = thread.AcpSessionId;
     _threadCreatedAt = thread.CreatedAt;
     _threadUpdatedAt = thread.UpdatedAt;
+    _needsContextHydration = thread.NeedsContextHydration;
 
     if (thread.Messages is not null)
     {
@@ -1100,6 +1164,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     _lastReason = null;
     _framingSent = false;
     _allowAllForSession = false;
+    _needsContextHydration = false;
   }
 
   private async Task StopRuntimeAndWaitForPromptAsync(CancellationToken ct)
@@ -1155,7 +1220,61 @@ public sealed class AgentThreadService : IAsyncDisposable
       messages.Length,
       messages,
       windows,
-      _isCustomTitle);
+      _isCustomTitle,
+      _needsContextHydration);
+  }
+
+  internal static string? BuildPriorConversationContext(
+    IReadOnlyList<ThreadMessage> messages,
+    int maxTurns = 20,
+    int maxChars = 6000)
+  {
+    if (messages.Count == 0 || maxTurns <= 0 || maxChars <= 0)
+    {
+      return null;
+    }
+
+    var selected = new List<string>();
+    var totalChars = 0;
+
+    for (var i = messages.Count - 1; i >= 0 && selected.Count < maxTurns; i--)
+    {
+      var msg = messages[i];
+      if (msg is null || msg.Role is not ("user" or "assistant") || string.IsNullOrWhiteSpace(msg.Text))
+      {
+        continue;
+      }
+
+      var prefix = string.Equals(msg.Role, "user", StringComparison.Ordinal) ? "User: " : "Assistant: ";
+      var line = prefix + msg.Text.Trim();
+
+      if (selected.Count == 0 && line.Length > maxChars)
+      {
+        var truncated = ThreadStore.TruncateClean(line, maxChars);
+        if (!string.IsNullOrEmpty(truncated))
+        {
+          selected.Add(truncated);
+        }
+        break;
+      }
+
+      var addedLength = line.Length + (selected.Count > 0 ? 1 : 0);
+      if (totalChars + addedLength > maxChars)
+      {
+        break;
+      }
+
+      selected.Add(line);
+      totalChars += addedLength;
+    }
+
+    if (selected.Count == 0)
+    {
+      return null;
+    }
+
+    selected.Reverse();
+    return $"<prior_conversation_context>\n{string.Join("\n", selected)}\n</prior_conversation_context>";
   }
 
   private void TryPersistActiveThread()

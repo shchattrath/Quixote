@@ -30,7 +30,8 @@ public sealed record PersistedThread(
   int MessageCount,
   IReadOnlyList<ThreadMessage> Messages,
   IReadOnlyDictionary<string, ChatWindow> Windows,
-  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IsCustomTitle = false)
+  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IsCustomTitle = false,
+  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool NeedsContextHydration = false)
 {
   public ThreadSummary ToSummary() => new(
     Id,
@@ -353,7 +354,7 @@ public sealed partial class ThreadStore
   private static void SortIndexDesc(List<ThreadSummary> items) =>
     items.Sort((a, b) => b.UpdatedAt.CompareTo(a.UpdatedAt));
 
-  private static string TruncateClean(string value, int maxLength)
+  internal static string TruncateClean(string value, int maxLength)
   {
     if (value.Length <= maxLength)
     {

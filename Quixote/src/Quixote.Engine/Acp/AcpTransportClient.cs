@@ -12,7 +12,7 @@ public sealed class AcpRpcException(int code, string message) : Exception(messag
 /// <summary>
 /// Minimal JSON-RPC 2.0 client over NDJSON stdio for ACP (Agent Client Protocol).
 /// </summary>
-public sealed record AcpNewSessionResult(
+public sealed record AcpSessionResult(
   string SessionId,
   IReadOnlyList<ModelOption> AvailableModels,
   string? CurrentModelId);
@@ -67,50 +67,17 @@ public sealed class AcpTransportClient(TextReader reader, TextWriter writer) : I
       ct);
   }
 
-  public async Task<AcpNewSessionResult> NewSessionAsync(
+  public async Task<AcpSessionResult> NewSessionAsync(
     string cwd,
     IReadOnlyList<McpServerConfig>? mcpServers = null,
     CancellationToken ct = default)
   {
-    var servers = new JsonArray();
-    if (mcpServers is not null)
-    {
-      foreach (var server in mcpServers)
-      {
-        var args = new JsonArray();
-        if (server.Args is not null)
-        {
-          foreach (var arg in server.Args)
-          {
-            args.Add(arg);
-          }
-        }
-
-        var env = new JsonArray();
-        if (server.Env is not null)
-        {
-          foreach (var (key, value) in server.Env)
-          {
-            env.Add(new JsonObject { ["name"] = key, ["value"] = value });
-          }
-        }
-
-        servers.Add(new JsonObject
-        {
-          ["name"] = server.Name,
-          ["command"] = server.Command,
-          ["args"] = args,
-          ["env"] = env
-        });
-      }
-    }
-
     var result = await SendRequestAsync(
       "session/new",
       new JsonObject
       {
         ["cwd"] = cwd,
-        ["mcpServers"] = servers
+        ["mcpServers"] = BuildMcpServersArray(mcpServers)
       },
       ct).ConfigureAwait(false);
 
@@ -120,10 +87,76 @@ public sealed class AcpTransportClient(TextReader reader, TextWriter writer) : I
       !string.IsNullOrEmpty(id.GetString()))
     {
       var (models, currentModelId) = ParseModels(result);
-      return new AcpNewSessionResult(id.GetString()!, models, currentModelId);
+      return new AcpSessionResult(id.GetString()!, models, currentModelId);
     }
 
     throw new InvalidDataException("session/new did not return a sessionId.");
+  }
+
+  public async Task<AcpSessionResult> LoadSessionAsync(
+    string sessionId,
+    string cwd,
+    IReadOnlyList<McpServerConfig>? mcpServers = null,
+    CancellationToken ct = default)
+  {
+    var result = await SendRequestAsync(
+      "session/load",
+      new JsonObject
+      {
+        ["sessionId"] = sessionId,
+        ["cwd"] = cwd,
+        ["mcpServers"] = BuildMcpServersArray(mcpServers)
+      },
+      ct).ConfigureAwait(false);
+
+    if (result.ValueKind != JsonValueKind.Object)
+    {
+      return new AcpSessionResult(sessionId, [], null);
+    }
+
+    var resolvedId = ReadNonEmptyString(result, "sessionId") ?? sessionId;
+    var (models, currentModelId) = ParseModels(result);
+    return new AcpSessionResult(resolvedId, models, currentModelId);
+  }
+
+  private static JsonArray BuildMcpServersArray(IReadOnlyList<McpServerConfig>? mcpServers)
+  {
+    var servers = new JsonArray();
+    if (mcpServers is null)
+    {
+      return servers;
+    }
+
+    foreach (var server in mcpServers)
+    {
+      var args = new JsonArray();
+      if (server.Args is not null)
+      {
+        foreach (var arg in server.Args)
+        {
+          args.Add(arg);
+        }
+      }
+
+      var env = new JsonArray();
+      if (server.Env is not null)
+      {
+        foreach (var (key, value) in server.Env)
+        {
+          env.Add(new JsonObject { ["name"] = key, ["value"] = value });
+        }
+      }
+
+      servers.Add(new JsonObject
+      {
+        ["name"] = server.Name,
+        ["command"] = server.Command,
+        ["args"] = args,
+        ["env"] = env
+      });
+    }
+
+    return servers;
   }
 
   private static (IReadOnlyList<ModelOption> Models, string? CurrentModelId) ParseModels(JsonElement result)

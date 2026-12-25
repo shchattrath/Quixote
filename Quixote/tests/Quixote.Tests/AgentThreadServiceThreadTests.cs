@@ -187,12 +187,178 @@ public sealed class AgentThreadServiceThreadTests : IDisposable
     Assert.Empty(svc.ListThreads());
   }
 
+  [Fact]
+  public async Task ColdThreadResume_NativeSessionLoad_SkipsContextInjection()
+  {
+    var store = new ThreadStore(_tempDir);
+    var runtime1 = new FakeThreadRuntime();
+    string threadId;
+    string savedSessionId;
+
+    await using (var svc1 = new AgentThreadService(runtime1, "FRAMING", store))
+    {
+      var (created, _) = await svc1.CreateNewThreadAsync(providerId: "copilot", cwd: _tempDir);
+      threadId = created.Id;
+      await svc1.StartAsync(_tempDir, null, new RuntimeStartOptions("copilot"));
+      savedSessionId = svc1.GetSnapshot().SessionId!;
+      await svc1.SendPromptAsync([new PromptBlock("text", "Remember secret word: pierogi")]);
+      runtime1.EmitText("Noted.");
+    }
+
+    var runtime2 = new FakeThreadRuntime { NextSessionResumed = true };
+    await using var svc2 = new AgentThreadService(runtime2, "FRAMING", store);
+    await svc2.StartAsync(_tempDir, null, new RuntimeStartOptions("copilot"));
+
+    Assert.Equal(savedSessionId, runtime2.LastStartOptions?.ResumeSessionId);
+    await svc2.SendPromptAsync([new PromptBlock("text", "What was the secret?")]);
+
+    Assert.Single(runtime2.SentPrompts);
+    Assert.Equal(2, runtime2.SentPrompts[0].Count);
+    Assert.Equal("FRAMING", runtime2.SentPrompts[0][0].Text);
+    Assert.Equal("What was the secret?", runtime2.SentPrompts[0][1].Text);
+    Assert.DoesNotContain(svc2.GetSnapshot().Messages, m => m.Text.Contains("<prior_conversation_context>", StringComparison.Ordinal));
+    Assert.Equal(threadId, svc2.GetSnapshot().ActiveThreadId);
+  }
+
+  [Fact]
+  public async Task ColdThreadResume_FallbackToContextInjection_SurvivesFailedTurnAndRestart_AndInjectsOnce()
+  {
+    var store = new ThreadStore(_tempDir);
+    var now = DateTimeOffset.UtcNow;
+    store.Save(new PersistedThread(
+      "thr_cold",
+      "Cold thread",
+      "copilot",
+      null,
+      _tempDir,
+      "acp-old",
+      now,
+      now,
+      "Answer",
+      4,
+      [
+        new ThreadMessage("m1", "user", "First question", now),
+        new ThreadMessage("m2", "thought", "Internal thinking noise", now),
+        new ThreadMessage("m3", "tool", "ls -la", now, ToolCallId: "tc-1", ToolStatus: "completed"),
+        new ThreadMessage("m4", "assistant", "First answer", now)
+      ],
+      new Dictionary<string, ChatWindow>()));
+
+    var runtime = new FakeThreadRuntime
+    {
+      NextSessionResumed = false,
+      NextPromptResult = new TurnResult("error", "Transient failure")
+    };
+    await using var svc = new AgentThreadService(runtime, "FRAMING", store);
+
+    // 1. Cold start falls back to session/new (NextSessionResumed = false)
+    await svc.StartAsync(_tempDir, null, new RuntimeStartOptions("copilot"));
+    Assert.Equal("acp-old", runtime.LastStartOptions?.ResumeSessionId);
+
+    // 2. First prompt fails -> context must NOT be consumed
+    await svc.SendPromptAsync([new PromptBlock("text", "Retryable question")]);
+    Assert.Equal(3, runtime.SentPrompts[0].Count);
+    Assert.Equal("FRAMING", runtime.SentPrompts[0][0].Text);
+    Assert.Contains("<prior_conversation_context>", runtime.SentPrompts[0][1].Text);
+    Assert.Contains("User: First question", runtime.SentPrompts[0][1].Text);
+    Assert.Contains("Assistant: First answer", runtime.SentPrompts[0][1].Text);
+    Assert.DoesNotContain("Internal thinking noise", runtime.SentPrompts[0][1].Text);
+    Assert.DoesNotContain("ls -la", runtime.SentPrompts[0][1].Text);
+    Assert.DoesNotContain("Retryable question", runtime.SentPrompts[0][1].Text);
+    Assert.Equal("Retryable question", runtime.SentPrompts[0][2].Text);
+
+    // 3. Even across full AgentThreadService restart & session/load returning SessionResumed = true on new empty session, sticky NeedsContextHydration still injects once
+    await svc.DisposeAsync();
+    var runtime2 = new FakeThreadRuntime { NextSessionResumed = true };
+    await using var svc2 = new AgentThreadService(runtime2, "FRAMING", store);
+    await svc2.StartAsync(_tempDir, null, new RuntimeStartOptions("copilot"));
+    await svc2.SendPromptAsync([new PromptBlock("text", "Second attempt")]);
+    Assert.Equal(3, runtime2.SentPrompts[0].Count);
+    Assert.Equal("FRAMING", runtime2.SentPrompts[0][0].Text);
+    Assert.Contains("<prior_conversation_context>", runtime2.SentPrompts[0][1].Text);
+    Assert.Equal("Second attempt", runtime2.SentPrompts[0][2].Text);
+
+    // 4. Subsequent turn after success does NOT repeat <prior_conversation_context>
+    await svc2.SendPromptAsync([new PromptBlock("text", "Third turn")]);
+    Assert.Single(runtime2.SentPrompts[1]);
+    Assert.Equal("Third turn", runtime2.SentPrompts[1][0].Text);
+
+    // Synthetic blocks never appear in UI Messages
+    Assert.DoesNotContain(svc2.GetSnapshot().Messages, m => m.Text.Contains("<prior_conversation_context>", StringComparison.Ordinal));
+    Assert.DoesNotContain(svc2.GetSnapshot().Messages, m => m.Text == "FRAMING");
+  }
+
+  [Fact]
+  public async Task ColdThreadResume_ProviderOrCwdMismatch_SkipsResumeSessionId()
+  {
+    var store = new ThreadStore(_tempDir);
+    var now = DateTimeOffset.UtcNow;
+    var otherDir = Path.GetTempPath();
+    store.Save(new PersistedThread(
+      "thr_mismatch",
+      "Mismatch",
+      "copilot",
+      null,
+      _tempDir,
+      "acp-copilot-1",
+      now,
+      now,
+      "Hi",
+      1,
+      [new ThreadMessage("m1", "user", "Hi", now)],
+      new Dictionary<string, ChatWindow>()));
+
+    var runtime = new FakeThreadRuntime { NextSessionResumed = false };
+    await using var svc = new AgentThreadService(runtime, null, store);
+
+    // Switching provider skips old copilot ResumeSessionId
+    await svc.StartAsync(_tempDir, null, new RuntimeStartOptions("gemini"));
+    Assert.Null(runtime.LastStartOptions?.ResumeSessionId);
+
+    // Switching cwd also skips ResumeSessionId
+    await svc.StartAsync(otherDir, null, new RuntimeStartOptions("gemini"));
+    Assert.Null(runtime.LastStartOptions?.ResumeSessionId);
+  }
+
+  [Fact]
+  public void BuildPriorConversationContext_BoundsTurnsAndCharsAndSkipsNonChatMessages()
+  {
+    var now = DateTimeOffset.UtcNow;
+    Assert.Null(AgentThreadService.BuildPriorConversationContext([
+      new ThreadMessage("w1", "window", "Chart", now, WindowId: "win-1"),
+      new ThreadMessage("t1", "tool", "cat file", now)
+    ]));
+
+    var many = Enumerable.Range(1, 30)
+      .Select(i => new ThreadMessage($"m{i}", i % 2 == 1 ? "user" : "assistant", $"Turn {i}", now))
+      .ToList();
+    var bounded = AgentThreadService.BuildPriorConversationContext(many, maxTurns: 5, maxChars: 200)!;
+    Assert.DoesNotContain("Turn 25", bounded);
+    Assert.Contains("Turn 26", bounded);
+    Assert.Contains("Turn 30", bounded);
+    Assert.True(bounded.IndexOf("Turn 26", StringComparison.Ordinal) < bounded.IndexOf("Turn 30", StringComparison.Ordinal));
+
+    // Single oversized latest turn is truncated cleanly without splitting surrogate pairs
+    var oversized = new string('a', 99) + "😀rest";
+    var single = AgentThreadService.BuildPriorConversationContext(
+      [new ThreadMessage("m1", "user", oversized, now)],
+      maxTurns: 20,
+      maxChars: 106)!; // "User: " (6) + 99 'a's + high surrogate would be 106
+    Assert.Contains("<prior_conversation_context>", single);
+    Assert.DoesNotContain('\uD83D', single);
+    Assert.Contains("User: " + new string('a', 99), single);
+  }
+
   private sealed class FakeThreadRuntime(bool holdTurnUntilCancelled = false) : IProviderRuntime
   {
     private readonly TaskCompletionSource _turnStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private TaskCompletionSource<TurnResult>? _heldTurn;
 
     public List<IReadOnlyList<PromptBlock>> SentPrompts { get; } = [];
+    public RuntimeStartOptions? LastStartOptions { get; private set; }
+    public bool NextSessionResumed { get; set; }
+    public TurnResult? NextPromptResult { get; set; }
+    public bool SessionResumed { get; private set; }
     public int StopCount { get; private set; }
     public RuntimeConnectionState State { get; private set; } = RuntimeConnectionState.Offline;
     public string? SessionId { get; private set; }
@@ -216,12 +382,14 @@ public sealed class AgentThreadServiceThreadTests : IDisposable
 
     public Task<string> StartAsync(string cwd, IReadOnlyList<McpServerConfig>? mcpServers, RuntimeStartOptions options, CancellationToken ct = default)
     {
+      LastStartOptions = options;
       ProviderId = options.ProviderId;
       Cwd = cwd;
       CurrentModelId = options.Model;
-      SessionId = "acp-" + Guid.NewGuid().ToString("N")[..8];
+      SessionResumed = NextSessionResumed && !string.IsNullOrWhiteSpace(options.ResumeSessionId);
+      SessionId = SessionResumed ? options.ResumeSessionId : "acp-" + Guid.NewGuid().ToString("N")[..8];
       SetState(RuntimeConnectionState.Ready);
-      return Task.FromResult(SessionId);
+      return Task.FromResult(SessionId!);
     }
 
     public async Task<TurnResult> SendPromptAsync(IReadOnlyList<PromptBlock> blocks, CancellationToken ct = default)
@@ -232,7 +400,7 @@ public sealed class AgentThreadServiceThreadTests : IDisposable
 
       if (!holdTurnUntilCancelled)
       {
-        var done = new TurnResult("end_turn");
+        var done = NextPromptResult ?? new TurnResult("end_turn");
         SetState(RuntimeConnectionState.Ready);
         OnTurnCompleted?.Invoke(done);
         return done;

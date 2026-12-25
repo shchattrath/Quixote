@@ -32,7 +32,8 @@ public sealed record RuntimeStartOptions(
   bool AllowAllActions = false,
   TimeSpan? InactivityTimeout = null,
   IReadOnlyDictionary<string, string>? Environment = null,
-  string? PrependPathDirectory = null);
+  string? PrependPathDirectory = null,
+  string? ResumeSessionId = null);
 
 public sealed record TurnResult(
   string StopReason,
