@@ -2435,3 +2435,62 @@ select.input { width: auto; cursor: pointer; }
   min-height: 0;
   overflow: auto;
 }
+
+/* Option B: Fluid vertical slot-roll Send <-> Cancel & Send button */
+.composer-send-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 5.8em;
+  padding-inline: 12px;
+  transition:
+    width var(--dur-slow) var(--ease-out),
+    background-color var(--dur-slow) var(--ease-out),
+    border-color var(--dur-slow) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out);
+}
+
+.composer-send-btn[data-mode="cancel-and-send"] {
+  width: 10.6em;
+  background: var(--rust);
+  border-color: var(--rust);
+  color: var(--btn-ink);
+}
+
+.composer-send-btn[data-mode="cancel-and-send"]:hover:not(:disabled) {
+  background: var(--danger);
+  border-color: var(--danger);
+}
+
+.composer-send-window {
+  display: block;
+  height: 20px;
+  overflow: hidden;
+}
+
+.composer-send-track {
+  display: flex;
+  flex-direction: column;
+  transform: translateY(0%);
+  transition: transform var(--dur-slow) var(--ease-out);
+}
+
+.composer-send-btn[data-mode="cancel-and-send"] .composer-send-track {
+  transform: translateY(-50%);
+}
+
+.composer-send-slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-send-btn,
+  .composer-send-track {
+    transition: none;
+  }
+}

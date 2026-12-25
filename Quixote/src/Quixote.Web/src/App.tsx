@@ -608,27 +608,17 @@ export default function App() {
           <div className="composer-bar">
             <span className="composer-hint">Enter to send · Shift+Enter for newline</span>
             <div className="composer-actions">
-              {canCancel && (
-                <button
-                  type="button"
-                  className="btn danger"
-                  data-testid="chat-cancel"
-                  disabled={busy}
-                  onClick={handleCancel}
-                >
-                  Cancel
-                </button>
-              )}
-              <button
-                type="button"
-                className="btn primary"
-                data-testid="chat-send"
-                disabled={busy || !canCompose || !draft.trim()}
-                title={canCancel ? "Interrupt current turn and send" : "Send prompt"}
-                onClick={handleSend}
-              >
-                Send
-              </button>
+              <ComposerSendButton
+                mode={canCancel ? "cancel-and-send" : "send"}
+                disabled={busy || (!canCancel && (!canCompose || !draft.trim()))}
+                onClick={() => {
+                  if (canCancel && !draft.trim()) {
+                    handleCancel();
+                  } else {
+                    handleSend();
+                  }
+                }}
+              />
             </div>
           </div>
         </div>
@@ -644,6 +634,41 @@ export default function App() {
         onSelectModel={handleSelectModel}
       />
     </div>
+  );
+}
+
+type ComposerSendMode = "send" | "cancel-and-send";
+
+function ComposerSendButton({
+  mode,
+  disabled,
+  onClick,
+}: {
+  mode: ComposerSendMode;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  const isCancelAndSend = mode === "cancel-and-send";
+  const label = isCancelAndSend ? "Cancel & Send" : "Send";
+
+  return (
+    <button
+      type="button"
+      className="btn primary composer-send-btn"
+      data-testid="chat-send"
+      data-mode={mode}
+      aria-label={label}
+      title={isCancelAndSend ? "Cancel current turn or interrupt and send" : "Send prompt"}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <span className="composer-send-window" aria-hidden="true">
+        <span className="composer-send-track">
+          <span className="composer-send-slot">Send</span>
+          <span className="composer-send-slot">Cancel &amp; Send</span>
+        </span>
+      </span>
+    </button>
   );
 }
 
