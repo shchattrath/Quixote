@@ -78,6 +78,7 @@ export default function App() {
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const hadDisconnectRef = useRef(false);
+  const sessionEpochRef = useRef(0);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -94,10 +95,13 @@ export default function App() {
   };
 
   const loadInitial = useCallback(async () => {
+    const epoch = sessionEpochRef.current;
     try {
       const [health, snapshot] = await Promise.all([api.health(), api.session()]);
       setProviders(health.providers);
-      setSession(snapshot);
+      if (sessionEpochRef.current === epoch) {
+        setSession(snapshot);
+      }
       setProviderId((current) => current || snapshot.providerId || health.providers[0]?.id || "");
       setCwd((current) => current || snapshot.cwd || "");
       setError("");
@@ -111,31 +115,73 @@ export default function App() {
   }, [loadInitial]);
 
   useEffect(() => {
+    const bump = () => {
+      sessionEpochRef.current += 1;
+    };
     return api.subscribeEvents({
       onOpen: () => {
         setSseDisconnected(false);
         if (hadDisconnectRef.current) {
           hadDisconnectRef.current = false;
-          void api.session().then(setSession).catch(() => {});
+          const epoch = sessionEpochRef.current;
+          void api
+            .session()
+            .then((snapshot) => {
+              if (sessionEpochRef.current === epoch) setSession(snapshot);
+            })
+            .catch(() => {});
         }
       },
       onError: () => {
         hadDisconnectRef.current = true;
         setSseDisconnected(true);
       },
-      onState: (data) => setSession((current) => applyStateEvent(current, data)),
-      onTextChunk: (data) => setSession((current) => applyChunk(current, "assistant", data)),
-      onThoughtChunk: (data) => setSession((current) => applyChunk(current, "thought", data)),
-      onToolUpdate: (data) => setSession((current) => applyToolUpdate(current, data)),
-      onPermissionRequested: (req) => setSession((current) => applyPermissionRequested(current, req)),
-      onPermissionResolved: (data) => setSession((current) => applyPermissionResolved(current, data)),
+      onState: (data) => {
+        bump();
+        setSession((current) => applyStateEvent(current, data));
+      },
+      onTextChunk: (data) => {
+        bump();
+        setSession((current) => applyChunk(current, "assistant", data));
+      },
+      onThoughtChunk: (data) => {
+        bump();
+        setSession((current) => applyChunk(current, "thought", data));
+      },
+      onToolUpdate: (data) => {
+        bump();
+        setSession((current) => applyToolUpdate(current, data));
+      },
+      onPermissionRequested: (req) => {
+        bump();
+        setSession((current) => applyPermissionRequested(current, req));
+      },
+      onPermissionResolved: (data) => {
+        bump();
+        setSession((current) => applyPermissionResolved(current, data));
+      },
       onTurnCompleted: (data) => {
         if (data.error) setError(data.error);
-        void api.session().then(setSession).catch(() => {});
+        const epoch = sessionEpochRef.current;
+        void api
+          .session()
+          .then((snapshot) => {
+            if (sessionEpochRef.current === epoch) setSession(snapshot);
+          })
+          .catch(() => {});
       },
-      onWindowCreated: (win) => setSession((current) => applyWindowCreated(current, win)),
-      onWindowPatched: (win) => setSession((current) => applyWindowPatched(current, win)),
-      onWindowClosed: (data) => setSession((current) => applyWindowClosed(current, data)),
+      onWindowCreated: (win) => {
+        bump();
+        setSession((current) => applyWindowCreated(current, win));
+      },
+      onWindowPatched: (win) => {
+        bump();
+        setSession((current) => applyWindowPatched(current, win));
+      },
+      onWindowClosed: (data) => {
+        bump();
+        setSession((current) => applyWindowClosed(current, data));
+      },
     });
   }, []);
 
@@ -196,6 +242,7 @@ export default function App() {
   const handleSend = () => {
     const text = draft.trim();
     if (!text || busy || !canCompose) return;
+    sessionEpochRef.current += 1;
     const optimisticId = `user-${Date.now()}`;
     setDraft("");
     setError("");
@@ -389,14 +436,20 @@ export default function App() {
 
         {transcriptItems.map((item, idx) => {
           if (item.kind === "activity") {
+            const isTrailing = idx === transcriptItems.length - 1;
+            const isTrailingWorking = session.state === "Working" && isTrailing;
             const isTrailingActive =
-              session.state === "Working" && idx === transcriptItems.length - 1;
+              isTrailing &&
+              (session.state === "Working" ||
+                session.state === "WaitingPermission" ||
+                session.state === "Stalled");
             return (
               <ActivityStack
                 key={`activity:${item.id}`}
                 id={item.id}
                 items={item.items}
-                isWorking={isTrailingActive}
+                isWorking={isTrailingWorking}
+                isActiveTurn={isTrailingActive}
               />
             );
           }

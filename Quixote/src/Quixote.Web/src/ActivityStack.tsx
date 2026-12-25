@@ -2,11 +2,12 @@ import { useEffect, useId, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { SessionMessage } from "./types";
 
-export type ActivityTone = "running" | "error" | "completed";
+export type ActivityTone = "running" | "error" | "interrupted" | "completed";
 
 const TONE_LABELS: Record<ActivityTone, string> = {
   running: "Running",
   error: "Failed",
+  interrupted: "Interrupted",
   completed: "Completed",
 };
 
@@ -37,15 +38,24 @@ function isErrorStatus(item: SessionMessage): boolean {
   return item.toolStatus === "error" || item.toolStatus === "failed";
 }
 
-export function deriveTone(items: SessionMessage[], isWorking = false): ActivityTone {
+function isPendingTool(item: SessionMessage): boolean {
+  return item.toolStatus === "running" || item.toolStatus === "pending";
+}
+
+export function deriveTone(
+  items: SessionMessage[],
+  isWorking = false,
+  isActiveTurn = isWorking,
+): ActivityTone {
   if (items.some(isErrorStatus)) {
     return "error";
   }
-  if (
-    isWorking ||
-    items.some((item) => item.toolStatus === "running" || item.toolStatus === "pending")
-  ) {
+  const hasPending = items.some(isPendingTool);
+  if (isWorking || (isActiveTurn && hasPending)) {
     return "running";
+  }
+  if (!isActiveTurn && hasPending) {
+    return "interrupted";
   }
   return "completed";
 }
@@ -83,17 +93,19 @@ export function ActivityStack({
   id,
   items,
   isWorking = false,
+  isActiveTurn = isWorking,
 }: {
   id: string;
   items: SessionMessage[];
   isWorking?: boolean;
+  isActiveTurn?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
 
   if (items.length === 0) return null;
 
-  const tone = deriveTone(items, isWorking);
+  const tone = deriveTone(items, isWorking, isActiveTurn);
   const failedItem = tone === "error" ? [...items].reverse().find(isErrorStatus) : undefined;
   const topItem = failedItem ?? items[items.length - 1];
   const topLabel = formatActivityLabel(topItem);
@@ -133,17 +145,23 @@ export function ActivityStack({
         <ol id={panelId} className="activity-stack-list">
           {items.map((item, idx) => {
             const label = formatActivityLabel(item);
+            const fullText =
+              item.role === "assistant"
+                ? item.text.trim().replace(/^Info:\s*/i, "")
+                : item.text.trim();
+            const displayStatus =
+              !isActiveTurn && isPendingTool(item) ? "interrupted" : item.toolStatus;
             const testId =
               item.role === "tool"
                 ? `message:tool:${item.toolCallId ?? item.id}`
                 : `message:${item.role}:${item.id}`;
             return (
-              <li key={item.id} className="activity-stack-item" data-testid={testId} title={item.text}>
+              <li key={item.id} className="activity-stack-item" data-testid={testId}>
                 <span className="activity-stack-item-text">
                   <span className="activity-stack-idx">{idx + 1}.</span>{" "}
-                  <strong>{label.prefix}</strong> · {label.summary}
+                  <strong>{label.prefix}</strong> · {fullText || label.summary}
                 </span>
-                {item.toolStatus && <span className="pill soft">{item.toolStatus}</span>}
+                {displayStatus && <span className="pill soft">{displayStatus}</span>}
               </li>
             );
           })}

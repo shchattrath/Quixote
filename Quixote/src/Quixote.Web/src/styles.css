@@ -1679,6 +1679,7 @@ select.input { width: auto; cursor: pointer; }
 }
 
 .activity-stack-dot.tone-completed { background: var(--sage-dark); }
+.activity-stack-dot.tone-interrupted { background: var(--muted); }
 .activity-stack-dot.tone-running {
   background: var(--working-ink);
   animation: activity-pulse 1.4s ease-in-out infinite;
@@ -1723,7 +1724,7 @@ select.input { width: auto; cursor: pointer; }
 
 .activity-stack-item {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
@@ -1731,9 +1732,9 @@ select.input { width: auto; cursor: pointer; }
 
 .activity-stack-item-text {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .activity-stack-idx {
