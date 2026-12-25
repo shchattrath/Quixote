@@ -450,6 +450,11 @@ export default function App() {
                 items={item.items}
                 isWorking={isTrailingWorking}
                 isActiveTurn={isTrailingActive}
+                highlightLatestThought={
+                  isTrailing &&
+                  session.state === "WaitingPermission" &&
+                  session.pendingPermissions.length > 0
+                }
               />
             );
           }

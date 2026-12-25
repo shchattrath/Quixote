@@ -1741,6 +1741,25 @@ select.input { width: auto; cursor: pointer; }
   color: var(--muted);
 }
 
+.activity-stack-reasoning {
+  max-height: 96px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 7px 11px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.activity-stack-reasoning:focus-visible {
+  outline: 2px solid var(--sage);
+  outline-offset: -2px;
+}
+
 .input:disabled {
   opacity: 0.55;
   cursor: not-allowed;

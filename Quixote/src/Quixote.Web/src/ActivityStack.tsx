@@ -89,16 +89,27 @@ export function ThinkingIndicator({ id = "thinking-live" }: { id?: string }) {
   );
 }
 
+export function findLatestThought(items: SessionMessage[]): SessionMessage | undefined {
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    if (items[i].role === "thought" && items[i].text.trim().length > 0) {
+      return items[i];
+    }
+  }
+  return undefined;
+}
+
 export function ActivityStack({
   id,
   items,
   isWorking = false,
   isActiveTurn = isWorking,
+  highlightLatestThought = false,
 }: {
   id: string;
   items: SessionMessage[];
   isWorking?: boolean;
   isActiveTurn?: boolean;
+  highlightLatestThought?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
@@ -106,6 +117,7 @@ export function ActivityStack({
   if (items.length === 0) return null;
 
   const tone = deriveTone(items, isWorking, isActiveTurn);
+  const latestThought = highlightLatestThought && !open ? findLatestThought(items) : undefined;
   const failedItem = tone === "error" ? [...items].reverse().find(isErrorStatus) : undefined;
   const topItem = failedItem ?? items[items.length - 1];
   const topLabel = formatActivityLabel(topItem);
@@ -140,6 +152,18 @@ export function ActivityStack({
           {open ? TONE_LABELS[tone].toLowerCase() : stepLabel}
         </span>
       </button>
+
+      {latestThought && (
+        <div
+          className="activity-stack-reasoning"
+          data-testid="activity-stack-reasoning"
+          role="region"
+          aria-label="Agent reasoning"
+          tabIndex={0}
+        >
+          {latestThought.text.trim()}
+        </div>
+      )}
 
       {open && (
         <ol id={panelId} className="activity-stack-list">
