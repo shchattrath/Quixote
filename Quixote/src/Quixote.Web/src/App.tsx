@@ -737,6 +737,7 @@ function AgentsView(props: {
   const ordinaryAgents = props.state.agents.filter(
     (agent) => agent.role?.toLowerCase() !== "lead",
   );
+  const leadAgent = props.state.agents.find((agent) => agent.role?.toLowerCase() === "lead");
   const selectedLead = props.selectedId === LEAD_PROFILE_ID;
   const selected = selectedLead
     ? undefined
@@ -748,9 +749,16 @@ function AgentsView(props: {
   const [workingDirectory, setWorkingDirectory] = useState("");
   const [provider, setProvider] = useState("");
   const [model, setModel] = useState("");
+  const [leadProvider, setLeadProvider] = useState("");
+  const [leadModel, setLeadModel] = useState("");
   const [lifecycleError, setLifecycleError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const submissionInFlight = useRef(false);
+
+  useEffect(() => {
+    setLeadProvider(leadAgent?.provider ?? "copilot");
+    setLeadModel(leadAgent?.model ?? "");
+  }, [leadAgent?.id, leadAgent?.provider, leadAgent?.model]);
 
   useEffect(() => {
     if (creating) return;
@@ -891,10 +899,26 @@ function AgentsView(props: {
           </div>
         </header>
         <div className="agent-form-section">
+          {modelSettings && leadAgent && <div className="form-grid">
+            <label className="field">
+              <span className="label">Provider</span>
+              <select className="input" value={leadProvider || "copilot"} onChange={(event) => setLeadProvider(event.target.value)}>
+                <option value="copilot">Copilot CLI</option>
+                <option value="antigravity">Google Antigravity</option>
+              </select>
+            </label>
+            <label className="field"><span className="label">Model</span><input className="input" placeholder="Default model" value={leadModel} onChange={(event) => setLeadModel(event.target.value)} /></label>
+          </div>}
           <div className="section-heading"><div><h3>Lead framing</h3><p>These instructions apply when Quixote coordinates the team.</p></div></div>
           <label className="field"><span className="label">System prompt</span><textarea className="input framing-system" rows={6} value={props.leadFraming.systemPrompt} onChange={(event) => { props.setLeadFraming({ ...props.leadFraming, systemPrompt: event.target.value }); props.leadDirty.current = true; }} /></label>
           <label className="field"><span className="label">Instructions</span><textarea className="input" rows={4} value={props.leadFraming.instructions ?? ""} onChange={(event) => { props.setLeadFraming({ ...props.leadFraming, instructions: event.target.value }); props.leadDirty.current = true; }} /></label>
-          <button className="btn primary" disabled={props.busy || !props.leadFraming.systemPrompt.trim()} onClick={() => void props.run(async () => { props.setLeadFraming(await api.leadFraming(props.leadFraming)); props.leadDirty.current = false; })}>Save lead framing</button>
+          <button className="btn primary" disabled={props.busy || !props.leadFraming.systemPrompt.trim()} onClick={() => void props.run(async () => {
+            if (modelSettings && leadAgent) {
+              await api.updateSettings(leadAgent.id, { provider: leadProvider || "copilot", model: leadModel.trim() || null });
+            }
+            props.setLeadFraming(await api.leadFraming(props.leadFraming));
+            props.leadDirty.current = false;
+          })}>Save lead settings</button>
         </div>
       </section>}
       {!creating && !selectedLead && !selected && <div className="card agent-empty">Select an agent or create a new one.</div>}
