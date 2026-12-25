@@ -1,12 +1,21 @@
 import { useEffect, useRef, useState } from "react";
-import { Moon, Settings, Sun } from "lucide-react";
+import { Cpu, Moon, Settings, Sun } from "lucide-react";
+import type { ModelOption } from "./types";
+
+export interface ModelSelectorProps {
+  options: ModelOption[];
+  currentId: string | null;
+  switching: boolean;
+  onSelect: (modelId: string) => void;
+}
 
 interface SettingsMenuProps {
   theme: "light" | "dark";
   onToggleTheme: () => void;
+  model?: ModelSelectorProps;
 }
 
-export function SettingsMenu({ theme, onToggleTheme }: SettingsMenuProps) {
+export function SettingsMenu({ theme, onToggleTheme, model }: SettingsMenuProps) {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -39,6 +48,12 @@ export function SettingsMenu({ theme, onToggleTheme }: SettingsMenuProps) {
   }, [open]);
 
   const isDark = theme === "dark";
+  const modelOptions = model?.options ?? [];
+  const hasModels = modelOptions.length > 0;
+  const matchedModelId =
+    model?.currentId && modelOptions.some((option) => option.id === model.currentId)
+      ? model.currentId
+      : "";
 
   return (
     <div className="settings-anchor" ref={anchorRef}>
@@ -69,6 +84,40 @@ export function SettingsMenu({ theme, onToggleTheme }: SettingsMenuProps) {
               <span className="settings-switch-thumb" aria-hidden="true" />
             </button>
           </div>
+
+          {hasModels && model && (
+            <div className="settings-section" data-testid="model-section">
+              <div className="settings-section-head">
+                <label className="settings-label" htmlFor="settings-model-select">
+                  <Cpu size={14} aria-hidden="true" />
+                  Model
+                </label>
+                <span className="settings-status" aria-live="polite">
+                  {model.switching ? "Switching…" : ""}
+                </span>
+              </div>
+              <select
+                id="settings-model-select"
+                className="input compact-input settings-select"
+                data-testid="model-select"
+                value={matchedModelId}
+                disabled={model.switching}
+                aria-busy={model.switching || undefined}
+                onChange={(event) => model.onSelect(event.target.value)}
+              >
+                {!matchedModelId && (
+                  <option value="" disabled>
+                    Select a model…
+                  </option>
+                )}
+                {modelOptions.map((option) => (
+                  <option key={option.id} value={option.id} title={option.description ?? undefined}>
+                    {option.name || option.id}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
       )}
 

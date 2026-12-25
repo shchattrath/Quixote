@@ -7,6 +7,7 @@ import { MarkdownContent } from "./MarkdownContent";
 import { SettingsMenu } from "./SettingsMenu";
 import {
   applyChunk,
+  applyModelChanged,
   applyPermissionRequested,
   applyPermissionResolved,
   applyStateEvent,
@@ -48,6 +49,8 @@ const EMPTY_SESSION: SessionSnapshot = {
   sessionId: null,
   messages: [],
   pendingPermissions: [],
+  availableModels: [],
+  currentModelId: null,
 };
 
 const STATE_LABELS: Record<ConnectionState, string> = {
@@ -76,6 +79,7 @@ export default function App() {
   const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [switchingModel, setSwitchingModel] = useState(false);
   const [sseDisconnected, setSseDisconnected] = useState(false);
   const [theme, setTheme] = useState<Theme>(readInitialTheme);
   const listRef = useRef<HTMLDivElement>(null);
@@ -189,6 +193,10 @@ export default function App() {
       onWindowClosed: (data) => {
         bump();
         setSession((current) => applyWindowClosed(current, data));
+      },
+      onModelChanged: (data) => {
+        bump();
+        setSession((current) => applyModelChanged(current, data));
       },
     });
   }, [refreshSession]);
@@ -310,6 +318,26 @@ export default function App() {
       await api.cancel();
       setSession((current) => ({ ...current, pendingPermissions: [] }));
     });
+
+  const handleSelectModel = async (modelId: string) => {
+    if (!modelId || switchingModel || modelId === session.currentModelId) return;
+    const targetSessionId = session.sessionId;
+    setSwitchingModel(true);
+    setError("");
+    try {
+      const result = await api.setSessionModel(modelId);
+      sessionEpochRef.current += 1;
+      setSession((current) =>
+        current.state === "Offline" || current.sessionId !== targetSessionId
+          ? current
+          : applyModelChanged(current, result),
+      );
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSwitchingModel(false);
+    }
+  };
 
   const handlePermission = (requestId: string, optionId: string | null) =>
     void runAction(async () => {
@@ -610,7 +638,18 @@ export default function App() {
         </div>
       </footer>
 
-      <SettingsMenu theme={theme} onToggleTheme={toggleTheme} />
+      <SettingsMenu
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        model={{
+          options: session.availableModels ?? [],
+          currentId: session.currentModelId ?? null,
+          switching: switchingModel,
+          onSelect: (modelId) => {
+            void handleSelectModel(modelId);
+          },
+        }}
+      />
     </div>
   );
 }

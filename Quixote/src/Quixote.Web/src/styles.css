@@ -1635,7 +1635,7 @@ select.input { width: auto; cursor: pointer; }
   position: absolute;
   left: 0;
   bottom: calc(100% + 8px);
-  width: 220px;
+  width: 260px;
   max-width: calc(100vw - 32px);
   padding: 12px 14px;
   border-radius: 12px;
@@ -1705,6 +1705,35 @@ select.input { width: auto; cursor: pointer; }
 
 .settings-switch.on .settings-switch-thumb {
   transform: translateX(16px);
+}
+
+.settings-section {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.settings-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.settings-status {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+select.settings-select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @media (max-width: 840px) {

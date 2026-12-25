@@ -1,6 +1,8 @@
 import type {
   ChatWindow,
   ChunkEvent,
+  ModelChangedEvent,
+  ModelOption,
   PermissionOption,
   PermissionRequest,
   PermissionResolvedEvent,
@@ -13,14 +15,27 @@ import type {
 } from "./types";
 
 export function applyStateEvent(current: SessionSnapshot, data: StateEvent): SessionSnapshot {
+  const isOffline = data.state === "Offline";
   return {
     ...current,
     state: data.state,
     reason: data.reason ?? null,
     pendingPermissions:
-      data.state === "Ready" || data.state === "Offline" || data.state === "Error"
+      data.state === "Ready" || isOffline || data.state === "Error"
         ? []
         : current.pendingPermissions,
+    ...(isOffline ? { availableModels: [], currentModelId: null } : {}),
+  };
+}
+
+export function applyModelChanged(
+  current: SessionSnapshot,
+  data: ModelChangedEvent & { availableModels?: ModelOption[] },
+): SessionSnapshot {
+  return {
+    ...current,
+    currentModelId: data.modelId,
+    ...(data.availableModels ? { availableModels: data.availableModels } : {}),
   };
 }
 
