@@ -216,6 +216,17 @@ export function formatThreadTime(iso: string, now: number | Date = Date.now()): 
   return date.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
+export function filterThreads(threads: ThreadSummary[], query: string): ThreadSummary[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return threads;
+  return threads.filter((thread) => {
+    const title = (thread.title || "").toLowerCase();
+    const preview = (thread.preview || "").toLowerCase();
+    const cwd = (thread.cwd || "").toLowerCase();
+    return title.includes(q) || preview.includes(q) || cwd.includes(q);
+  });
+}
+
 export type TranscriptItem =
   | { kind: "message"; message: SessionMessage; isSystemNote?: boolean }
   | { kind: "activity"; id: string; items: SessionMessage[] };

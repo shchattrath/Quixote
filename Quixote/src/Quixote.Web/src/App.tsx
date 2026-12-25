@@ -101,6 +101,8 @@ export default function App() {
   const [threadsSupported, setThreadsSupported] = useState(false);
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [switchingThreadId, setSwitchingThreadId] = useState<string | null>(null);
+  const [focusSearchSeq, setFocusSearchSeq] = useState(0);
   const [isNarrow, setIsNarrow] = useState(() =>
     typeof window !== "undefined" ? window.matchMedia(NARROW_QUERY).matches : false,
   );
@@ -185,6 +187,21 @@ export default function App() {
     if (nextProvider) setProviderId(nextProvider);
     if (nextCwd) setCwd(nextCwd);
   }, []);
+
+  const applyThreadSwitch = useCallback(
+    (snapshot: SessionSnapshot, nextActiveThreadId?: string | null, thread?: ThreadSummary) => {
+      sessionEpochRef.current += 1;
+      openingStateEpoch.current = 0;
+      stickToBottomRef.current = true;
+      setModelError(null);
+      if (nextActiveThreadId !== undefined) {
+        setActiveThreadId(nextActiveThreadId);
+      }
+      setSession(snapshot);
+      syncHeaderConfig(snapshot, thread);
+    },
+    [syncHeaderConfig],
+  );
 
   const loadInitial = useCallback(async () => {
     try {
@@ -288,16 +305,11 @@ export default function App() {
         setActiveThreadId(data.activeThreadId);
       },
       onThreadSnapshot: (data) => {
-        bump();
-        openingStateEpoch.current = 0;
-        stickToBottomRef.current = true;
-        setModelError(null);
-        setSession(data);
         const active = threadsRef.current.find((item) => item.id === activeThreadIdRef.current);
-        syncHeaderConfig(data, active);
+        applyThreadSwitch(data, undefined, active);
       },
     });
-  }, [refreshSession, syncHeaderConfig]);
+  }, [refreshSession, applyThreadSwitch]);
 
   const lastMessage = session.messages[session.messages.length - 1];
   const lastMessageLength = lastMessage?.text.length ?? 0;
@@ -331,7 +343,10 @@ export default function App() {
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }, [draft]);
 
+  const sessionBusy = busy || switchingThreadId !== null;
+
   const runAction = async (work: () => Promise<void>) => {
+    if (switchingThreadId !== null) return;
     setBusy(true);
     setError("");
     try {
@@ -370,7 +385,7 @@ export default function App() {
 
   const handleSend = () => {
     const text = draft.trim();
-    if (!text || busy || !canCompose) return;
+    if (!text || sessionBusy || !canCompose) return;
     const reqSeq = threadReqSeqRef.current;
     sessionEpochRef.current += 1;
     openingStateEpoch.current = 0;
@@ -454,9 +469,15 @@ export default function App() {
       }));
     });
 
-  const toggleSidebar = () => {
+  const toggleSidebar = useCallback(() => {
     setSidebarOpen((current) => {
       const next = !current;
+      if (!next) {
+        const sidebarEl = document.getElementById("thread-sidebar");
+        if (sidebarEl && sidebarEl.contains(document.activeElement)) {
+          requestAnimationFrame(() => sidebarToggleRef.current?.focus());
+        }
+      }
       if (!isNarrow) {
         try {
           window.localStorage.setItem(SIDEBAR_STORAGE_KEY, String(next));
@@ -466,18 +487,71 @@ export default function App() {
       }
       return next;
     });
-  };
+  }, [isNarrow]);
 
   const closeNarrowSidebar = useCallback(() => {
     setSidebarOpen(false);
     requestAnimationFrame(() => sidebarToggleRef.current?.focus());
   }, []);
 
+  useEffect(() => {
+    if (!threadsSupported) return;
+    const handleShortcut = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+      const key = event.key.toLowerCase();
+      if (key === "b") {
+        event.preventDefault();
+        toggleSidebar();
+      } else if (key === "k") {
+        event.preventDefault();
+        setSidebarOpen(true);
+        if (!isNarrow) {
+          try {
+            window.localStorage.setItem(SIDEBAR_STORAGE_KEY, "true");
+          } catch {
+            // Ignore storage access errors.
+          }
+        }
+        setFocusSearchSeq((seq) => seq + 1);
+      }
+    };
+    document.addEventListener("keydown", handleShortcut);
+    return () => document.removeEventListener("keydown", handleShortcut);
+  }, [threadsSupported, isNarrow, toggleSidebar]);
+
+  const focusAfterThreadSwitch = useCallback(
+    (snapshot: SessionSnapshot, drawerClosed = false) => {
+      requestAnimationFrame(() => {
+        if (!drawerClosed) {
+          const sidebarEl = document.getElementById("thread-sidebar");
+          const active = document.activeElement;
+          const inSidebarEdit =
+            Boolean(sidebarEl && active && sidebarEl.contains(active)) &&
+            (active?.tagName === "INPUT" || Boolean(active?.closest(".thread-row.confirming")));
+          if (inSidebarEdit) return;
+        }
+        if (snapshot.state === "Offline" && snapshot.messages.length > 0) {
+          resumeBtnRef.current?.focus();
+        } else if (
+          snapshot.state === "Ready" ||
+          snapshot.state === "Working" ||
+          snapshot.state === "Stalled" ||
+          snapshot.state === "WaitingPermission"
+        ) {
+          inputRef.current?.focus();
+        } else if (isNarrow) {
+          sidebarToggleRef.current?.focus();
+        }
+      });
+    },
+    [isNarrow],
+  );
+
   const handleNewChat = () => {
     const seq = ++threadReqSeqRef.current;
     sessionEpochRef.current += 1;
     openingStateEpoch.current = 0;
-    setBusy(true);
+    setSwitchingThreadId("__new__");
     setError("");
     setModelError(null);
     void api.threads
@@ -487,28 +561,12 @@ export default function App() {
       })
       .then((res) => {
         if (threadReqSeqRef.current !== seq) return;
-        sessionEpochRef.current += 1;
-        openingStateEpoch.current = 0;
-        stickToBottomRef.current = true;
         setThreadsSupported(true);
-        setActiveThreadId(res.activeThreadId);
         setThreads((current) => [res.thread, ...current.filter((item) => item.id !== res.thread.id)]);
-        setSession(res.snapshot);
-        syncHeaderConfig(res.snapshot, res.thread);
+        applyThreadSwitch(res.snapshot, res.activeThreadId, res.thread);
         setDraft("");
         if (isNarrow) setSidebarOpen(false);
-        requestAnimationFrame(() => {
-          if (
-            res.snapshot.state === "Ready" ||
-            res.snapshot.state === "Working" ||
-            res.snapshot.state === "Stalled" ||
-            res.snapshot.state === "WaitingPermission"
-          ) {
-            inputRef.current?.focus();
-          } else if (isNarrow) {
-            sidebarToggleRef.current?.focus();
-          }
-        });
+        focusAfterThreadSwitch(res.snapshot, isNarrow);
       })
       .catch((cause) => {
         if (threadReqSeqRef.current === seq) {
@@ -516,43 +574,30 @@ export default function App() {
         }
       })
       .finally(() => {
-        if (threadReqSeqRef.current === seq) setBusy(false);
+        if (threadReqSeqRef.current === seq) setSwitchingThreadId(null);
       });
   };
 
   const handleSelectThread = (threadId: string) => {
+    if (threadId === activeThreadIdRef.current && switchingThreadId === null) {
+      if (isNarrow) closeNarrowSidebar();
+      return;
+    }
     const seq = ++threadReqSeqRef.current;
     sessionEpochRef.current += 1;
     openingStateEpoch.current = 0;
-    const thread = threads.find((item) => item.id === threadId);
-    setBusy(true);
+    const thread = threadsRef.current.find((item) => item.id === threadId);
+    setSwitchingThreadId(threadId);
     setError("");
     setModelError(null);
     void api.threads
       .select(threadId)
       .then((res) => {
         if (threadReqSeqRef.current !== seq) return;
-        sessionEpochRef.current += 1;
-        openingStateEpoch.current = 0;
-        stickToBottomRef.current = true;
-        setActiveThreadId(res.activeThreadId);
-        setSession(res.snapshot);
-        syncHeaderConfig(res.snapshot, thread);
+        applyThreadSwitch(res.snapshot, res.activeThreadId, thread);
+        setDraft("");
         if (isNarrow) setSidebarOpen(false);
-        requestAnimationFrame(() => {
-          if (res.snapshot.state === "Offline" && res.snapshot.messages.length > 0) {
-            resumeBtnRef.current?.focus();
-          } else if (
-            res.snapshot.state === "Ready" ||
-            res.snapshot.state === "Working" ||
-            res.snapshot.state === "Stalled" ||
-            res.snapshot.state === "WaitingPermission"
-          ) {
-            inputRef.current?.focus();
-          } else if (isNarrow) {
-            sidebarToggleRef.current?.focus();
-          }
-        });
+        focusAfterThreadSwitch(res.snapshot, isNarrow);
       })
       .catch((cause) => {
         if (threadReqSeqRef.current === seq) {
@@ -560,8 +605,50 @@ export default function App() {
         }
       })
       .finally(() => {
-        if (threadReqSeqRef.current === seq) setBusy(false);
+        if (threadReqSeqRef.current === seq) setSwitchingThreadId(null);
       });
+  };
+
+  const handleRenameThread = async (threadId: string, title: string) => {
+    setError("");
+    try {
+      const updated = await api.threads.rename(threadId, title);
+      setThreads((current) =>
+        current.map((item) => (item.id === threadId ? { ...item, ...updated } : item)),
+      );
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+      throw cause;
+    }
+  };
+
+  const handleDeleteThread = async (threadId: string) => {
+    const isDeletingActive = threadId === activeThreadIdRef.current;
+    const seq = isDeletingActive ? ++threadReqSeqRef.current : threadReqSeqRef.current;
+    if (isDeletingActive) {
+      sessionEpochRef.current += 1;
+      openingStateEpoch.current = 0;
+      setSwitchingThreadId(threadId);
+    }
+    setError("");
+    try {
+      const res = await api.threads.delete(threadId);
+      setThreads((current) => current.filter((item) => item.id !== res.deletedId));
+      const activeChanged = isDeletingActive || res.activeThreadId !== activeThreadIdRef.current;
+      if (threadReqSeqRef.current === seq && activeChanged) {
+        const nextThread = threadsRef.current.find((item) => item.id === res.activeThreadId);
+        applyThreadSwitch(res.snapshot, res.activeThreadId, nextThread);
+        setDraft("");
+        focusAfterThreadSwitch(res.snapshot, false);
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+      throw cause;
+    } finally {
+      if (isDeletingActive && threadReqSeqRef.current === seq) {
+        setSwitchingThreadId(null);
+      }
+    }
   };
 
   const isRunning =
@@ -604,7 +691,7 @@ export default function App() {
               aria-label={sidebarOpen ? "Hide chat history" : "Show chat history"}
               aria-expanded={sidebarOpen}
               aria-controls="thread-sidebar"
-              title={sidebarOpen ? "Hide chat history" : "Show chat history"}
+              title={sidebarOpen ? "Hide chat history (Cmd/Ctrl+B)" : "Show chat history (Cmd/Ctrl+B)"}
               onClick={toggleSidebar}
             >
               <PanelLeft size={16} aria-hidden="true" />
@@ -630,7 +717,7 @@ export default function App() {
             data-testid="provider-select"
             title={providers.find((provider) => provider.id === providerId)?.displayName || providerId || "Provider"}
             value={providerId}
-            disabled={isRunning || busy}
+            disabled={isRunning || sessionBusy}
             onChange={(event) => setProviderId(event.target.value)}
           >
             {providers.map((provider) => (
@@ -647,7 +734,7 @@ export default function App() {
             title={cwd || "Working directory (.)"}
             placeholder="Working directory (.)"
             value={cwd}
-            disabled={isRunning || busy}
+            disabled={isRunning || sessionBusy}
             onChange={(event) => setCwd(event.target.value)}
           />
 
@@ -656,7 +743,7 @@ export default function App() {
               type="button"
               className="btn"
               data-testid="session-stop"
-              disabled={busy}
+              disabled={sessionBusy}
               onClick={handleStop}
             >
               <Square size={14} /> Stop
@@ -666,7 +753,7 @@ export default function App() {
               type="button"
               className="btn primary"
               data-testid="session-start"
-              disabled={busy || (!providerId && providers.length === 0)}
+              disabled={sessionBusy || (!providerId && providers.length === 0)}
               onClick={handleStart}
             >
               {session.state === "Error" ? <RotateCw size={14} /> : <Play size={14} />}
@@ -683,9 +770,13 @@ export default function App() {
             isNarrow={isNarrow}
             threads={threads}
             activeThreadId={activeThreadId}
+            switchingThreadId={switchingThreadId}
             busy={busy}
+            focusSearchSeq={focusSearchSeq}
             onNewChat={handleNewChat}
             onSelectThread={handleSelectThread}
+            onRenameThread={handleRenameThread}
+            onDeleteThread={handleDeleteThread}
             onClose={closeNarrowSidebar}
           />
         )}
@@ -698,12 +789,12 @@ export default function App() {
               </span>
               <div className="row">
                 {canCancel && (
-                  <button type="button" className="btn" disabled={busy} onClick={handleCancel}>
+                  <button type="button" className="btn" disabled={sessionBusy} onClick={handleCancel}>
                     Cancel turn
                   </button>
                 )}
                 {!isRunning && (
-                  <button type="button" className="btn" disabled={busy} onClick={handleStart}>
+                  <button type="button" className="btn" disabled={sessionBusy} onClick={handleStart}>
                     Retry
                   </button>
                 )}
@@ -791,7 +882,7 @@ export default function App() {
                   type="button"
                   className={option.kind.toLowerCase().includes("allow") ? "btn primary" : "btn"}
                   data-testid={`permission-option:${permission.requestId}:${option.optionId}`}
-                  disabled={busy}
+                  disabled={sessionBusy}
                   onClick={() => handlePermission(permission.requestId, option.optionId)}
                 >
                   {option.name}
@@ -803,7 +894,7 @@ export default function App() {
                   className="btn"
                   data-testid={`permission-allow-all:${permission.requestId}`}
                   title="Approve this and remaining permission prompts for this session"
-                  disabled={busy}
+                  disabled={sessionBusy}
                   onClick={() => handleAllowAll(permission)}
                 >
                   Allow all (session)
@@ -813,7 +904,7 @@ export default function App() {
                 type="button"
                 className="btn"
                 data-testid={`permission-deny:${permission.requestId}`}
-                disabled={busy}
+                disabled={sessionBusy}
                 onClick={() => handlePermission(permission.requestId, null)}
               >
                 Cancel
@@ -832,7 +923,7 @@ export default function App() {
                   type="button"
                   className="btn primary"
                   data-testid="cold-thread-resume"
-                  disabled={busy || (!providerId && providers.length === 0)}
+                  disabled={sessionBusy || (!providerId && providers.length === 0)}
                   onClick={handleStart}
                 >
                   <Play size={14} aria-hidden="true" />
@@ -851,11 +942,13 @@ export default function App() {
             aria-label="Prompt"
             rows={1}
             value={draft}
-            disabled={!canCompose}
+            disabled={!canCompose || switchingThreadId !== null}
             placeholder={
-              canCompose
-                ? "Ask anything…"
-                : `Session is ${STATE_LABELS[session.state].toLowerCase()}…`
+              switchingThreadId !== null
+                ? "Switching thread…"
+                : canCompose
+                  ? "Ask anything…"
+                  : `Session is ${STATE_LABELS[session.state].toLowerCase()}…`
             }
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
@@ -870,7 +963,7 @@ export default function App() {
             <div className="composer-actions">
               <ComposerSendButton
                 mode={canCancel ? "cancel-and-send" : "send"}
-                disabled={busy || (!canCancel && (!canCompose || !draft.trim()))}
+                disabled={sessionBusy || (!canCancel && (!canCompose || !draft.trim()))}
                 onClick={() => {
                   if (canCancel && !draft.trim()) {
                     handleCancel();
