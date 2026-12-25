@@ -232,13 +232,16 @@ public sealed class AcpProviderRuntime(
   IAcpTransportFactory? transportFactory = null,
   TimeSpan? defaultInactivityTimeout = null,
   IReadOnlyDictionary<string, ProviderDescriptor>? providers = null,
-  Func<PermissionRequest, string?>? autoApprovePermission = null) : IProviderRuntime
+  Func<PermissionRequest, string?>? autoApprovePermission = null,
+  TimeSpan? cancelAckTimeout = null) : IProviderRuntime
 {
   private const int AuthRequiredErrorCode = -32000;
   private static readonly TimeSpan DefaultInactivityTimeout = TimeSpan.FromSeconds(45);
+  private static readonly TimeSpan DefaultCancelAckTimeout = TimeSpan.FromSeconds(1);
 
   private readonly IAcpTransportFactory _transportFactory = transportFactory ?? new ProcessAcpTransportFactory();
   private readonly TimeSpan _defaultInactivityTimeout = defaultInactivityTimeout ?? DefaultInactivityTimeout;
+  private readonly TimeSpan _cancelAckTimeout = cancelAckTimeout ?? DefaultCancelAckTimeout;
   private readonly IReadOnlyDictionary<string, ProviderDescriptor> _providers = providers ?? ProviderCatalog.BuiltIn;
   private readonly object _gate = new();
   private readonly ConcurrentDictionary<string, TaskCompletionSource<string?>> _permissions = new(StringComparer.Ordinal);
@@ -259,6 +262,7 @@ public sealed class AcpProviderRuntime(
   public event Action<RuntimeConnectionState, string?>? OnStateChanged;
   public event Action<string>? OnTextChunk;
   public event Action<string>? OnThoughtChunk;
+  public event Action<string?>? OnPlanUpdated;
   public event Action<ToolUpdate>? OnToolUpdate;
   public event Action<PermissionRequest>? OnPermissionRequested;
   public event Action<TurnResult>? OnTurnCompleted;
@@ -292,6 +296,7 @@ public sealed class AcpProviderRuntime(
         OnActivity = RecordActivity,
         OnTextChunk = text => OnTextChunk?.Invoke(text),
         OnThoughtChunk = thought => OnThoughtChunk?.Invoke(thought),
+        OnPlanUpdated = plan => OnPlanUpdated?.Invoke(plan),
         OnToolUpdate = tool => OnToolUpdate?.Invoke(tool),
         OnPermissionRequested = HandlePermissionAsync,
         OnClosed = HandleClosed
@@ -442,9 +447,21 @@ public sealed class AcpProviderRuntime(
       }
     }
 
+    // Keep the in-flight prompt RPC tracked until the provider acknowledges cancellation,
+    // falling back to a bounded local cancel timeout if the provider never responds.
     try
     {
-      turnCts?.Cancel();
+      if (turnCts is not null)
+      {
+        if (_cancelAckTimeout > TimeSpan.Zero && _cancelAckTimeout != Timeout.InfiniteTimeSpan)
+        {
+          turnCts.CancelAfter(_cancelAckTimeout);
+        }
+        else
+        {
+          turnCts.Cancel();
+        }
+      }
     }
     catch (ObjectDisposedException)
     {

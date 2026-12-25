@@ -28,6 +28,7 @@ public sealed class AcpTransportClient(TextReader reader, TextWriter writer) : I
   public Action? OnActivity { get; set; }
   public Action<string>? OnTextChunk { get; set; }
   public Action<string>? OnThoughtChunk { get; set; }
+  public Action<string?>? OnPlanUpdated { get; set; }
   public Action<ToolUpdate>? OnToolUpdate { get; set; }
   public Func<PermissionRequest, CancellationToken, Task<string?>>? OnPermissionRequested { get; set; }
   public Action<Exception?>? OnClosed { get; set; }
@@ -386,10 +387,7 @@ public sealed class AcpTransportClient(TextReader reader, TextWriter writer) : I
         break;
 
       case "plan":
-        if (ExtractPlanText(update) is { Length: > 0 } planText)
-        {
-          Invoke(() => OnThoughtChunk?.Invoke(planText));
-        }
+        Invoke(() => OnPlanUpdated?.Invoke(ExtractPlanText(update)));
         break;
 
       case "tool_call":
@@ -485,7 +483,7 @@ public sealed class AcpTransportClient(TextReader reader, TextWriter writer) : I
       lines.Add(string.IsNullOrWhiteSpace(status) ? $"- {text}" : $"- [{status}] {text}");
     }
 
-    return lines.Count > 0 ? "\n" + string.Join('\n', lines) + "\n" : null;
+    return lines.Count > 0 ? string.Join('\n', lines) : null;
   }
 
   private static string? ExtractText(JsonElement update)

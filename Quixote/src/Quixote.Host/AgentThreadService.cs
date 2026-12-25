@@ -51,6 +51,7 @@ public sealed class AgentThreadService : IAsyncDisposable
 
   private int _streamTextIndex = -1;
   private int _streamThoughtIndex = -1;
+  private int _activePlanIndex = -1;
   private string? _lastReason;
   private bool _framingSent;
 
@@ -61,6 +62,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     _runtime.OnStateChanged += HandleStateChanged;
     _runtime.OnTextChunk += HandleTextChunk;
     _runtime.OnThoughtChunk += HandleThoughtChunk;
+    _runtime.OnPlanUpdated += HandlePlanUpdated;
     _runtime.OnToolUpdate += HandleToolUpdate;
     _runtime.OnPermissionRequested += HandlePermissionRequested;
     _runtime.OnTurnCompleted += HandleTurnCompleted;
@@ -299,6 +301,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     _runtime.OnStateChanged -= HandleStateChanged;
     _runtime.OnTextChunk -= HandleTextChunk;
     _runtime.OnThoughtChunk -= HandleThoughtChunk;
+    _runtime.OnPlanUpdated -= HandlePlanUpdated;
     _runtime.OnToolUpdate -= HandleToolUpdate;
     _runtime.OnPermissionRequested -= HandlePermissionRequested;
     _runtime.OnTurnCompleted -= HandleTurnCompleted;
@@ -380,6 +383,47 @@ public sealed class AgentThreadService : IAsyncDisposable
     Broadcast("thought_chunk", new { messageId, text });
   }
 
+  private void HandlePlanUpdated(string? planText)
+  {
+    lock (_gate)
+    {
+      if (string.IsNullOrWhiteSpace(planText))
+      {
+        if (_activePlanIndex >= 0 && _activePlanIndex < _messages.Count)
+        {
+          var removedIndex = _activePlanIndex;
+          _messages.RemoveAt(removedIndex);
+          if (_streamTextIndex > removedIndex) _streamTextIndex--;
+          if (_streamThoughtIndex > removedIndex) _streamThoughtIndex--;
+          foreach (var key in _toolIndex.Keys.ToArray())
+          {
+            if (_toolIndex[key] > removedIndex) _toolIndex[key]--;
+          }
+        }
+        _activePlanIndex = -1;
+      }
+      else if (_activePlanIndex >= 0 && _activePlanIndex < _messages.Count)
+      {
+        _messages[_activePlanIndex] = _messages[_activePlanIndex] with
+        {
+          Text = planText,
+          Timestamp = DateTimeOffset.UtcNow
+        };
+      }
+      else
+      {
+        _messages.Add(new ThreadMessage(
+          Guid.NewGuid().ToString("N"),
+          "thought",
+          planText,
+          DateTimeOffset.UtcNow));
+        _activePlanIndex = _messages.Count - 1;
+      }
+    }
+
+    Broadcast("plan_updated", new { text = planText });
+  }
+
   private void HandleToolUpdate(ToolUpdate tool)
   {
     lock (_gate)
@@ -455,6 +499,7 @@ public sealed class AgentThreadService : IAsyncDisposable
   {
     _streamTextIndex = -1;
     _streamThoughtIndex = -1;
+    _activePlanIndex = -1;
     _streamText.Clear();
     _streamThought.Clear();
   }
