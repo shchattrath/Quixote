@@ -28,6 +28,7 @@ public sealed class AcpTransportClient(TextReader reader, TextWriter writer) : I
   public Action? OnActivity { get; set; }
   public Action<string>? OnTextChunk { get; set; }
   public Action<string>? OnThoughtChunk { get; set; }
+  public Action<string?>? OnPlanUpdated { get; set; }
   public Action<ToolUpdate>? OnToolUpdate { get; set; }
   public Func<PermissionRequest, CancellationToken, Task<string?>>? OnPermissionRequested { get; set; }
   public Action<Exception?>? OnClosed { get; set; }
@@ -385,6 +386,10 @@ public sealed class AcpTransportClient(TextReader reader, TextWriter writer) : I
         }
         break;
 
+      case "plan":
+        Invoke(() => OnPlanUpdated?.Invoke(ExtractPlanText(update)));
+        break;
+
       case "tool_call":
       case "tool_call_update":
         if (GetString(update, "toolCallId") is { } toolCallId)
@@ -453,6 +458,32 @@ public sealed class AcpTransportClient(TextReader reader, TextWriter writer) : I
       error is IOException or ObjectDisposedException or OperationCanceledException)
     {
     }
+  }
+
+  private static string? ExtractPlanText(JsonElement update)
+  {
+    if (!update.TryGetProperty("entries", out var entries) || entries.ValueKind != JsonValueKind.Array)
+    {
+      return null;
+    }
+
+    var lines = new List<string>();
+    foreach (var entry in entries.EnumerateArray())
+    {
+      if (entry.ValueKind != JsonValueKind.Object)
+      {
+        continue;
+      }
+      var text = GetString(entry, "content") ?? GetString(entry, "title");
+      if (string.IsNullOrWhiteSpace(text))
+      {
+        continue;
+      }
+      var status = GetString(entry, "status");
+      lines.Add(string.IsNullOrWhiteSpace(status) ? $"- {text}" : $"- [{status}] {text}");
+    }
+
+    return lines.Count > 0 ? string.Join('\n', lines) : null;
   }
 
   private static string? ExtractText(JsonElement update)

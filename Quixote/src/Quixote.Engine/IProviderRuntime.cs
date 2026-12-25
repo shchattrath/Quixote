@@ -10,6 +10,7 @@ public interface IProviderRuntime : IAsyncDisposable
   event Action<RuntimeConnectionState, string?>? OnStateChanged;
   event Action<string>? OnTextChunk;
   event Action<string>? OnThoughtChunk;
+  event Action<string?>? OnPlanUpdated;
   event Action<ToolUpdate>? OnToolUpdate;
   event Action<PermissionRequest>? OnPermissionRequested;
   event Action<TurnResult>? OnTurnCompleted;

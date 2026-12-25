@@ -456,6 +456,7 @@ public sealed class ChatWindowTests
 #pragma warning disable CS0067
     public event Action<string>? OnTextChunk;
     public event Action<string>? OnThoughtChunk;
+    public event Action<string?>? OnPlanUpdated;
     public event Action<ToolUpdate>? OnToolUpdate;
     public event Action<PermissionRequest>? OnPermissionRequested;
 #pragma warning restore CS0067
