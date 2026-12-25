@@ -296,7 +296,7 @@ function terminateOwnedProcess(child, force) {
 
 const MAIN_FRAME_CSP = [
   "default-src 'self'",
-  "script-src 'self' 'sha256-+Cqndwm918d05kNVBzgX0yvxYXoDnDMMG/cYdpiU7gE='",
+  "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self'",
   "img-src 'self' data: blob:",

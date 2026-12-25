@@ -40,7 +40,8 @@ test("buildCspForRequest applies locked mainFrame CSP and strict sandbox subFram
   const origin = "http://127.0.0.1:54321";
   const mainCsp = buildCspForRequest(`${origin}/`, origin, "mainFrame");
   assert.ok(mainCsp.includes("frame-src 'self'"));
-  assert.ok(mainCsp.includes("script-src 'self'"));
+  assert.ok(mainCsp.includes("script-src 'self';"));
+  assert.ok(!mainCsp.includes("sha256-"));
   assert.ok(!mainCsp.includes("script-src 'unsafe-inline'"));
 
   const frameCsp = buildCspForRequest(`${origin}/api/windows/win-1/frame?v=1&theme=light`, origin, "subFrame");

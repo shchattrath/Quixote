@@ -207,7 +207,13 @@ test("stress 2: ChatWindow SSE bursts, out-of-order versions, broken->valid Merm
     "",
   ].join("\n");
 
+  let resolveSession!: () => void;
+  const sessionServed = new Promise<void>((resolve) => {
+    resolveSession = resolve;
+  });
+
   await page.route("**/api/events", async (route) => {
+    await sessionServed;
     await route.fulfill({
       status: 200,
       headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" },
@@ -230,6 +236,7 @@ test("stress 2: ChatWindow SSE bursts, out-of-order versions, broken->valid Merm
         pendingPermissions: [],
       }),
     });
+    resolveSession();
   });
 
   await page.goto("/");
