@@ -47,7 +47,11 @@ const INTERACTIVE_FRAME_HTML = `<!doctype html>
         }
       }
     });
-    window.parent.postMessage({ type: "qx:resize", id: "win-html", height: 180 }, "*");
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        window.parent.postMessage({ type: "qx:escape", id: "win-html" }, "*");
+      }
+    });
   </script>
 </body>
 </html>`;
@@ -67,6 +71,7 @@ test("type: html window supports live qx:data patch without reload, theme sync, 
     updatedAt: "2026-12-24T20:00:00Z",
     payload: {
       html: "<div>Counter widget</div>",
+      height: 360,
       data: { label: "v1-data" },
     },
   };
@@ -77,6 +82,7 @@ test("type: html window supports live qx:data patch without reload, theme sync, 
     updatedAt: "2026-12-24T20:00:05Z",
     payload: {
       html: "<div>Counter widget</div>",
+      height: 360,
       data: { label: "v2-live-patch" },
     },
   };
@@ -144,6 +150,9 @@ test("type: html window supports live qx:data patch without reload, theme sync, 
   const cardBox = await page.getByTestId("chat-window:win-html").boundingBox();
   expect(cardBox?.height ?? 0).toBeGreaterThanOrEqual(200);
 
+  // Regression: payload.height initializes inline iframe height (360px instead of default 280px)
+  await expect(iframe).toHaveCSS("height", "360px");
+
   const frame = page.frameLocator('[data-testid="html-frame:win-html"]');
   await expect(frame.locator("#label")).toHaveText("v1-data");
   await expect(frame.locator("#theme-badge")).toHaveText("light");
@@ -170,9 +179,16 @@ test("type: html window supports live qx:data patch without reload, theme sync, 
   await page.getByRole("button", { name: "View source" }).click();
   await expect(page.getByTestId("chat-window:win-html")).toContainText("Counter widget");
 
-  // Fullscreen modal open & Escape close
+  // Fullscreen open preserves iframe state (count stays 1)
   await page.getByRole("button", { name: "Open fullscreen" }).click();
   await expect(page.getByTestId("chat-window-modal:win-html")).toBeVisible();
+  await expect(frame.locator("#count")).toHaveText("1");
+
+  // Click inside iframe so focus moves to child document, then press Escape -> qx:escape closes fullscreen & preserves state (count becomes 2)
+  await frame.locator("#inc").click();
+  await expect(frame.locator("#count")).toHaveText("2");
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("chat-window-modal:win-html")).toHaveCount(0);
+  await expect(frame.locator("#count")).toHaveText("2");
+  await expect(page.getByRole("button", { name: "Open fullscreen" })).toBeFocused();
 });

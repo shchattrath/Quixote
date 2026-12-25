@@ -1,4 +1,4 @@
-import { Component, useEffect, useRef, useState, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown, ChevronRight, Code2, Copy, Maximize2, X } from "lucide-react";
 import { CodeBlock } from "./CodeBlock";
 import type { ChatWindow } from "./types";
@@ -60,18 +60,28 @@ export function ChatWindowCard({ window: win, theme }: { window: ChatWindow; the
     [],
   );
 
+  const closeFullscreen = useCallback(() => {
+    setIsFullscreen(false);
+    window.requestAnimationFrame(() => fullscreenBtnRef.current?.focus());
+  }, []);
+
   useEffect(() => {
     if (!isFullscreen) return;
     closeModalBtnRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setIsFullscreen(false);
-        fullscreenBtnRef.current?.focus();
+        closeFullscreen();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isFullscreen]);
+  }, [isFullscreen, closeFullscreen]);
+
+  const handleFrameEscape = useCallback(() => {
+    if (isFullscreen) {
+      closeFullscreen();
+    }
+  }, [isFullscreen, closeFullscreen]);
 
   const errorText = win.error || runtimeError?.message || "";
   const errorCopyPayload = runtimeError?.stack
@@ -93,49 +103,26 @@ export function ChatWindowCard({ window: win, theme }: { window: ChatWindow; the
       .catch(() => {});
   };
 
-  const closeFullscreen = () => {
-    setIsFullscreen(false);
-    fullscreenBtnRef.current?.focus();
-  };
-
   const isClosed = win.status === "closed";
-
-  const renderBody = (fullscreen: boolean) => (
-    <WindowErrorBoundary
-      resetKey={`${win.type}:${win.version}`}
-      fallback={<JsonFallbackRenderer window={win} theme={theme} />}
-    >
-      <Renderer
-        window={win}
-        theme={theme}
-        isFullscreen={fullscreen}
-        onRuntimeError={setRuntimeError}
-      />
-    </WindowErrorBoundary>
-  );
-
-  const errorBanner = errorText ? (
-    <div className="chat-window-error-bar" role="alert" data-testid={`window-error:${win.id}`}>
-      <span className="window-error-msg">{errorText}</span>
-      <button
-        type="button"
-        className="code-copy-btn"
-        aria-label={copiedError ? "Copied error" : "Copy error"}
-        onClick={handleCopyError}
-      >
-        {copiedError ? <Check size={12} /> : <Copy size={12} />}
-        <span>{copiedError ? "Copied" : "Copy error"}</span>
-      </button>
-    </div>
-  ) : null;
+  const activeFullscreen = isFullscreen && !isClosed;
 
   return (
     <>
+      {activeFullscreen && (
+        <div
+          className="chat-window-modal-backdrop"
+          data-testid={`chat-window-backdrop:${win.id}`}
+          onClick={closeFullscreen}
+        />
+      )}
+
       <section
-        className={`chat-window status-${win.status}`}
-        data-testid={`chat-window:${win.id}`}
+        className={`chat-window status-${win.status}${activeFullscreen ? " is-fullscreen" : ""}`}
+        data-testid={activeFullscreen ? `chat-window-modal:${win.id}` : `chat-window:${win.id}`}
         data-window-type={win.type}
         data-window-status={win.status}
+        role={activeFullscreen ? "dialog" : undefined}
+        aria-modal={activeFullscreen ? true : undefined}
         aria-label={win.title}
       >
         <header className="chat-window-head">
@@ -148,7 +135,7 @@ export function ChatWindowCard({ window: win, theme }: { window: ChatWindow; the
             <span className={`pill status-pill window-status-${win.status}`}>{win.status}</span>
             {!isClosed && (
               <div className="chat-window-actions">
-                {windowSource !== null && (
+                {!activeFullscreen && windowSource !== null && (
                   <button
                     type="button"
                     className="chat-window-action-btn"
@@ -166,81 +153,86 @@ export function ChatWindowCard({ window: win, theme }: { window: ChatWindow; the
                     <Code2 size={13} />
                   </button>
                 )}
-                <button
-                  type="button"
-                  className="chat-window-action-btn"
-                  aria-label={collapsed ? "Expand window" : "Collapse window"}
-                  aria-expanded={!collapsed}
-                  title={collapsed ? "Expand" : "Collapse"}
-                  onClick={() => setCollapsed((v) => !v)}
-                >
-                  {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
-                </button>
-                <button
-                  ref={fullscreenBtnRef}
-                  type="button"
-                  className="chat-window-action-btn"
-                  aria-label="Open fullscreen"
-                  title="Fullscreen"
-                  onClick={() => setIsFullscreen(true)}
-                >
-                  <Maximize2 size={13} />
-                </button>
+                {!activeFullscreen && (
+                  <button
+                    type="button"
+                    className="chat-window-action-btn"
+                    aria-label={collapsed ? "Expand window" : "Collapse window"}
+                    aria-expanded={!collapsed}
+                    title={collapsed ? "Expand" : "Collapse"}
+                    onClick={() => setCollapsed((v) => !v)}
+                  >
+                    {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                  </button>
+                )}
+                {activeFullscreen ? (
+                  <button
+                    ref={closeModalBtnRef}
+                    type="button"
+                    className="chat-window-action-btn"
+                    aria-label="Close fullscreen"
+                    title="Close fullscreen"
+                    onClick={closeFullscreen}
+                  >
+                    <X size={14} />
+                  </button>
+                ) : (
+                  <button
+                    ref={fullscreenBtnRef}
+                    type="button"
+                    className="chat-window-action-btn"
+                    aria-label="Open fullscreen"
+                    title="Fullscreen"
+                    onClick={() => {
+                      setCollapsed(false);
+                      setIsFullscreen(true);
+                    }}
+                  >
+                    <Maximize2 size={13} />
+                  </button>
+                )}
               </div>
             )}
           </div>
         </header>
 
-        {!isFullscreen && errorBanner}
+        {errorText && (
+          <div className="chat-window-error-bar" role="alert" data-testid={`window-error:${win.id}`}>
+            <span className="window-error-msg">{errorText}</span>
+            <button
+              type="button"
+              className="code-copy-btn"
+              aria-label={copiedError ? "Copied error" : "Copy error"}
+              onClick={handleCopyError}
+            >
+              {copiedError ? <Check size={12} /> : <Copy size={12} />}
+              <span>{copiedError ? "Copied" : "Copy error"}</span>
+            </button>
+          </div>
+        )}
 
-        {!isClosed && !collapsed && (
-          <div className="chat-window-body">
-            {showSource && windowSource !== null && (
+        {!isClosed && (!collapsed || activeFullscreen) && (
+          <div className={`chat-window-body${activeFullscreen ? " is-fullscreen" : ""}`}>
+            {!activeFullscreen && showSource && windowSource !== null && (
               <div className="chat-window-source">
                 <CodeBlock code={windowSource.code} language={windowSource.language} showLineNumbers />
               </div>
             )}
-            {!isFullscreen && renderBody(false)}
+            <WindowErrorBoundary
+              resetKey={`${win.type}:${win.version}`}
+              fallback={<JsonFallbackRenderer window={win} theme={theme} />}
+            >
+              <Renderer
+                window={win}
+                theme={theme}
+                isFullscreen={activeFullscreen}
+                onRuntimeError={setRuntimeError}
+                onEscape={handleFrameEscape}
+              />
+            </WindowErrorBoundary>
           </div>
         )}
       </section>
-
-      {isFullscreen && !isClosed && (
-        <div
-          className="chat-window-modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label={win.title}
-          data-testid={`chat-window-modal:${win.id}`}
-          onClick={(event) => {
-            if (event.target === event.currentTarget) closeFullscreen();
-          }}
-        >
-          <div className="chat-window-modal">
-            <header className="chat-window-head">
-              <div className="chat-window-title-group">
-                <strong className="chat-window-title">{win.title}</strong>
-                <span className="pill soft">{win.type}</span>
-              </div>
-              <div className="chat-window-meta">
-                <span className="pill soft">v{win.version}</span>
-                <button
-                  ref={closeModalBtnRef}
-                  type="button"
-                  className="chat-window-action-btn"
-                  aria-label="Close fullscreen"
-                  title="Close fullscreen"
-                  onClick={closeFullscreen}
-                >
-                  <X size={14} />
-                </button>
-              </div>
-            </header>
-            {errorBanner}
-            <div className="chat-window-modal-body">{renderBody(true)}</div>
-          </div>
-        </div>
-      )}
     </>
   );
 }

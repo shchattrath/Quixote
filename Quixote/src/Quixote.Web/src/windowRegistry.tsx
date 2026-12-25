@@ -16,6 +16,7 @@ export interface WindowRendererProps<TPayload = Record<string, unknown>> {
   theme: UiTheme;
   isFullscreen?: boolean;
   onRuntimeError?: (error: WindowRuntimeError | null) => void;
+  onEscape?: () => void;
 }
 
 const MERMAID_THEMES: Record<UiTheme, Record<string, string>> = {

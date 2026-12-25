@@ -53,20 +53,39 @@ function clampInlineHeight(value: number): number {
   return Math.max(MIN_INLINE_HEIGHT, Math.min(MAX_INLINE_HEIGHT, Math.round(value)));
 }
 
+function readRequestedHeight(payload: Record<string, unknown> | undefined): number | null {
+  return typeof payload?.height === "number" && Number.isFinite(payload.height)
+    ? clampInlineHeight(payload.height)
+    : null;
+}
+
 export function HtmlWindowRenderer({
   window: win,
   theme,
   isFullscreen = false,
   onRuntimeError,
+  onEscape,
 }: WindowRendererProps) {
   const html = typeof win.payload?.html === "string" ? win.payload.html : "";
   const data = win.payload?.data;
+  const requestedHeight = readRequestedHeight(win.payload);
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const initialThemeRef = useRef<UiTheme>(theme);
   const prevHtmlRef = useRef<string>(html);
+  const prevRequestedHeightRef = useRef<number | null>(requestedHeight);
   const [codeVersion, setCodeVersion] = useState(1);
-  const [height, setHeight] = useState(DEFAULT_INLINE_HEIGHT);
+  const [height, setHeight] = useState(requestedHeight ?? DEFAULT_INLINE_HEIGHT);
+
+  // Apply explicit payload.height changes without clobbering measured height on data patches.
+  useEffect(() => {
+    if (requestedHeight !== null && requestedHeight !== prevRequestedHeightRef.current) {
+      prevRequestedHeightRef.current = requestedHeight;
+      setHeight(requestedHeight);
+    } else if (requestedHeight === null) {
+      prevRequestedHeightRef.current = null;
+    }
+  }, [requestedHeight]);
 
   // Reload iframe only when payload.html changes; data-only patches stay in-place.
   useEffect(() => {
@@ -114,12 +133,14 @@ export function HtmlWindowRenderer({
           message: msg.message,
           stack: typeof msg.stack === "string" ? msg.stack : undefined,
         });
+      } else if (msg.type === "qx:escape") {
+        onEscape?.();
       }
     };
 
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [onRuntimeError]);
+  }, [onRuntimeError, onEscape]);
 
   const src = `/api/windows/${encodeURIComponent(win.id)}/frame?v=${codeVersion}&theme=${encodeURIComponent(initialThemeRef.current)}`;
 
