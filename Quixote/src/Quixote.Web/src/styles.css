@@ -1539,7 +1539,7 @@ select.input { width: auto; cursor: pointer; }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
   flex-wrap: wrap;
 }
 
@@ -1550,6 +1550,11 @@ select.input { width: auto; cursor: pointer; }
   gap: 8px;
 }
 
+.overlay-controls {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
 .compact-input {
   height: 32px;
   padding: 4px 10px;
@@ -1557,7 +1562,8 @@ select.input { width: auto; cursor: pointer; }
 }
 
 .cwd-input {
-  width: 180px;
+  width: min(180px, 100%);
+  min-width: 100px;
 }
 
 .overlay-banner {

@@ -138,14 +138,19 @@ export default function App() {
     });
   }, []);
 
-  const lastMessageLength = session.messages[session.messages.length - 1]?.text.length ?? 0;
+  const lastMessage = session.messages[session.messages.length - 1];
+  const lastMessageLength = lastMessage?.text.length ?? 0;
+  const lastWindowVersion =
+    lastMessage?.role === "window" && lastMessage.windowId
+      ? (session.windows?.[lastMessage.windowId]?.version ?? 0)
+      : 0;
 
   useEffect(() => {
     const el = listRef.current;
     if (!el) return;
     const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     if (nearBottom) el.scrollTop = el.scrollHeight;
-  }, [session.messages.length, lastMessageLength, session.pendingPermissions.length]);
+  }, [session.messages.length, lastMessageLength, lastWindowVersion, session.pendingPermissions.length]);
 
   useEffect(() => {
     const el = inputRef.current;
