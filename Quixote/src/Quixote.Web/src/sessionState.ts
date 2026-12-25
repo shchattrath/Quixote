@@ -138,3 +138,38 @@ export function applyWindowClosed(
     },
   };
 }
+
+export type TranscriptItem =
+  | { kind: "message"; message: SessionMessage }
+  | { kind: "activity"; id: string; items: SessionMessage[] };
+
+function isActivityMessage(
+  message: SessionMessage,
+  index: number,
+  messages: SessionMessage[],
+): boolean {
+  if (message.role === "thought" || message.role === "tool") return true;
+  if (message.role === "assistant" && /^Info:\s*/i.test(message.text.trim())) {
+    const next = messages[index + 1];
+    return Boolean(next && next.role !== "user");
+  }
+  return false;
+}
+
+export function groupTranscriptItems(messages: SessionMessage[]): TranscriptItem[] {
+  const out: TranscriptItem[] = [];
+  for (let i = 0; i < messages.length; i += 1) {
+    const message = messages[i];
+    if (isActivityMessage(message, i, messages)) {
+      const prev = out[out.length - 1];
+      if (prev && prev.kind === "activity") {
+        prev.items.push(message);
+      } else {
+        out.push({ kind: "activity", id: message.id, items: [message] });
+      }
+    } else {
+      out.push({ kind: "message", message });
+    }
+  }
+  return out;
+}

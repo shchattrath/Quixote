@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Moon, Play, RotateCw, Square, Sun, Terminal } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Moon, Play, RotateCw, Square, Sun } from "lucide-react";
+import { ActivityStack, ThinkingIndicator } from "./ActivityStack";
 import { api } from "./api";
 import { ChatWindowCard } from "./ChatWindowCard";
 import { MarkdownContent } from "./MarkdownContent";
@@ -12,6 +13,7 @@ import {
   applyWindowClosed,
   applyWindowCreated,
   applyWindowPatched,
+  groupTranscriptItems,
 } from "./sessionState";
 import type {
   ChatWindow,
@@ -71,12 +73,12 @@ export default function App() {
   const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [sending, setSending] = useState(false);
   const [sseDisconnected, setSseDisconnected] = useState(false);
   const [theme, setTheme] = useState<Theme>(readInitialTheme);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const hadDisconnectRef = useRef(false);
+  const sessionEpochRef = useRef(0);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -93,10 +95,13 @@ export default function App() {
   };
 
   const loadInitial = useCallback(async () => {
+    const epoch = sessionEpochRef.current;
     try {
       const [health, snapshot] = await Promise.all([api.health(), api.session()]);
       setProviders(health.providers);
-      setSession(snapshot);
+      if (sessionEpochRef.current === epoch) {
+        setSession(snapshot);
+      }
       setProviderId((current) => current || snapshot.providerId || health.providers[0]?.id || "");
       setCwd((current) => current || snapshot.cwd || "");
       setError("");
@@ -110,31 +115,73 @@ export default function App() {
   }, [loadInitial]);
 
   useEffect(() => {
+    const bump = () => {
+      sessionEpochRef.current += 1;
+    };
     return api.subscribeEvents({
       onOpen: () => {
         setSseDisconnected(false);
         if (hadDisconnectRef.current) {
           hadDisconnectRef.current = false;
-          void api.session().then(setSession).catch(() => {});
+          const epoch = sessionEpochRef.current;
+          void api
+            .session()
+            .then((snapshot) => {
+              if (sessionEpochRef.current === epoch) setSession(snapshot);
+            })
+            .catch(() => {});
         }
       },
       onError: () => {
         hadDisconnectRef.current = true;
         setSseDisconnected(true);
       },
-      onState: (data) => setSession((current) => applyStateEvent(current, data)),
-      onTextChunk: (data) => setSession((current) => applyChunk(current, "assistant", data)),
-      onThoughtChunk: (data) => setSession((current) => applyChunk(current, "thought", data)),
-      onToolUpdate: (data) => setSession((current) => applyToolUpdate(current, data)),
-      onPermissionRequested: (req) => setSession((current) => applyPermissionRequested(current, req)),
-      onPermissionResolved: (data) => setSession((current) => applyPermissionResolved(current, data)),
+      onState: (data) => {
+        bump();
+        setSession((current) => applyStateEvent(current, data));
+      },
+      onTextChunk: (data) => {
+        bump();
+        setSession((current) => applyChunk(current, "assistant", data));
+      },
+      onThoughtChunk: (data) => {
+        bump();
+        setSession((current) => applyChunk(current, "thought", data));
+      },
+      onToolUpdate: (data) => {
+        bump();
+        setSession((current) => applyToolUpdate(current, data));
+      },
+      onPermissionRequested: (req) => {
+        bump();
+        setSession((current) => applyPermissionRequested(current, req));
+      },
+      onPermissionResolved: (data) => {
+        bump();
+        setSession((current) => applyPermissionResolved(current, data));
+      },
       onTurnCompleted: (data) => {
         if (data.error) setError(data.error);
-        void api.session().then(setSession).catch(() => {});
+        const epoch = sessionEpochRef.current;
+        void api
+          .session()
+          .then((snapshot) => {
+            if (sessionEpochRef.current === epoch) setSession(snapshot);
+          })
+          .catch(() => {});
       },
-      onWindowCreated: (win) => setSession((current) => applyWindowCreated(current, win)),
-      onWindowPatched: (win) => setSession((current) => applyWindowPatched(current, win)),
-      onWindowClosed: (data) => setSession((current) => applyWindowClosed(current, data)),
+      onWindowCreated: (win) => {
+        bump();
+        setSession((current) => applyWindowCreated(current, win));
+      },
+      onWindowPatched: (win) => {
+        bump();
+        setSession((current) => applyWindowPatched(current, win));
+      },
+      onWindowClosed: (data) => {
+        bump();
+        setSession((current) => applyWindowClosed(current, data));
+      },
     });
   }, []);
 
@@ -186,16 +233,24 @@ export default function App() {
       setSession(next);
     });
 
+  const canCompose =
+    session.state === "Ready" ||
+    session.state === "Working" ||
+    session.state === "Stalled" ||
+    session.state === "WaitingPermission";
+
   const handleSend = () => {
     const text = draft.trim();
-    if (!text || sending || busy || session.state !== "Ready") return;
+    if (!text || busy || !canCompose) return;
+    sessionEpochRef.current += 1;
     const optimisticId = `user-${Date.now()}`;
     setDraft("");
     setError("");
-    setSending(true);
     setSession((current) => ({
       ...current,
       state: "Working",
+      reason: null,
+      pendingPermissions: [],
       messages: [
         ...current.messages,
         { id: optimisticId, role: "user", text, timestamp: new Date().toISOString() },
@@ -220,13 +275,14 @@ export default function App() {
       .catch((cause) => {
         setError(cause instanceof Error ? cause.message : String(cause));
         setDraft((current) => current || text);
-        setSession((current) => ({
-          ...current,
-          state: current.state === "Working" ? "Ready" : current.state,
-          messages: current.messages.filter((item) => item.id !== optimisticId),
-        }));
-      })
-      .finally(() => setSending(false));
+        void api.session().then(setSession).catch(() => {
+          setSession((current) => ({
+            ...current,
+            state: current.state === "Working" ? "Ready" : current.state,
+            messages: current.messages.filter((item) => item.id !== optimisticId),
+          }));
+        });
+      });
   };
 
   const handleCancel = () =>
@@ -254,6 +310,18 @@ export default function App() {
     session.state === "Working" ||
     session.state === "Stalled" ||
     session.state === "WaitingPermission";
+
+  const bannerText =
+    error ||
+    (session.state === "WaitingPermission" && session.pendingPermissions.length > 0
+      ? "Permission needed"
+      : session.reason) ||
+    (sseDisconnected ? "Live event stream disconnected. Reconnecting…" : "");
+
+  const transcriptItems = useMemo(() => groupTranscriptItems(session.messages), [session.messages]);
+  const lastTranscriptItem = transcriptItems[transcriptItems.length - 1];
+  const showStandaloneThinking =
+    session.state === "Working" && lastTranscriptItem?.kind !== "activity";
 
   return (
     <div className="overlay-shell">
@@ -332,10 +400,10 @@ export default function App() {
         </div>
       </header>
 
-      {(error || session.reason || sseDisconnected) && (
+      {bannerText && (
         <div className="banner error overlay-banner" data-testid="status-banner" role="alert">
-          <span>
-            {error || session.reason || "Live event stream disconnected. Reconnecting…"}
+          <span className="overlay-banner-text" title={bannerText}>
+            {bannerText}
           </span>
           <div className="row">
             {canCancel && (
@@ -358,7 +426,7 @@ export default function App() {
       )}
 
       <main className="chat-thread" data-testid="message-list" ref={listRef}>
-        {session.messages.length === 0 && (
+        {session.messages.length === 0 && !showStandaloneThinking && (
           <div className="empty">
             {session.state === "Ready"
               ? "Session ready. Send a prompt below."
@@ -366,9 +434,36 @@ export default function App() {
           </div>
         )}
 
-        {session.messages.map((message) => (
-          <MessageItem key={message.id} message={message} windows={session.windows} theme={theme} />
-        ))}
+        {transcriptItems.map((item, idx) => {
+          if (item.kind === "activity") {
+            const isTrailing = idx === transcriptItems.length - 1;
+            const isTrailingWorking = session.state === "Working" && isTrailing;
+            const isTrailingActive =
+              isTrailing &&
+              (session.state === "Working" ||
+                session.state === "WaitingPermission" ||
+                session.state === "Stalled");
+            return (
+              <ActivityStack
+                key={`activity:${item.id}`}
+                id={item.id}
+                items={item.items}
+                isWorking={isTrailingWorking}
+                isActiveTurn={isTrailingActive}
+              />
+            );
+          }
+          return (
+            <MessageItem
+              key={item.message.id}
+              message={item.message}
+              windows={session.windows}
+              theme={theme}
+            />
+          );
+        })}
+
+        {showStandaloneThinking && <ThinkingIndicator />}
 
         {session.pendingPermissions.map((permission) => (
           <section
@@ -380,9 +475,13 @@ export default function App() {
           >
             <div className="perm-head">
               <span className="pill soft">Permission needed</span>
-              <b>{permission.title}</b>
+              <b tabIndex={0}>{permission.title}</b>
             </div>
-            {permission.detail && <pre className="code perm-detail">{permission.detail}</pre>}
+            {permission.detail && (
+              <pre className="code perm-detail" tabIndex={0}>
+                {permission.detail}
+              </pre>
+            )}
             <div className="row wrap">
               {permission.options.map((option) => (
                 <button
@@ -418,11 +517,15 @@ export default function App() {
           aria-label="Prompt"
           rows={1}
           value={draft}
-          disabled={session.state !== "Ready"}
+          disabled={!canCompose}
           placeholder={
             session.state === "Ready"
               ? "Ask anything…"
-              : `Session is ${STATE_LABELS[session.state].toLowerCase()}…`
+              : session.state === "Working" || session.state === "Stalled"
+                ? "Type to interrupt and send a new prompt…"
+                : session.state === "WaitingPermission"
+                  ? "Send a new prompt to cancel permission and interrupt…"
+                  : `Session is ${STATE_LABELS[session.state].toLowerCase()}…`
           }
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
@@ -432,7 +535,7 @@ export default function App() {
             }
           }}
         />
-        {canCancel ? (
+        {canCancel && (
           <button
             type="button"
             className="btn danger"
@@ -442,17 +545,17 @@ export default function App() {
           >
             Cancel
           </button>
-        ) : (
-          <button
-            type="button"
-            className="btn primary"
-            data-testid="chat-send"
-            disabled={busy || sending || session.state !== "Ready" || !draft.trim()}
-            onClick={handleSend}
-          >
-            Send
-          </button>
         )}
+        <button
+          type="button"
+          className="btn primary"
+          data-testid="chat-send"
+          disabled={busy || !canCompose || !draft.trim()}
+          title={canCancel ? "Interrupt current turn and send" : "Send prompt"}
+          onClick={handleSend}
+        >
+          Send
+        </button>
       </footer>
     </div>
   );
@@ -475,26 +578,6 @@ function MessageItem({
         <div className="bubble-text">{message.text}</div>
         <div className="bubble-time">You · {time}</div>
       </article>
-    );
-  }
-
-  if (message.role === "thought") {
-    return (
-      <details className="thought-card" data-testid={`message:thought:${message.id}`}>
-        <summary>Thinking</summary>
-        <div className="bubble-text">{message.text}</div>
-      </details>
-    );
-  }
-
-  if (message.role === "tool") {
-    return (
-      <div className="tool-card" data-testid={`message:tool:${message.toolCallId ?? message.id}`}>
-        <Terminal size={14} />
-        <span className="tool-title">{message.text}</span>
-        {message.toolKind && <span className="pill soft">{message.toolKind}</span>}
-        {message.toolStatus && <span className="pill soft">{message.toolStatus}</span>}
-      </div>
     );
   }
 
