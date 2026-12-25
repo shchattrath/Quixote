@@ -251,7 +251,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       {
         var requestId = Uri.UnescapeDataString(path[permPrefix.Length..]);
         var body = await ReadJsonAsync<PermissionResponseRequest>(req).ConfigureAwait(false);
-        await _thread.RespondPermissionAsync(requestId, body.OptionId, _stop.Token).ConfigureAwait(false);
+        await _thread.RespondPermissionAsync(requestId, body.OptionId, body.AllowAllForSession, _stop.Token).ConfigureAwait(false);
         await WriteJsonAsync(res, 200, new { resolved = true }).ConfigureAwait(false);
         return;
       }
@@ -680,5 +680,5 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     IReadOnlyList<PromptBlock>? Blocks = null);
 
   private sealed record ConfigOptionRequest(string Key, string Value);
-  private sealed record PermissionResponseRequest(string? OptionId);
+  private sealed record PermissionResponseRequest(string? OptionId, bool AllowAllForSession = false);
 }

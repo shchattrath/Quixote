@@ -1,6 +1,7 @@
 import type {
   ChatWindow,
   ChunkEvent,
+  PermissionOption,
   PermissionRequest,
   PermissionResolvedEvent,
   SessionMessage,
@@ -140,8 +141,37 @@ export function applyWindowClosed(
 }
 
 export type TranscriptItem =
-  | { kind: "message"; message: SessionMessage }
+  | { kind: "message"; message: SessionMessage; isSystemNote?: boolean }
   | { kind: "activity"; id: string; items: SessionMessage[] };
+
+const KNOWN_SLASH_COMMAND_RE =
+  /^\/(allow-all|autoapprove|clear|compact|help|model|mode|reset|status|stop|theme)(?:\s|$)/i;
+
+export function isSlashCommand(text: string): boolean {
+  return KNOWN_SLASH_COMMAND_RE.test(text.trim());
+}
+
+export function pickAllowOptionId(options: PermissionOption[]): string | null {
+  return options.find((opt) => opt.kind.toLowerCase() === "allow_once")?.optionId ?? null;
+}
+
+function isShortStatusAcknowledgement(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 240) return false;
+  if (trimmed.includes("```") || trimmed.includes("\n")) return false;
+  if (/^(?:#{1,6}\s|[-*]\s|\d+\.\s)/.test(trimmed)) return false;
+  return true;
+}
+
+function isSlashCommandReply(
+  message: SessionMessage,
+  index: number,
+  messages: SessionMessage[],
+): boolean {
+  if (message.role !== "assistant" || index <= 0) return false;
+  const prev = messages[index - 1];
+  return prev.role === "user" && isSlashCommand(prev.text) && isShortStatusAcknowledgement(message.text);
+}
 
 function isActivityMessage(
   message: SessionMessage,
@@ -149,7 +179,11 @@ function isActivityMessage(
   messages: SessionMessage[],
 ): boolean {
   if (message.role === "thought" || message.role === "tool") return true;
-  if (message.role === "assistant" && /^Info:\s*/i.test(message.text.trim())) {
+  if (
+    message.role === "assistant" &&
+    !isSlashCommandReply(message, index, messages) &&
+    /^Info:\s*/i.test(message.text.trim())
+  ) {
     const next = messages[index + 1];
     return Boolean(next && next.role !== "user");
   }
@@ -168,7 +202,11 @@ export function groupTranscriptItems(messages: SessionMessage[]): TranscriptItem
         out.push({ kind: "activity", id: message.id, items: [message] });
       }
     } else {
-      out.push({ kind: "message", message });
+      out.push({
+        kind: "message",
+        message,
+        isSystemNote: isSlashCommandReply(message, i, messages) || undefined,
+      });
     }
   }
   return out;

@@ -81,8 +81,12 @@ export const api = {
   cancel: () => call<{ cancelled: boolean }>("POST", "/api/session/cancel"),
   setConfig: (key: string, value: string) =>
     call<{ updated: boolean }>("POST", "/api/session/config", { key, value }),
-  respondPermission: (requestId: string, optionId: string | null) =>
-    call<{ resolved: boolean }>("POST", `/api/session/permissions/${enc(requestId)}`, { optionId }),
+  respondPermission: (requestId: string, optionId: string | null, allowAllForSession?: boolean) =>
+    call<{ resolved: boolean }>(
+      "POST",
+      `/api/session/permissions/${enc(requestId)}`,
+      allowAllForSession ? { optionId, allowAllForSession: true } : { optionId },
+    ),
   subscribeEvents: (handlers: SessionEventHandlers): (() => void) => {
     const source = new EventSource("/api/events");
     source.onopen = handlers.onOpen;

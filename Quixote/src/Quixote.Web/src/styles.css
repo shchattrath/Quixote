@@ -1919,6 +1919,44 @@ select.input { width: auto; cursor: pointer; }
   outline-offset: -2px;
 }
 
+.system-note {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  align-self: flex-start;
+  flex-shrink: 0;
+  max-width: 100%;
+  padding: 6px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.system-note-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--sage);
+  flex-shrink: 0;
+  align-self: flex-start;
+  margin-top: 6px;
+}
+
+.system-note-text {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.system-note-time {
+  color: var(--muted);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
 .input:disabled {
   opacity: 0.55;
   cursor: not-allowed;

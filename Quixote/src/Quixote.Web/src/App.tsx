@@ -15,10 +15,12 @@ import {
   applyWindowCreated,
   applyWindowPatched,
   groupTranscriptItems,
+  pickAllowOptionId,
 } from "./sessionState";
 import type {
   ChatWindow,
   ConnectionState,
+  PermissionRequest,
   ProviderInfo,
   SessionMessage,
   SessionSnapshot,
@@ -318,6 +320,19 @@ export default function App() {
       }));
     });
 
+  const handleAllowAll = (permission: PermissionRequest) =>
+    void runAction(async () => {
+      const allowOptionId = pickAllowOptionId(permission.options);
+      if (!allowOptionId) return;
+      await api.respondPermission(permission.requestId, allowOptionId, true);
+      setSession((current) => ({
+        ...current,
+        pendingPermissions: current.pendingPermissions.filter(
+          (item) => item.requestId !== permission.requestId,
+        ),
+      }));
+    });
+
   const isRunning =
     session.state === "Ready" ||
     session.state === "Working" ||
@@ -478,6 +493,7 @@ export default function App() {
               message={item.message}
               windows={session.windows}
               theme={theme}
+              isSystemNote={item.isSystemNote}
             />
           );
         })}
@@ -514,6 +530,18 @@ export default function App() {
                   {option.name}
                 </button>
               ))}
+              {pickAllowOptionId(permission.options) && (
+                <button
+                  type="button"
+                  className="btn"
+                  data-testid={`permission-allow-all:${permission.requestId}`}
+                  title="Approve this and remaining permission prompts for this session"
+                  disabled={busy}
+                  onClick={() => handleAllowAll(permission)}
+                >
+                  Allow all (session)
+                </button>
+              )}
               <button
                 type="button"
                 className="btn"
@@ -589,10 +617,12 @@ function MessageItem({
   message,
   windows,
   theme,
+  isSystemNote = false,
 }: {
   message: SessionMessage;
   windows?: Record<string, ChatWindow>;
   theme: Theme;
+  isSystemNote?: boolean;
 }) {
   const time = new Date(message.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -609,6 +639,21 @@ function MessageItem({
     const win = message.windowId ? windows?.[message.windowId] : undefined;
     if (!win) return null;
     return <ChatWindowCard window={win} theme={theme} />;
+  }
+
+  if (isSystemNote) {
+    return (
+      <div
+        className="system-note"
+        data-testid={`message:assistant:${message.id}`}
+        data-system-note="true"
+        role="status"
+      >
+        <span className="system-note-dot" aria-hidden="true" />
+        <span className="system-note-text">{message.text}</span>
+        <span className="system-note-time">{time}</span>
+      </div>
+    );
   }
 
   return (
