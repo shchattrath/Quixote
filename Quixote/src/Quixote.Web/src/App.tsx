@@ -7,6 +7,7 @@ import { MarkdownContent } from "./MarkdownContent";
 import { SettingsMenu } from "./SettingsMenu";
 import {
   applyChunk,
+  applyModelChanged,
   applyPermissionRequested,
   applyPermissionResolved,
   applyStateEvent,
@@ -76,6 +77,8 @@ export default function App() {
   const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [modelBusy, setModelBusy] = useState(false);
+  const [modelError, setModelError] = useState<string | null>(null);
   const [sseDisconnected, setSseDisconnected] = useState(false);
   const [theme, setTheme] = useState<Theme>(readInitialTheme);
   const listRef = useRef<HTMLDivElement>(null);
@@ -96,6 +99,23 @@ export default function App() {
       window.localStorage.setItem(THEME_STORAGE_KEY, next);
     } catch {
       // Ignore storage access errors.
+    }
+  };
+
+  const handleSelectModel = async (modelId: string) => {
+    setModelBusy(true);
+    setModelError(null);
+    try {
+      const res = await api.setModel(modelId);
+      setSession((current) => ({
+        ...current,
+        currentModelId: res.modelId,
+        availableModels: res.availableModels ?? current.availableModels,
+      }));
+    } catch (err) {
+      setModelError(err instanceof Error ? err.message : "Failed to switch model.");
+    } finally {
+      setModelBusy(false);
     }
   };
 
@@ -189,6 +209,10 @@ export default function App() {
       onWindowClosed: (data) => {
         bump();
         setSession((current) => applyWindowClosed(current, data));
+      },
+      onModelChanged: (data) => {
+        bump();
+        setSession((current) => applyModelChanged(current, data));
       },
     });
   }, [refreshSession]);
@@ -610,7 +634,15 @@ export default function App() {
         </div>
       </footer>
 
-      <SettingsMenu theme={theme} onToggleTheme={toggleTheme} />
+      <SettingsMenu
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        models={session.availableModels}
+        currentModelId={session.currentModelId}
+        modelDisabled={modelBusy || session.state !== "Ready"}
+        modelError={modelError}
+        onSelectModel={handleSelectModel}
+      />
     </div>
   );
 }

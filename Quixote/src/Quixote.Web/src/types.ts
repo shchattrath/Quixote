@@ -60,6 +60,12 @@ export interface PermissionRequest {
   options: PermissionOption[];
 }
 
+export interface ModelOption {
+  id: string;
+  name: string;
+  description?: string | null;
+}
+
 export interface SessionSnapshot {
   state: ConnectionState;
   reason: string | null;
@@ -69,6 +75,8 @@ export interface SessionSnapshot {
   messages: SessionMessage[];
   pendingPermissions: PermissionRequest[];
   windows?: Record<string, ChatWindow>;
+  availableModels?: ModelOption[];
+  currentModelId?: string | null;
 }
 
 export interface StartSessionRequest {
@@ -116,6 +124,10 @@ export interface TurnCompletedEvent {
 export interface WindowCreatedEvent {
   window: ChatWindow;
   message?: SessionMessage | null;
+}
+
+export interface ModelChangedEvent {
+  modelId: string;
 }
 
 export interface WindowClosedEvent {

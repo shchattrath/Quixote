@@ -2,6 +2,8 @@ import type {
   ChatWindow,
   ChunkEvent,
   HealthResponse,
+  ModelChangedEvent,
+  ModelOption,
   PermissionRequest,
   PermissionResolvedEvent,
   PromptResponse,
@@ -66,6 +68,7 @@ export interface SessionEventHandlers {
   onWindowCreated: (data: WindowCreatedEvent) => void;
   onWindowPatched: (data: ChatWindow) => void;
   onWindowClosed: (data: WindowClosedEvent) => void;
+  onModelChanged?: (data: ModelChangedEvent) => void;
 }
 
 const enc = encodeURIComponent;
@@ -81,6 +84,8 @@ export const api = {
   cancel: () => call<{ cancelled: boolean }>("POST", "/api/session/cancel"),
   setConfig: (key: string, value: string) =>
     call<{ updated: boolean }>("POST", "/api/session/config", { key, value }),
+  setModel: (modelId: string) =>
+    call<{ modelId: string; availableModels: ModelOption[] }>("POST", "/api/session/model", { modelId }),
   respondPermission: (requestId: string, optionId: string | null, allowAllForSession?: boolean) =>
     call<{ resolved: boolean }>(
       "POST",
@@ -109,6 +114,9 @@ export const api = {
     listen<WindowCreatedEvent>("window_created", handlers.onWindowCreated);
     listen<ChatWindow>("window_patched", handlers.onWindowPatched);
     listen<WindowClosedEvent>("window_closed", handlers.onWindowClosed);
+    if (handlers.onModelChanged) {
+      listen<ModelChangedEvent>("model_changed", handlers.onModelChanged);
+    }
 
     return () => source.close();
   },
