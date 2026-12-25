@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Moon, Play, RotateCw, Square, Sun } from "lucide-react";
+import { Play, RotateCw, Square } from "lucide-react";
 import { ActivityStack, ThinkingIndicator } from "./ActivityStack";
 import { api } from "./api";
 import { ChatWindowCard } from "./ChatWindowCard";
 import { MarkdownContent } from "./MarkdownContent";
+import { SettingsMenu } from "./SettingsMenu";
 import {
   applyChunk,
   applyPermissionRequested,
@@ -405,15 +406,6 @@ export default function App() {
               {session.state === "Error" ? "Retry" : "Start"}
             </button>
           )}
-
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
-            onClick={toggleTheme}
-          >
-            {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
-          </button>
         </div>
       </header>
 
@@ -587,6 +579,8 @@ export default function App() {
           </div>
         </div>
       </footer>
+
+      <SettingsMenu theme={theme} onToggleTheme={toggleTheme} />
     </div>
   );
 }

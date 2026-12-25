@@ -149,7 +149,9 @@ test("renders Native Markdown, mermaid & code_preview ChatWindows, live window_p
   await page.screenshot({ path: "test-results/proof-light.png", fullPage: false });
 
   // Switch to dark mode to prove Japandi dark palette + live Mermaid re-theme
-  await page.getByRole("button", { name: /Switch to dark mode/i }).click();
+  await page.getByTestId("settings-button").click();
+  await page.getByTestId("theme-toggle").click();
+  await page.keyboard.press("Escape");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.waitForTimeout(600);
   await page.screenshot({ path: "test-results/proof-dark.png", fullPage: false });
