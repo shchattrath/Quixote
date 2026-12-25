@@ -28,7 +28,8 @@ public sealed record SessionSnapshot(
   IReadOnlyList<PermissionRequest> PendingPermissions,
   IReadOnlyDictionary<string, ChatWindow> Windows,
   IReadOnlyList<ModelOption> AvailableModels,
-  string? CurrentModelId);
+  string? CurrentModelId,
+  string? ActiveThreadId = null);
 
 public sealed record SseEvent(string Type, string JsonData);
 
@@ -41,8 +42,11 @@ public sealed class AgentThreadService : IAsyncDisposable
 
   private readonly IProviderRuntime _runtime;
   private readonly string? _sessionFraming;
+  private readonly ThreadStore? _threadStore;
   private readonly ChatWindowStore _windows = new();
   private readonly object _gate = new();
+  private readonly object _persistGate = new();
+  private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
   private readonly SemaphoreSlim _promptGate = new(1, 1);
   private readonly List<ThreadMessage> _messages = [];
   private readonly Dictionary<string, int> _toolIndex = new(StringComparer.Ordinal);
@@ -57,11 +61,28 @@ public sealed class AgentThreadService : IAsyncDisposable
   private string? _lastReason;
   private bool _framingSent;
   private bool _allowAllForSession;
+  private bool _acceptingRuntimeEvents = true;
 
-  public AgentThreadService(IProviderRuntime runtime, string? sessionFraming = null)
+  private string? _activeThreadId;
+  private string _activeThreadTitle = "New chat";
+  private bool _isCustomTitle;
+  private string? _threadProviderId;
+  private string? _threadModelId;
+  private string? _threadCwd;
+  private string? _threadAcpSessionId;
+  private DateTimeOffset _threadCreatedAt;
+  private DateTimeOffset _threadUpdatedAt;
+
+  public AgentThreadService(
+    IProviderRuntime runtime,
+    string? sessionFraming = null,
+    ThreadStore? threadStore = null)
   {
     _runtime = runtime;
     _sessionFraming = string.IsNullOrWhiteSpace(sessionFraming) ? null : sessionFraming;
+    _threadStore = threadStore;
+    HydrateMostRecentThread();
+
     _runtime.OnStateChanged += HandleStateChanged;
     _runtime.OnTextChunk += HandleTextChunk;
     _runtime.OnThoughtChunk += HandleThoughtChunk;
@@ -76,17 +97,211 @@ public sealed class AgentThreadService : IAsyncDisposable
     lock (_gate)
     {
       FlushStreams();
+      var isOffline = _runtime.State == RuntimeConnectionState.Offline;
       return new SessionSnapshot(
         _runtime.State,
         _lastReason,
-        _runtime.ProviderId,
-        _runtime.Cwd,
+        isOffline ? _threadProviderId : (_runtime.ProviderId ?? _threadProviderId),
+        isOffline ? _threadCwd : (_runtime.Cwd ?? _threadCwd),
         _runtime.SessionId,
         [.. _messages],
         [.. _pendingPermissions.Values],
         _windows.Snapshot(),
         _runtime.AvailableModels,
-        _runtime.CurrentModelId);
+        isOffline ? _threadModelId : (_runtime.CurrentModelId ?? _threadModelId),
+        _activeThreadId);
+    }
+  }
+
+  public IReadOnlyList<ThreadSummary> ListThreads() =>
+    _threadStore?.List() ?? [];
+
+  public async Task<ThreadSummary> CreateNewThreadAsync(
+    string? title = null,
+    string? providerId = null,
+    string? cwd = null,
+    CancellationToken ct = default)
+  {
+    await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
+    try
+    {
+      await StopRuntimeAndWaitForPromptAsync(ct).ConfigureAwait(false);
+      TryPersistActiveThread();
+
+      var now = DateTimeOffset.UtcNow;
+      var normalizedTitle = string.IsNullOrWhiteSpace(title)
+        ? "New chat"
+        : ThreadStore.NormalizeTitle(title);
+      var isCustom = !string.IsNullOrWhiteSpace(title);
+
+      PersistedThread persisted;
+      lock (_persistGate)
+      {
+        lock (_gate)
+        {
+          ClearConversationStateLocked();
+          _activeThreadId = CreateThreadId();
+          _activeThreadTitle = normalizedTitle;
+          _isCustomTitle = isCustom;
+          _threadProviderId = string.IsNullOrWhiteSpace(providerId) ? null : providerId.Trim();
+          _threadModelId = null;
+          _threadCwd = string.IsNullOrWhiteSpace(cwd) ? null : cwd.Trim();
+          _threadAcpSessionId = null;
+          _threadCreatedAt = now;
+          _threadUpdatedAt = now;
+          persisted = BuildPersistedThreadLocked()!;
+        }
+
+        _threadStore?.Save(persisted);
+      }
+
+      return persisted.ToSummary();
+    }
+    finally
+    {
+      _lifecycleGate.Release();
+    }
+  }
+
+  public async Task<SessionSnapshot> SelectThreadAsync(string threadId, CancellationToken ct = default)
+  {
+    ThreadStore.ValidateId(threadId);
+    if (_threadStore is null)
+    {
+      throw new KeyNotFoundException($"Thread '{threadId}' not found.");
+    }
+
+    await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
+    try
+    {
+      lock (_gate)
+      {
+        if (string.Equals(_activeThreadId, threadId, StringComparison.Ordinal))
+        {
+          return GetSnapshot();
+        }
+      }
+
+      var target = _threadStore.Load(threadId)
+        ?? throw new KeyNotFoundException($"Thread '{threadId}' not found.");
+
+      await StopRuntimeAndWaitForPromptAsync(ct).ConfigureAwait(false);
+      TryPersistActiveThread();
+
+      lock (_gate)
+      {
+        HydrateThreadLocked(target);
+      }
+
+      return GetSnapshot();
+    }
+    finally
+    {
+      _lifecycleGate.Release();
+    }
+  }
+
+  public ThreadSummary RenameThread(string threadId, string title)
+  {
+    ThreadStore.ValidateId(threadId);
+    if (_threadStore is null)
+    {
+      throw new KeyNotFoundException($"Thread '{threadId}' not found.");
+    }
+
+    var normalized = ThreadStore.NormalizeTitle(title);
+    lock (_persistGate)
+    {
+      PersistedThread? activeSnapshot = null;
+      lock (_gate)
+      {
+        if (string.Equals(_activeThreadId, threadId, StringComparison.Ordinal))
+        {
+          _activeThreadTitle = normalized;
+          _isCustomTitle = true;
+          _threadUpdatedAt = DateTimeOffset.UtcNow;
+          activeSnapshot = BuildPersistedThreadLocked();
+        }
+      }
+
+      if (activeSnapshot is not null)
+      {
+        _threadStore.Save(activeSnapshot);
+        return activeSnapshot.ToSummary();
+      }
+
+      return _threadStore.Rename(threadId, normalized);
+    }
+  }
+
+  public async Task<(string DeletedId, SessionSnapshot Snapshot)> DeleteThreadAsync(
+    string threadId,
+    CancellationToken ct = default)
+  {
+    ThreadStore.ValidateId(threadId);
+    if (_threadStore is null)
+    {
+      throw new KeyNotFoundException($"Thread '{threadId}' not found.");
+    }
+
+    await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
+    try
+    {
+      bool isActive;
+      lock (_gate)
+      {
+        isActive = string.Equals(_activeThreadId, threadId, StringComparison.Ordinal);
+      }
+
+      if (!isActive)
+      {
+        lock (_persistGate)
+        {
+          if (!_threadStore.Delete(threadId))
+          {
+            throw new KeyNotFoundException($"Thread '{threadId}' not found.");
+          }
+        }
+        return (threadId, GetSnapshot());
+      }
+
+      await StopRuntimeAndWaitForPromptAsync(ct).ConfigureAwait(false);
+
+      lock (_persistGate)
+      {
+        if (!_threadStore.Delete(threadId))
+        {
+          throw new KeyNotFoundException($"Thread '{threadId}' not found.");
+        }
+
+        PersistedThread? replacement = null;
+        foreach (var candidate in _threadStore.List())
+        {
+          replacement = _threadStore.Load(candidate.Id);
+          if (replacement is not null)
+          {
+            break;
+          }
+        }
+
+        lock (_gate)
+        {
+          if (replacement is not null)
+          {
+            HydrateThreadLocked(replacement);
+          }
+          else
+          {
+            ResetToEmptyLocked();
+          }
+        }
+      }
+
+      return (threadId, GetSnapshot());
+    }
+    finally
+    {
+      _lifecycleGate.Release();
     }
   }
 
@@ -96,20 +311,50 @@ public sealed class AgentThreadService : IAsyncDisposable
     RuntimeStartOptions options,
     CancellationToken ct = default)
   {
-    lock (_gate)
+    await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
+    try
     {
-      _messages.Clear();
-      _toolIndex.Clear();
-      _pendingPermissions.Clear();
-      _windows.Clear();
-      ResetStreams();
-      _lastReason = null;
-      _framingSent = false;
-      _allowAllForSession = false;
-    }
+      await StopRuntimeAndWaitForPromptAsync(ct).ConfigureAwait(false);
+      lock (_gate)
+      {
+        _toolIndex.Clear();
+        _pendingPermissions.Clear();
+        ResetStreams();
+        _lastReason = null;
+        _framingSent = false;
+        _allowAllForSession = false;
+        _acceptingRuntimeEvents = true;
+      }
 
-    await _runtime.StartAsync(cwd, mcpServers, options, ct).ConfigureAwait(false);
-    return GetSnapshot();
+      await _runtime.StartAsync(cwd, mcpServers, options, ct).ConfigureAwait(false);
+
+      lock (_gate)
+      {
+        EnsureActiveThreadLocked();
+
+        if (_activeThreadId is not null)
+        {
+          if (_threadProviderId is not null &&
+              !string.Equals(_threadProviderId, options.ProviderId, StringComparison.OrdinalIgnoreCase))
+          {
+            _threadModelId = null;
+          }
+
+          _threadProviderId = _runtime.ProviderId ?? options.ProviderId;
+          _threadCwd = _runtime.Cwd ?? Path.GetFullPath(cwd);
+          _threadModelId = _runtime.CurrentModelId ?? options.Model ?? _threadModelId;
+          _threadAcpSessionId = _runtime.SessionId;
+          _threadUpdatedAt = DateTimeOffset.UtcNow;
+        }
+      }
+
+      TryPersistActiveThread();
+      return GetSnapshot();
+    }
+    finally
+    {
+      _lifecycleGate.Release();
+    }
   }
 
   public async Task<TurnResult> SendPromptAsync(IReadOnlyList<PromptBlock> blocks, CancellationToken ct = default)
@@ -117,6 +362,12 @@ public sealed class AgentThreadService : IAsyncDisposable
     if (blocks.Count == 0)
     {
       throw new ArgumentException("At least one prompt block is required.", nameof(blocks));
+    }
+
+    string? expectedThreadId;
+    lock (_gate)
+    {
+      expectedThreadId = _activeThreadId;
     }
 
     var state = _runtime.State;
@@ -142,12 +393,27 @@ public sealed class AgentThreadService : IAsyncDisposable
       var prependedFraming = false;
       lock (_gate)
       {
+        if (!string.Equals(_activeThreadId, expectedThreadId, StringComparison.Ordinal))
+        {
+          throw new InvalidOperationException("Active thread changed before prompt could be sent.");
+        }
+
+        EnsureActiveThreadLocked();
+
+        var hasPriorUserMessage = _messages.Any(m => string.Equals(m.Role, "user", StringComparison.Ordinal));
         EndStreams();
+        var msgTime = DateTimeOffset.UtcNow;
         _messages.Add(new ThreadMessage(
           Guid.NewGuid().ToString("N"),
           "user",
           combined,
-          DateTimeOffset.UtcNow));
+          msgTime));
+
+        if (!_isCustomTitle && !hasPriorUserMessage)
+        {
+          _activeThreadTitle = ThreadStore.BuildAutoTitle(combined);
+        }
+        _threadUpdatedAt = msgTime;
 
         if (!_framingSent && _sessionFraming is not null)
         {
@@ -155,6 +421,8 @@ public sealed class AgentThreadService : IAsyncDisposable
           outboundBlocks = [new PromptBlock("text", _sessionFraming), .. blocks];
         }
       }
+
+      TryPersistActiveThread();
 
       var result = await _runtime.SendPromptAsync(outboundBlocks, ct).ConfigureAwait(false);
       if (prependedFraming)
@@ -276,10 +544,27 @@ public sealed class AgentThreadService : IAsyncDisposable
 
   public async Task<string> SetModelAsync(string modelId, CancellationToken ct = default)
   {
-    await _runtime.SetModelAsync(modelId, ct).ConfigureAwait(false);
-    var activeModelId = _runtime.CurrentModelId ?? modelId.Trim();
-    Broadcast("model_changed", new { modelId = activeModelId });
-    return activeModelId;
+    await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
+    try
+    {
+      await _runtime.SetModelAsync(modelId, ct).ConfigureAwait(false);
+      var activeModelId = _runtime.CurrentModelId ?? modelId.Trim();
+      lock (_gate)
+      {
+        if (_activeThreadId is not null)
+        {
+          _threadModelId = activeModelId;
+          _threadUpdatedAt = DateTimeOffset.UtcNow;
+        }
+      }
+      TryPersistActiveThread();
+      Broadcast("model_changed", new { modelId = activeModelId });
+      return activeModelId;
+    }
+    finally
+    {
+      _lifecycleGate.Release();
+    }
   }
 
   public ChatWindow CreateOrUpsertWindow(JsonObject body, bool bump = false)
@@ -317,7 +602,9 @@ public sealed class AgentThreadService : IAsyncDisposable
           result.Window.UpdatedAt,
           WindowId: result.Window.Id);
         _messages.Add(anchor);
+        _threadUpdatedAt = result.Window.UpdatedAt;
       }
+      TryPersistActiveThread();
       Broadcast("window_created", new { window = result.Window, message = anchor });
       return result.Window;
     }
@@ -342,9 +629,11 @@ public sealed class AgentThreadService : IAsyncDisposable
       {
         EndStreams();
         anchor = BumpWindowAnchorLocked(window);
+        _threadUpdatedAt = window.UpdatedAt;
       }
       Broadcast("window_bumped", new { id = window.Id, window, message = anchor });
     }
+    TryPersistActiveThread();
     return window;
   }
 
@@ -404,6 +693,7 @@ public sealed class AgentThreadService : IAsyncDisposable
   public ChatWindow CloseWindow(string id)
   {
     var closed = _windows.Close(id);
+    TryPersistActiveThread();
     Broadcast("window_closed", new { id = closed.Id });
     return closed;
   }
@@ -415,14 +705,17 @@ public sealed class AgentThreadService : IAsyncDisposable
 
   public async Task<SessionSnapshot> StopAsync(CancellationToken ct = default)
   {
-    lock (_gate)
+    await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
+    try
     {
-      _pendingPermissions.Clear();
-      _allowAllForSession = false;
-      EndStreams();
+      await StopRuntimeAndWaitForPromptAsync(ct).ConfigureAwait(false);
+      TryPersistActiveThread();
+      return GetSnapshot();
     }
-    await _runtime.StopAsync(ct).ConfigureAwait(false);
-    return GetSnapshot();
+    finally
+    {
+      _lifecycleGate.Release();
+    }
   }
 
   public (Guid Id, ChannelReader<SseEvent> Reader) Subscribe()
@@ -446,6 +739,8 @@ public sealed class AgentThreadService : IAsyncDisposable
 
   public async ValueTask DisposeAsync()
   {
+    TryPersistActiveThread();
+
     _runtime.OnStateChanged -= HandleStateChanged;
     _runtime.OnTextChunk -= HandleTextChunk;
     _runtime.OnThoughtChunk -= HandleThoughtChunk;
@@ -460,10 +755,13 @@ public sealed class AgentThreadService : IAsyncDisposable
     }
     _subscribers.Clear();
     await _runtime.DisposeAsync().ConfigureAwait(false);
+    _lifecycleGate.Dispose();
+    _promptGate.Dispose();
   }
 
   private void HandleStateChanged(RuntimeConnectionState state, string? reason)
   {
+    var shouldPersist = false;
     lock (_gate)
     {
       _lastReason = reason;
@@ -471,7 +769,14 @@ public sealed class AgentThreadService : IAsyncDisposable
       {
         _pendingPermissions.Clear();
         EndStreams();
+        shouldPersist = state is RuntimeConnectionState.Offline or RuntimeConnectionState.Error or RuntimeConnectionState.AuthRequired &&
+                        _acceptingRuntimeEvents;
       }
+    }
+
+    if (shouldPersist)
+    {
+      TryPersistActiveThread();
     }
 
     Broadcast("state", new { state = state.ToString(), reason });
@@ -482,6 +787,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     string messageId;
     lock (_gate)
     {
+      if (!_acceptingRuntimeEvents) return;
       if (_streamTextIndex < 0)
       {
         _streamText.Clear();
@@ -509,6 +815,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     string messageId;
     lock (_gate)
     {
+      if (!_acceptingRuntimeEvents) return;
       if (_streamThoughtIndex < 0)
       {
         _streamThought.Clear();
@@ -535,6 +842,7 @@ public sealed class AgentThreadService : IAsyncDisposable
   {
     lock (_gate)
     {
+      if (!_acceptingRuntimeEvents) return;
       if (string.IsNullOrWhiteSpace(planText))
       {
         if (_activePlanIndex >= 0 && _activePlanIndex < _messages.Count)
@@ -569,6 +877,7 @@ public sealed class AgentThreadService : IAsyncDisposable
   {
     lock (_gate)
     {
+      if (!_acceptingRuntimeEvents) return;
       EndStreams();
       if (_toolIndex.TryGetValue(tool.Id, out var index) && index < _messages.Count)
       {
@@ -602,6 +911,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     string? autoOptionId = null;
     lock (_gate)
     {
+      if (!_acceptingRuntimeEvents) return;
       if (_allowAllForSession)
       {
         autoOptionId = TryPickAllowOnceOptionId(request.Options);
@@ -626,13 +936,187 @@ public sealed class AgentThreadService : IAsyncDisposable
   {
     lock (_gate)
     {
+      if (!_acceptingRuntimeEvents) return;
       _pendingPermissions.Clear();
+      _allowAllForSession = false;
+      EndStreams();
+      if (_activeThreadId is not null)
+      {
+        _threadUpdatedAt = DateTimeOffset.UtcNow;
+      }
+    }
+
+    TryPersistActiveThread();
+    Broadcast("turn_completed", result);
+  }
+
+  private void HydrateMostRecentThread()
+  {
+    if (_threadStore is null)
+    {
+      return;
+    }
+
+    foreach (var summary in _threadStore.List())
+    {
+      var loaded = _threadStore.Load(summary.Id);
+      if (loaded is null)
+      {
+        continue;
+      }
+
+      lock (_gate)
+      {
+        HydrateThreadLocked(loaded);
+      }
+      return;
+    }
+  }
+
+  private void HydrateThreadLocked(PersistedThread thread)
+  {
+    ClearConversationStateLocked();
+    _activeThreadId = thread.Id;
+    _activeThreadTitle = string.IsNullOrWhiteSpace(thread.Title) ? "New chat" : thread.Title;
+    _isCustomTitle = thread.IsCustomTitle;
+    _threadProviderId = thread.ProviderId;
+    _threadModelId = thread.ModelId;
+    _threadCwd = thread.Cwd;
+    _threadAcpSessionId = thread.AcpSessionId;
+    _threadCreatedAt = thread.CreatedAt;
+    _threadUpdatedAt = thread.UpdatedAt;
+
+    if (thread.Messages is not null)
+    {
+      foreach (var msg in thread.Messages)
+      {
+        if (msg is not null && !string.IsNullOrWhiteSpace(msg.Role))
+        {
+          _messages.Add(msg);
+        }
+      }
+    }
+    _windows.Restore(thread.Windows);
+  }
+
+  private void EnsureActiveThreadLocked()
+  {
+    if (_threadStore is not null && _activeThreadId is null)
+    {
+      var now = DateTimeOffset.UtcNow;
+      _activeThreadId = CreateThreadId();
+      _activeThreadTitle = "New chat";
+      _isCustomTitle = false;
+      _threadCreatedAt = now;
+    }
+  }
+
+  private void ResetToEmptyLocked()
+  {
+    ClearConversationStateLocked();
+    _activeThreadId = null;
+    _activeThreadTitle = "New chat";
+    _isCustomTitle = false;
+    _threadProviderId = null;
+    _threadModelId = null;
+    _threadCwd = null;
+    _threadAcpSessionId = null;
+    _threadCreatedAt = default;
+    _threadUpdatedAt = default;
+  }
+
+  private void ClearConversationStateLocked()
+  {
+    _messages.Clear();
+    _toolIndex.Clear();
+    _pendingPermissions.Clear();
+    _windows.Clear();
+    ResetStreams();
+    _lastReason = null;
+    _framingSent = false;
+    _allowAllForSession = false;
+  }
+
+  private async Task StopRuntimeAndWaitForPromptAsync(CancellationToken ct)
+  {
+    ClearPendingPermissions();
+    lock (_gate)
+    {
       _allowAllForSession = false;
       EndStreams();
     }
 
-    Broadcast("turn_completed", result);
+    if (_runtime.State != RuntimeConnectionState.Offline)
+    {
+      await _runtime.StopAsync(ct).ConfigureAwait(false);
+    }
+    await _promptGate.WaitAsync(ct).ConfigureAwait(false);
+    _promptGate.Release();
+    lock (_gate)
+    {
+      _acceptingRuntimeEvents = false;
+    }
   }
+
+  private PersistedThread? SnapshotActiveThread()
+  {
+    lock (_gate)
+    {
+      return BuildPersistedThreadLocked();
+    }
+  }
+
+  private PersistedThread? BuildPersistedThreadLocked()
+  {
+    if (_activeThreadId is null)
+    {
+      return null;
+    }
+
+    FlushStreams();
+    var messages = _messages.ToArray();
+    var windows = _windows.Snapshot();
+    var preview = ThreadStore.BuildPreview(messages);
+    return new PersistedThread(
+      _activeThreadId,
+      _activeThreadTitle,
+      _threadProviderId,
+      _threadModelId,
+      _threadCwd,
+      _threadAcpSessionId,
+      _threadCreatedAt == default ? DateTimeOffset.UtcNow : _threadCreatedAt,
+      _threadUpdatedAt == default ? DateTimeOffset.UtcNow : _threadUpdatedAt,
+      preview,
+      messages.Length,
+      messages,
+      windows,
+      _isCustomTitle);
+  }
+
+  private void TryPersistActiveThread()
+  {
+    if (_threadStore is null)
+    {
+      return;
+    }
+
+    try
+    {
+      lock (_persistGate)
+      {
+        var snapshot = SnapshotActiveThread();
+        if (snapshot is not null)
+        {
+          _threadStore.Save(snapshot);
+        }
+      }
+    }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+    {
+    }
+  }
+
+  private static string CreateThreadId() => $"thr_{Guid.NewGuid():N}"[..16];
 
   private void FlushStreams()
   {

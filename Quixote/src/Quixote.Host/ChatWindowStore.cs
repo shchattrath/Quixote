@@ -107,6 +107,59 @@ public sealed partial class ChatWindowStore
     }
   }
 
+  public void Restore(IReadOnlyDictionary<string, ChatWindow>? windows)
+  {
+    lock (_gate)
+    {
+      _windows.Clear();
+      if (windows is null || windows.Count == 0)
+      {
+        return;
+      }
+
+      foreach (var (id, window) in windows)
+      {
+        if (_windows.Count >= MaxWindows)
+        {
+          break;
+        }
+        if (string.IsNullOrWhiteSpace(id) ||
+            !WindowIdPattern().IsMatch(id) ||
+            window is null ||
+            string.IsNullOrWhiteSpace(window.Type) ||
+            window.Type.Length > 64)
+        {
+          continue;
+        }
+
+        var status = string.Equals(window.Status, "streaming", StringComparison.Ordinal)
+          ? "ready"
+          : (!string.IsNullOrWhiteSpace(window.Status) && ValidStatuses.Contains(window.Status))
+            ? window.Status
+            : "ready";
+
+        var payload = window.Payload.ValueKind == JsonValueKind.Undefined
+          ? ToJsonElement(new JsonObject())
+          : window.Payload;
+
+        var isActiveHtml = string.Equals(window.Type, "html", StringComparison.Ordinal) &&
+                           !string.Equals(status, "closed", StringComparison.Ordinal);
+        var frameToken = isActiveHtml
+          ? (string.IsNullOrWhiteSpace(window.FrameToken) ? GenerateFrameToken() : window.FrameToken)
+          : null;
+
+        _windows[id] = window with
+        {
+          Id = id,
+          Title = string.IsNullOrWhiteSpace(window.Title) ? window.Type : window.Title,
+          Status = status,
+          Payload = payload,
+          FrameToken = frameToken
+        };
+      }
+    }
+  }
+
   public CreateWindowResult CreateOrUpsert(JsonObject body)
   {
     var id = GetOptionalString(body, "id") ?? $"win_{Guid.NewGuid():N}"[..16];
