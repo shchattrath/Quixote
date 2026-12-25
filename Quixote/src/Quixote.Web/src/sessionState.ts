@@ -138,3 +138,52 @@ export function applyWindowClosed(
     },
   };
 }
+
+export type TranscriptItem =
+  | { kind: "message"; message: SessionMessage }
+  | { kind: "activity"; id: string; items: SessionMessage[] };
+
+export function isActivityMessage(
+  message: SessionMessage,
+  nextMessage?: SessionMessage,
+): boolean {
+  if (message.role === "thought" || message.role === "tool") return true;
+  if (
+    message.role === "assistant" &&
+    /^Info:\s/i.test(message.text.trim()) &&
+    nextMessage !== undefined &&
+    (nextMessage.role === "tool" || nextMessage.role === "thought" || nextMessage.role === "window")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function groupTranscriptItems(messages: SessionMessage[]): TranscriptItem[] {
+  const result: TranscriptItem[] = [];
+  let currentActivity: SessionMessage[] = [];
+
+  const flush = () => {
+    if (currentActivity.length > 0) {
+      result.push({
+        kind: "activity",
+        id: `activity:${currentActivity[0].id}`,
+        items: currentActivity,
+      });
+      currentActivity = [];
+    }
+  };
+
+  for (let i = 0; i < messages.length; i += 1) {
+    const message = messages[i];
+    if (isActivityMessage(message, messages[i + 1])) {
+      currentActivity.push(message);
+    } else {
+      flush();
+      result.push({ kind: "message", message });
+    }
+  }
+
+  flush();
+  return result;
+}

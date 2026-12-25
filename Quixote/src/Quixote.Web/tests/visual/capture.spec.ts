@@ -94,6 +94,10 @@ test("starts a session, sends a prompt, and allows cancel while prompt is in fli
 
   await page.getByTestId("session-start").click();
   await expect(page.getByTestId("connection-status")).toHaveAttribute("data-state", "Ready");
+  const stack = page.getByTestId("activity-stack:activity:m1");
+  await expect(stack).toContainText("git status");
+  await expect(stack).toContainText("2 steps");
+  await stack.getByRole("button").click();
   await expect(page.getByTestId("message:thought:m1")).toBeVisible();
   await expect(page.getByTestId("message:tool:t1")).toContainText("git status");
   await expect(page.getByTestId("message:assistant:m3")).toContainText("Everything is clean.");

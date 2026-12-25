@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Moon, Play, RotateCw, Square, Sun, Terminal } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Moon, Play, RotateCw, Square, Sun } from "lucide-react";
+import { ActivityStack } from "./ActivityStack";
 import { api } from "./api";
 import { ChatWindowCard } from "./ChatWindowCard";
 import { MarkdownContent } from "./MarkdownContent";
@@ -12,6 +13,7 @@ import {
   applyWindowClosed,
   applyWindowCreated,
   applyWindowPatched,
+  groupTranscriptItems,
 } from "./sessionState";
 import type {
   ChatWindow,
@@ -244,6 +246,11 @@ export default function App() {
       }));
     });
 
+  const transcriptItems = useMemo(
+    () => groupTranscriptItems(session.messages),
+    [session.messages],
+  );
+
   const isRunning =
     session.state === "Ready" ||
     session.state === "Working" ||
@@ -366,9 +373,13 @@ export default function App() {
           </div>
         )}
 
-        {session.messages.map((message) => (
-          <MessageItem key={message.id} message={message} windows={session.windows} theme={theme} />
-        ))}
+        {transcriptItems.map((item) =>
+          item.kind === "activity" ? (
+            <ActivityStack key={item.id} id={item.id} items={item.items} />
+          ) : (
+            <MessageItem key={item.message.id} message={item.message} windows={session.windows} theme={theme} />
+          ),
+        )}
 
         {session.pendingPermissions.map((permission) => (
           <section
@@ -475,26 +486,6 @@ function MessageItem({
         <div className="bubble-text">{message.text}</div>
         <div className="bubble-time">You · {time}</div>
       </article>
-    );
-  }
-
-  if (message.role === "thought") {
-    return (
-      <details className="thought-card" data-testid={`message:thought:${message.id}`}>
-        <summary>Thinking</summary>
-        <div className="bubble-text">{message.text}</div>
-      </details>
-    );
-  }
-
-  if (message.role === "tool") {
-    return (
-      <div className="tool-card" data-testid={`message:tool:${message.toolCallId ?? message.id}`}>
-        <Terminal size={14} />
-        <span className="tool-title">{message.text}</span>
-        {message.toolKind && <span className="pill soft">{message.toolKind}</span>}
-        {message.toolStatus && <span className="pill soft">{message.toolStatus}</span>}
-      </div>
     );
   }
 
