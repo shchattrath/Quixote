@@ -50,6 +50,7 @@ set "WIN_FILE="
 set "WIN_HEIGHT="
 set "WIN_PLACEMENT="
 set "WIN_STATUS="
+set "WIN_BUMP="
 :html_loop
 if "%~1"=="" goto html_run
 if "%~1"=="--id" (set "WIN_ID=%~2" & shift & shift & goto html_loop)
@@ -58,21 +59,32 @@ if "%~1"=="--file" (set "WIN_FILE=%~2" & shift & shift & goto html_loop)
 if "%~1"=="--height" (set "WIN_HEIGHT=%~2" & shift & shift & goto html_loop)
 if "%~1"=="--placement" (set "WIN_PLACEMENT=%~2" & shift & shift & goto html_loop)
 if "%~1"=="--status" (set "WIN_STATUS=%~2" & shift & shift & goto html_loop)
+if "%~1"=="--bump" (set "WIN_BUMP=true" & shift & goto html_loop)
 if "%~1"=="--stdin" (set "WIN_FILE=-" & shift & goto html_loop)
 echo Unknown option for html: %~1 1>&2
 exit /b 2
 :html_run
 set "DATA_ARG=@-"
 if not "!WIN_FILE!"=="" if not "!WIN_FILE!"=="-" set "DATA_ARG=@!WIN_FILE!"
-curl --fail-with-body -sS -X POST -H "Authorization: Bearer %QUIXOTE_SESSION_TOKEN%" -H "Content-Type: text/html; charset=utf-8" -H "X-Quixote-Id: !WIN_ID!" -H "X-Quixote-Title: !WIN_TITLE!" -H "X-Quixote-Height: !WIN_HEIGHT!" -H "X-Quixote-Placement: !WIN_PLACEMENT!" -H "X-Quixote-Status: !WIN_STATUS!" --data-binary "!DATA_ARG!" "%BASE%"
+curl --fail-with-body -sS -X POST -H "Authorization: Bearer %QUIXOTE_SESSION_TOKEN%" -H "Content-Type: text/html; charset=utf-8" -H "X-Quixote-Id: !WIN_ID!" -H "X-Quixote-Title: !WIN_TITLE!" -H "X-Quixote-Height: !WIN_HEIGHT!" -H "X-Quixote-Placement: !WIN_PLACEMENT!" -H "X-Quixote-Status: !WIN_STATUS!" -H "X-Quixote-Bump: !WIN_BUMP!" --data-binary "!DATA_ARG!" "%BASE%"
 exit /b !errorlevel!
 
 :sub_data
-set "WIN_ID=%~2"
-if not "%~3"=="--json" (
+shift
+set "WIN_ID=%~1"
+shift
+set "WIN_JSON="
+set "WIN_BUMP="
+:data_loop
+if "%~1"=="" goto data_run
+if "%~1"=="--json" (set "WIN_JSON=%~2" & shift & shift & goto data_loop)
+if "%~1"=="--bump" (set "WIN_BUMP=true" & shift & goto data_loop)
+echo Unknown option for data: %~1 1>&2
+exit /b 2
+:data_run
+if "!WIN_JSON!"=="" (
   echo Provide JSON via --json '{"key":"value"}'. 1>&2
   exit /b 2
 )
-set "WIN_JSON=%~4"
-echo {"payload":{"data":!WIN_JSON!}}| curl --fail-with-body -sS -X PATCH -H "Authorization: Bearer %QUIXOTE_SESSION_TOKEN%" -H "Content-Type: application/json" --data-binary @- "%BASE%/!WIN_ID!"
+echo {"payload":{"data":!WIN_JSON!}}| curl --fail-with-body -sS -X PATCH -H "Authorization: Bearer %QUIXOTE_SESSION_TOKEN%" -H "Content-Type: application/json" -H "X-Quixote-Bump: !WIN_BUMP!" --data-binary @- "%BASE%/!WIN_ID!"
 exit /b !errorlevel!

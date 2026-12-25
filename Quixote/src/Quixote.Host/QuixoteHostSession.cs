@@ -18,8 +18,8 @@ public sealed class QuixoteHostSession : IAsyncDisposable
   public const string DefaultAgentFraming = """
     [Quixote UI Windows] You can render interactive HTML/CSS/JS windows directly in chat using `qx win`:
     1. Write a self-contained HTML file (inline CSS/JS; use CSS vars `--canvas`, `--surface`, `--ink`, `--muted`, `--sans`, `--mono`).
-    2. Render or update it: `qx win html --id <short-id> --title "<Title>" --file <path.html>` (optional: `--height <px>`).
-    3. Push live data without reloading HTML: `qx win data <short-id> --json '{"key":"value"}'` (consumed via `window.quixote.onData(fn)`).
+    2. Render or update it: `qx win html --id <short-id> --title "<Title>" --file <path.html>` (optional: `--height <px>`, `--bump` to move an updated window to the bottom).
+    3. Push live data without reloading HTML: `qx win data <short-id> --json '{"key":"value"}'` (optional: `--bump`; consumed via `window.quixote.onData(fn)`).
     4. Close when done: `qx win close <short-id>`.
     """;
   private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -155,7 +155,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     res.Headers["Access-Control-Allow-Origin"] = WebUiUrl;
     res.Headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS";
     res.Headers["Access-Control-Allow-Headers"] =
-      "Content-Type, Authorization, X-Quixote-Id, X-Quixote-Title, X-Quixote-Placement, X-Quixote-Height, X-Quixote-Status";
+      "Content-Type, Authorization, X-Quixote-Id, X-Quixote-Title, X-Quixote-Placement, X-Quixote-Height, X-Quixote-Status, X-Quixote-Bump";
 
     if (req.HttpMethod == "OPTIONS")
     {
@@ -423,6 +423,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
       if (req.HttpMethod == "POST")
       {
+        var bump = ParseOptionalBool(GetWindowMeta(req, "bump", "X-Quixote-Bump"), "bump");
         if (IsHtmlContentType(req.ContentType))
         {
           var html = await ReadBodyAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
@@ -441,13 +442,13 @@ public sealed class QuixoteHostSession : IAsyncDisposable
             height = parsedHeight;
           }
 
-          var htmlWindow = _thread.UpsertHtmlWindow(html, id, title, placement, height, status);
+          var htmlWindow = _thread.UpsertHtmlWindow(html, id, title, placement, height, status, bump);
           await WriteJsonAsync(res, 200, htmlWindow).ConfigureAwait(false);
           return;
         }
 
         var body = await ReadJsonObjectAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
-        var window = _thread.CreateOrUpsertWindow(body);
+        var window = _thread.CreateOrUpsertWindow(body, bump);
         await WriteJsonAsync(res, 200, window).ConfigureAwait(false);
         return;
       }
@@ -468,8 +469,9 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
         if (req.HttpMethod == "PATCH")
         {
+          var bump = ParseOptionalBool(GetWindowMeta(req, "bump", "X-Quixote-Bump"), "bump");
           var patch = await ReadJsonObjectAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
-          var updated = _thread.PatchWindow(id, patch);
+          var updated = _thread.PatchWindow(id, patch, bump);
           await WriteJsonAsync(res, 200, updated).ConfigureAwait(false);
           return;
         }
@@ -495,6 +497,21 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
     var mediaType = contentType.Split(';', 2)[0].Trim();
     return string.Equals(mediaType, "text/html", StringComparison.OrdinalIgnoreCase);
+  }
+
+  private static bool ParseOptionalBool(string? raw, string fieldName)
+  {
+    if (string.IsNullOrWhiteSpace(raw))
+    {
+      return false;
+    }
+
+    if (bool.TryParse(raw.Trim(), out var parsed))
+    {
+      return parsed;
+    }
+
+    throw new ArgumentException($"Window '{fieldName}' must be 'true' or 'false'.");
   }
 
   private static string? GetWindowMeta(HttpListenerRequest req, string queryKey, string headerName)
