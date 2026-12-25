@@ -76,6 +76,7 @@ export default function App() {
   const [sseDisconnected, setSseDisconnected] = useState(false);
   const [theme, setTheme] = useState<Theme>(readInitialTheme);
   const listRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const hadDisconnectRef = useRef(false);
   const sessionEpochRef = useRef(0);
@@ -192,12 +193,23 @@ export default function App() {
       ? (session.windows?.[lastMessage.windowId]?.version ?? 0)
       : 0;
 
+  const handleThreadScroll = () => {
+    const el = listRef.current;
+    if (!el) return;
+    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  };
+
   useEffect(() => {
     const el = listRef.current;
     if (!el) return;
-    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    if (nearBottom) el.scrollTop = el.scrollHeight;
-  }, [session.messages.length, lastMessageLength, lastWindowVersion, session.pendingPermissions.length]);
+    if (stickToBottomRef.current) el.scrollTop = el.scrollHeight;
+  }, [
+    session.messages.length,
+    lastMessageLength,
+    lastWindowVersion,
+    session.pendingPermissions.length,
+    session.state,
+  ]);
 
   useEffect(() => {
     const el = inputRef.current;
@@ -425,7 +437,12 @@ export default function App() {
         </div>
       )}
 
-      <main className="chat-thread" data-testid="message-list" ref={listRef}>
+      <main
+        className="chat-thread"
+        data-testid="message-list"
+        ref={listRef}
+        onScroll={handleThreadScroll}
+      >
         {session.messages.length === 0 && !showStandaloneThinking && (
           <div className="empty">
             {session.state === "Ready"
@@ -510,52 +527,55 @@ export default function App() {
       </main>
 
       <footer className="composer" data-testid="chat-composer">
-        <textarea
-          ref={inputRef}
-          className="input grow chat-composer-input"
-          data-testid="chat-input"
-          aria-label="Prompt"
-          rows={1}
-          value={draft}
-          disabled={!canCompose}
-          placeholder={
-            session.state === "Ready"
-              ? "Ask anything…"
-              : session.state === "Working" || session.state === "Stalled"
-                ? "Type to interrupt and send a new prompt…"
-                : session.state === "WaitingPermission"
-                  ? "Send a new prompt to cancel permission and interrupt…"
-                  : `Session is ${STATE_LABELS[session.state].toLowerCase()}…`
-          }
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey) {
-              event.preventDefault();
-              handleSend();
+        <div className="composer-card">
+          <textarea
+            ref={inputRef}
+            className="composer-input chat-composer-input"
+            data-testid="chat-input"
+            aria-label="Prompt"
+            rows={1}
+            value={draft}
+            disabled={!canCompose}
+            placeholder={
+              canCompose
+                ? "Ask anything…"
+                : `Session is ${STATE_LABELS[session.state].toLowerCase()}…`
             }
-          }}
-        />
-        {canCancel && (
-          <button
-            type="button"
-            className="btn danger"
-            data-testid="chat-cancel"
-            disabled={busy}
-            onClick={handleCancel}
-          >
-            Cancel
-          </button>
-        )}
-        <button
-          type="button"
-          className="btn primary"
-          data-testid="chat-send"
-          disabled={busy || !canCompose || !draft.trim()}
-          title={canCancel ? "Interrupt current turn and send" : "Send prompt"}
-          onClick={handleSend}
-        >
-          Send
-        </button>
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                handleSend();
+              }
+            }}
+          />
+          <div className="composer-bar">
+            <span className="composer-hint">Enter to send · Shift+Enter for newline</span>
+            <div className="composer-actions">
+              {canCancel && (
+                <button
+                  type="button"
+                  className="btn danger"
+                  data-testid="chat-cancel"
+                  disabled={busy}
+                  onClick={handleCancel}
+                >
+                  Cancel
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn primary"
+                data-testid="chat-send"
+                disabled={busy || !canCompose || !draft.trim()}
+                title={canCancel ? "Interrupt current turn and send" : "Send prompt"}
+                onClick={handleSend}
+              >
+                Send
+              </button>
+            </div>
+          </div>
+        </div>
       </footer>
     </div>
   );
@@ -575,8 +595,8 @@ function MessageItem({
   if (message.role === "user") {
     return (
       <article className="bubble user" data-testid={`message:user:${message.id}`}>
-        <div className="bubble-text">{message.text}</div>
         <div className="bubble-time">You · {time}</div>
+        <div className="bubble-text">{message.text}</div>
       </article>
     );
   }

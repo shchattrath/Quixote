@@ -42,6 +42,7 @@ Use one primary category (or `[A/B]` only when a change is tightly coupled acros
 If its a UI change, a series of screenshots.
 If it involves agent responses, UX animations, or anything that is only demonstratable through video, a video RECORDING with a mock agent output.
 It is NOT okay to create a PR without proof. Its important for human review, although merging without a human in the loop is not strictly blocked unless gates explicitly made to block HITL changes fail.
+Commit proof screenshots to the feature branch (e.g. `docs/pr-proofs/<pr-slug>/`) and embed them inline in `# Proving` so GitHub previews them during review, then always remove those committed proof files just before merging.
 
 
 # Testing

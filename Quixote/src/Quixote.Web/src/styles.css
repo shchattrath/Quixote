@@ -550,16 +550,16 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 18px;
-  padding: 30px max(28px, calc((100% - 820px) / 2)) 32px;
+  gap: 14px;
+  padding: 26px max(18px, calc((100% - 720px) / 2)) 24px;
   overflow-y: auto;
 }
 
-.chat-message { width: min(760px, 92%); }
-
 .bubble {
   display: flex;
-  max-width: min(760px, 92%);
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   gap: 12px;
   animation: message-enter var(--dur-base) var(--ease-out) both;
 }
@@ -570,34 +570,36 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
 }
 
 .bubble.user {
-  width: fit-content;
-  max-width: min(560px, 78%);
-  align-self: flex-end;
+  align-self: stretch;
   flex-direction: column;
   gap: 4px;
-  padding: 10px 14px 8px;
-  border: 1px solid color-mix(in srgb, var(--nav-active-alt) 70%, var(--line));
-  border-radius: 18px 18px 5px 18px;
+  padding: 12px 16px;
+  border: 1px solid var(--message-line);
+  border-radius: 12px;
   color: var(--ink);
-  background: var(--user-bubble);
-  font-size: 14px;
-  line-height: 1.45;
+  background: var(--surface);
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+
+.bubble.user:not(:first-child) {
+  margin-top: 12px;
 }
 
 .bubble.agent {
-  align-self: flex-start;
-  padding: 15px 18px 14px;
-  border: 1px solid var(--message-line);
-  border-radius: 13px;
-  background: var(--surface);
-  box-shadow: var(--bubble-shadow);
+  align-self: stretch;
+  padding: 2px 2px 6px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .bubble.agent .bubble-text {
   color: var(--ink-soft);
   font-family: var(--serif);
   font-size: 16px;
-  line-height: 1.58;
+  line-height: 1.62;
 }
 
 .bubble-main { min-width: 0; flex: 1; }
@@ -622,16 +624,18 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
 }
 
 .bubble-time {
-  margin-top: 7px;
-  color: var(--faint);
+  margin-top: 8px;
+  color: var(--muted);
   font-family: var(--sans);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.2;
 }
 
 .bubble.user .bubble-time {
   margin-top: 0;
-  text-align: right;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .typing-indicator {
@@ -672,9 +676,10 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
 .perm-card {
   display: flex;
   flex-shrink: 0;
-  width: min(760px, 92%);
+  width: 100%;
+  min-width: 0;
   flex-direction: column;
-  align-self: flex-start;
+  align-self: stretch;
   gap: 8px;
   padding: 13px 15px;
   border: 1px solid var(--warning-line);
@@ -706,26 +711,78 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
 
 .composer {
   display: flex;
-  align-items: flex-end;
-  gap: 10px;
-  padding: 16px max(26px, calc((100% - 820px) / 2)) 20px;
-  border-top: 1px solid var(--line);
-  background: color-mix(in srgb, var(--canvas) 92%, transparent);
+  padding: 0 max(18px, calc((100% - 720px) / 2)) 18px;
+  background: transparent;
 }
 
-.composer textarea {
-  height: 40px;
+.composer-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  padding: 11px 13px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--surface-strong);
+  box-shadow: var(--card-shadow);
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.composer-card:focus-within {
+  border-color: var(--sage);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--sage) 24%, transparent), var(--card-shadow);
+}
+
+.composer-input {
+  width: 100%;
   min-height: 40px;
   max-height: 160px;
-  padding: 9px 14px;
+  padding: 2px 0;
+  border: 0;
   overflow-y: auto;
+  background: transparent;
+  color: var(--ink);
   resize: none;
-  border-radius: 18px;
-  background: var(--surface-strong);
-  line-height: 1.45;
+  outline: none;
+  line-height: 1.5;
 }
 
-.composer .btn { min-width: 58px; height: 40px; border-radius: 999px; }
+.composer-input::placeholder {
+  color: var(--muted);
+}
+
+.composer-input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.composer-hint {
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.composer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+@media (max-width: 520px) {
+  .composer-hint { display: none; }
+}
 
 .btn {
   height: 34px;
@@ -1409,9 +1466,6 @@ select.input { width: auto; cursor: pointer; }
   .agent-list-item .pill.status { grid-column: 1 / -1; margin-left: 48px; }
   .agent-metadata { grid-template-columns: 1fr; }
   .editor { padding-inline: 24px; }
-  .chat-thread { padding-inline: 24px; }
-  .bubble.agent { padding-inline: 15px; }
-  .composer { padding-inline: 20px; }
   .mcp-topbar { align-items: stretch; flex-direction: column; gap: 12px; }
   .mcp-toolbar { width: 100%; flex-wrap: nowrap; }
   .mcp-toolbar .marketplace-search { min-width: 0; flex: 1; }
@@ -1455,8 +1509,7 @@ select.input { width: auto; cursor: pointer; }
   .agent-actions, .agents-heading { align-items: stretch; flex-direction: column; }
   .agent-profile-card, .lead-framing-card { padding: 18px; }
   .lifecycle-grid { grid-template-columns: 1fr; }
-  .topbar, .composer { padding-inline: 18px; }
-  .chat-thread { padding-inline: 20px; }
+  .topbar { padding-inline: 18px; }
   .cards, .mcp-list, .marketplace-grid { padding: 18px; }
   .mcp-topbar { align-items: stretch; flex-direction: column; }
   .mcp-toolbar { width: 100%; }
@@ -1627,9 +1680,10 @@ select.input { width: auto; cursor: pointer; }
 }
 
 .activity-stack {
-  align-self: flex-start;
+  align-self: stretch;
   flex-shrink: 0;
-  width: min(760px, 92%);
+  width: 100%;
+  min-width: 0;
   border: 1px solid var(--line);
   border-radius: 9px;
   background: var(--surface);
@@ -1793,7 +1847,7 @@ select.input { width: auto; cursor: pointer; }
   color: var(--ink-soft);
   font-family: var(--serif);
   font-size: 16px;
-  line-height: 1.58;
+  line-height: 1.62;
   overflow-wrap: anywhere;
 }
 
@@ -1958,9 +2012,10 @@ select.input { width: auto; cursor: pointer; }
 
 /* Extendable ChatWindow Card */
 .chat-window {
-  align-self: flex-start;
+  align-self: stretch;
   flex-shrink: 0;
-  width: min(760px, 94%);
+  width: 100%;
+  min-width: 0;
   border: 1px solid var(--code-border);
   border-radius: 12px;
   background: var(--code-bg);
