@@ -1,7 +1,8 @@
 import path from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Route } from "@playwright/test";
 
 const PROOF_DIR = process.env.QUIXOTE_PROOF_DIR || "";
+if (PROOF_DIR) test.use({ video: "on" });
 const HUGE_HEREDOC = `cat << 'EOF' > /tmp/castle.html\n${"<div>castle-wall-segment-0123456789</div>\n".repeat(260)}EOF`;
 
 test("10 KB permission command stays compact & scrollable with crisp 1-line banner", async ({
@@ -297,147 +298,109 @@ test("Composer stays enabled and interrupts via POST /api/session/prompt while W
   await expect(sendBtn).toBeDisabled();
 });
 
-test("late GET /api/session from cancelled turn A does not erase turn B or its permission card", async ({
-  page,
-}) => {
-  let holdNextSession = false;
-  let heldSessionRequested = false;
-  let releaseStaleSession!: () => void;
-  const staleSessionReleased = new Promise<void>((resolve) => {
-    releaseStaleSession = resolve;
-  });
-  let answeredPermission: { requestId: string; optionId: string | null } | null = null;
-
+test("restore a pending permission and interrupt without losing the replacement turn", async ({ page }) => {
+  // Drive the real event handlers while controlling delivery independently of HTTP.
   await page.addInitScript(() => {
-    const listeners: Record<string, Array<(e: MessageEvent) => void>> = {};
-    class FakeEventSource {
-      onopen: (() => void) | null = null;
-      onerror: (() => void) | null = null;
+    class SessionEvents extends EventTarget {
       constructor() {
-        (window as unknown as { __emitSse: (type: string, data: unknown) => void }).__emitSse = (
-          type,
-          data,
-        ) => {
-          for (const fn of listeners[type] ?? []) {
-            fn({ data: JSON.stringify(data) } as MessageEvent);
-          }
-        };
-        setTimeout(() => this.onopen?.(), 0);
+        super();
+        Object.assign(window, { sessionEvents: this });
+        queueMicrotask(() => this.dispatchEvent(new Event("open")));
       }
-      addEventListener(type: string, fn: (e: MessageEvent) => void) {
-        listeners[type] = listeners[type] ?? [];
-        listeners[type].push(fn);
+      set onopen(handler: EventListener) {
+        this.addEventListener("open", handler);
       }
       close() {}
     }
-    (window as unknown as { EventSource: typeof FakeEventSource }).EventSource = FakeEventSource;
+    Object.assign(window, { EventSource: SessionEvents });
   });
+  const emit = (type: string, data: object) =>
+    page.evaluate(({ type, data }) => {
+      const { sessionEvents } = window as Window & { sessionEvents: EventTarget };
+      sessionEvents.dispatchEvent(new MessageEvent(type, { data: JSON.stringify(data) }));
+    }, { type, data });
 
-  await page.route("**/api/health", (route) =>
-    route.fulfill({
-      contentType: "application/json",
-      body: JSON.stringify({
-        status: "ok",
-        providers: [{ id: "copilot", displayName: "Copilot" }],
-      }),
-    }),
-  );
-
+  const timestamp = new Date().toISOString();
+  const first = { id: "u1", role: "user", text: "Edit the plan", timestamp };
+  const draft = { id: "a1", role: "assistant", text: "Checking the plan.", timestamp };
+  const second = { id: "u2", role: "user", text: "Just read it instead", timestamp };
+  const answer = { id: "a2", role: "assistant", text: "The deadline is Friday.", timestamp };
+  const ready = { sessionId: "s", state: "Ready", messages: [first, draft], pendingPermissions: [] };
+  const options = [{ optionId: "once", name: "Allow once", kind: "allow_once" }];
+  await page.route("**/api/health", (route) => route.fulfill({ json: { providers: [] } }));
+  const initial = Promise.withResolvers<void>();
   await page.route("**/api/session", async (route) => {
-    if (!holdNextSession) {
-      await route.fulfill({
-        contentType: "application/json",
-        body: JSON.stringify({
-          state: "Working",
-          reason: null,
-          providerId: "copilot",
-          cwd: ".",
-          sessionId: "sess-race",
-          messages: [
-            { id: "u-a", role: "user", text: "Turn A", timestamp: "2026-12-25T11:47:00.000Z" },
-          ],
-          pendingPermissions: [],
-        }),
-      });
-      return;
-    }
-    // Hold the stale GET /api/session triggered by A's turn_completed
-    heldSessionRequested = true;
-    await staleSessionReleased;
+    await initial.promise;
     await route.fulfill({
-      contentType: "application/json",
-      body: JSON.stringify({
-        state: "Ready",
-        reason: null,
-        providerId: "copilot",
-        cwd: ".",
-        sessionId: "sess-race",
-        messages: [
-          { id: "u-a", role: "user", text: "Turn A", timestamp: "2026-12-25T11:47:00.000Z" },
-        ],
-        pendingPermissions: [],
-      }),
+      json: {
+        ...ready,
+        state: "WaitingPermission",
+        pendingPermissions: [{ requestId: "edit", title: "Edit plan.txt", options }],
+      },
     });
   });
+  const prompt = Promise.withResolvers<Route>();
+  await page.route("**/api/session/prompt", (route) => prompt.resolve(route));
+  await page.route("**/api/session/permissions/*", (route) => route.fulfill({ json: { resolved: true } }));
 
-  await page.route("**/api/session/prompt", (route) =>
-    route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: true }) }),
-  );
-
-  await page.route("**/api/session/permissions/*", async (route) => {
-    const requestId = route.request().url().split("/").pop() ?? "";
-    const body = route.request().postDataJSON() as { optionId: string | null };
-    answeredPermission = { requestId, optionId: body.optionId };
-    await route.fulfill({ contentType: "application/json", body: JSON.stringify({ resolved: true }) });
-  });
-
+  // The host sends state immediately on connection, before the full snapshot can arrive.
+  const opening = page.waitForRequest("**/api/session");
   await page.goto("/");
-  await expect(page.getByTestId("connection-status")).toHaveAttribute("data-state", "Working");
-
-  // Send B while A is working
-  await page.getByTestId("chat-input").fill("Turn B");
+  await opening;
+  const status = page.getByTestId("connection-status");
+  await emit("state", { state: "Working" });
+  await emit("text_chunk", { messageId: draft.id, text: draft.text });
+  await emit("state", { state: "WaitingPermission" });
+  await expect(status).toHaveAttribute("data-state", "WaitingPermission");
+  initial.resolve();
+  await expect(page.getByText(first.text)).toBeVisible();
+  await expect(page.getByText(draft.text)).toHaveCount(1);
+  await expect(page.getByText("Edit plan.txt")).toBeVisible();
+  if (PROOF_DIR) await page.screenshot({ path: path.join(PROOF_DIR, "interrupt-1-edit.png") });
+  await page.getByTestId("chat-input").fill(second.text);
   await page.getByTestId("chat-send").click();
-  await expect(page.getByTestId("message-list")).toContainText("Turn B");
+  const replacement = await prompt.promise;
+  expect(replacement.request().postDataJSON()).toEqual({ text: second.text });
 
-  // Emit turn_completed for A (starts held GET /api/session), then Working + permission_requested for B
-  holdNextSession = true;
-  await page.evaluate(() => {
-    const emit = (window as unknown as { __emitSse: (t: string, d: unknown) => void }).__emitSse;
-    emit("turn_completed", { stopReason: "cancelled" });
-  });
-  await expect.poll(() => heldSessionRequested).toBe(true);
+  // Release the cancelled edit’s snapshot only after the read permission appears.
+  const stale = Promise.withResolvers<Route>();
+  await page.route("**/api/session", (route) => stale.resolve(route), { times: 1 });
+  await emit("permission_resolved", { requestId: "edit", optionId: null });
+  await emit("state", { state: "Ready" });
+  await emit("turn_completed", { stopReason: "cancelled" });
+  const refresh = await stale.promise;
+  await emit("state", { state: "Working" });
+  await emit("permission_requested", { requestId: "read", title: "Read plan.txt", options });
+  await expect(page.getByText("Read plan.txt")).toBeVisible();
+  await refresh.fulfill({ json: ready });
+  const response = await refresh.request().response();
+  await response!.finished();
 
-  await page.evaluate(() => {
-    const emit = (window as unknown as { __emitSse: (t: string, d: unknown) => void }).__emitSse;
-    emit("state", { state: "Working", reason: null });
-    emit("permission_requested", {
-      requestId: "perm-b",
-      title: "Allow Turn B command",
-      detail: "echo turn-b",
-      options: [{ optionId: "allow_once", name: "Allow once", kind: "allow_once" }],
-    });
-  });
+  await expect(status).toHaveAttribute("data-state", "WaitingPermission");
+  await expect(page.getByText(second.text)).toBeVisible();
+  await expect(page.getByText("Edit plan.txt")).toHaveCount(0);
+  if (PROOF_DIR) await page.screenshot({ path: path.join(PROOF_DIR, "interrupt-2-read.png") });
+  const decision = page.waitForRequest("**/api/session/permissions/*");
+  await page.getByRole("button", { name: "Allow once" }).click();
+  const request = await decision;
+  expect(request.method()).toBe("POST");
+  expect(new URL(request.url()).pathname).toBe("/api/session/permissions/read");
+  expect(request.postDataJSON()).toEqual({ optionId: "once" });
+  await expect(page.getByText("Read plan.txt")).toHaveCount(0);
 
-  const permCard = page.getByTestId("permission-card:perm-b");
-  await expect(permCard).toBeVisible();
-
-  // Release A's stale Ready snapshot — must NOT wipe Turn B or perm-b
-  releaseStaleSession();
-  await page.waitForTimeout(100);
-
-  await expect(page.getByTestId("message-list")).toContainText("Turn B");
-  await expect(permCard).toBeVisible();
-  await expect(page.getByTestId("connection-status")).toHaveAttribute(
-    "data-state",
-    "WaitingPermission",
-  );
-
-  // User can still answer B's permission
-  await page.getByTestId("permission-option:perm-b:allow_once").click();
-  await expect.poll(() => answeredPermission).toEqual({
-    requestId: "perm-b",
-    optionId: "allow_once",
-  });
+  await page.route("**/api/session", (route) =>
+    route.fulfill({ json: { ...ready, messages: [first, draft, second, answer] } }));
+  await emit("state", { state: "Working" });
+  await emit("text_chunk", { messageId: answer.id, text: "The deadline" });
+  await expect(page.getByTestId("message:assistant:a2")).toContainText("The deadline");
+  await emit("state", { state: "Ready" });
+  await emit("turn_completed", { stopReason: "end_turn" });
+  await replacement.fulfill({ json: { stopReason: "end_turn" } });
+  await expect(page.getByTestId("message:assistant:a2")).toContainText(answer.text);
+  await expect(status).toHaveAttribute("data-state", "Ready");
+  await expect(page.getByRole("article")).toHaveCount(4);
+  await expect(page.getByRole("article")).toContainText([first.text, draft.text, second.text, answer.text]);
+  if (PROOF_DIR) await page.screenshot({ path: path.join(PROOF_DIR, "interrupt-3-reply.png") });
 });
 
 test("expanded Activity Stack shows full multi-line plan steps and marks interrupted prior tools", async ({
