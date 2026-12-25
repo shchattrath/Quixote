@@ -1584,6 +1584,7 @@ select.input { width: auto; cursor: pointer; }
 
 .thought-card {
   align-self: flex-start;
+  flex-shrink: 0;
   max-width: min(760px, 92%);
   padding: 8px 12px;
   border: 1px solid var(--line);
@@ -1603,6 +1604,7 @@ select.input { width: auto; cursor: pointer; }
   align-items: center;
   gap: 8px;
   align-self: flex-start;
+  flex-shrink: 0;
   max-width: min(760px, 92%);
   padding: 6px 10px;
   border: 1px solid var(--line);
@@ -1835,6 +1837,7 @@ select.input { width: auto; cursor: pointer; }
 /* Extendable ChatWindow Card */
 .chat-window {
   align-self: flex-start;
+  flex-shrink: 0;
   width: min(760px, 94%);
   border: 1px solid var(--code-border);
   border-radius: 12px;
@@ -1922,4 +1925,96 @@ select.input { width: auto; cursor: pointer; }
 .window-json {
   margin: 0;
   font-size: 12px;
+}
+
+.chat-window-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+}
+
+.chat-window-action-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--code-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.chat-window-action-btn:hover,
+.chat-window-action-btn:focus-visible,
+.chat-window-action-btn[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.chat-window-error-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--danger-line);
+  background: var(--danger-soft);
+}
+
+.chat-window-error-bar .window-error-msg {
+  padding: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.chat-window-error-bar .code-copy-btn {
+  flex-shrink: 0;
+}
+
+.chat-window-source {
+  margin-bottom: 10px;
+}
+
+.html-window-frame {
+  display: block;
+  width: 100%;
+  min-height: 120px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--code-bg);
+}
+
+.html-window-frame.is-fullscreen {
+  height: 100%;
+  min-height: 0;
+  border-radius: 0;
+}
+
+.chat-window-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 99;
+  background: rgba(18, 15, 13, 0.56);
+}
+
+.chat-window.is-fullscreen {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  width: min(1120px, 94vw);
+  height: min(820px, 88vh);
+  box-shadow: var(--shadow);
+}
+
+.chat-window-body.is-fullscreen {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
 }

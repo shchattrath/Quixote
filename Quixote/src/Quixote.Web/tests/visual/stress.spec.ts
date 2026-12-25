@@ -207,7 +207,13 @@ test("stress 2: ChatWindow SSE bursts, out-of-order versions, broken->valid Merm
     "",
   ].join("\n");
 
+  let resolveSession!: () => void;
+  const sessionServed = new Promise<void>((resolve) => {
+    resolveSession = resolve;
+  });
+
   await page.route("**/api/events", async (route) => {
+    await sessionServed;
     await route.fulfill({
       status: 200,
       headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" },
@@ -230,6 +236,7 @@ test("stress 2: ChatWindow SSE bursts, out-of-order versions, broken->valid Merm
         pendingPermissions: [],
       }),
     });
+    resolveSession();
   });
 
   await page.goto("/");
@@ -242,7 +249,7 @@ test("stress 2: ChatWindow SSE bursts, out-of-order versions, broken->valid Merm
   await expect(page.getByTestId("chat-window:win-mmd-empty")).not.toContainText("Rendering diagram");
 
   // 3. Mermaid XSS must not execute
-  await expect(page.getByTestId("chat-window:win-mmd-xss").locator("svg")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByTestId("chat-window:win-mmd-xss").locator(".mermaid-stage svg")).toBeVisible({ timeout: 10000 });
   const mmdXss = await page.evaluate(() => (window as unknown as { __mmdXss?: number }).__mmdXss);
   expect(mmdXss).toBeUndefined();
 

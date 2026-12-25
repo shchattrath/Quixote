@@ -1,13 +1,22 @@
 import { useEffect, useId, useRef, useState, type ComponentType } from "react";
 import DOMPurify from "dompurify";
 import { CodeBlock } from "./CodeBlock";
+import { HtmlWindowRenderer } from "./HtmlWindowRenderer";
 import type { ChatWindow } from "./types";
 
 export type UiTheme = "light" | "dark";
 
+export interface WindowRuntimeError {
+  message: string;
+  stack?: string;
+}
+
 export interface WindowRendererProps<TPayload = Record<string, unknown>> {
   window: ChatWindow & { payload: TPayload };
   theme: UiTheme;
+  isFullscreen?: boolean;
+  onRuntimeError?: (error: WindowRuntimeError | null) => void;
+  onEscape?: () => void;
 }
 
 const MERMAID_THEMES: Record<UiTheme, Record<string, string>> = {
@@ -177,8 +186,16 @@ export function JsonFallbackRenderer({ window: win }: WindowRendererProps) {
 export const WINDOW_RENDERERS: Record<string, ComponentType<WindowRendererProps>> = {
   mermaid: MermaidRenderer,
   code_preview: CodePreviewRenderer,
+  html: HtmlWindowRenderer,
 };
 
 export function resolveWindowRenderer(type: string): ComponentType<WindowRendererProps> {
   return WINDOW_RENDERERS[type] ?? JsonFallbackRenderer;
+}
+
+export function getWindowSource(win: ChatWindow): { code: string; language: string } | null {
+  if (win.type === "html" && typeof win.payload?.html === "string") {
+    return { code: win.payload.html, language: "html" };
+  }
+  return null;
 }

@@ -294,8 +294,59 @@ function terminateOwnedProcess(child, force) {
   }
 }
 
+const MAIN_FRAME_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "font-src 'self'",
+  "img-src 'self' data: blob:",
+  "connect-src 'self'",
+  "frame-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+
+const SANDBOX_SUBFRAME_CSP = [
+  "default-src 'none'",
+  "script-src 'unsafe-inline'",
+  "style-src 'unsafe-inline'",
+  "img-src data: blob:",
+  "font-src data:",
+  "connect-src 'none'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'self'",
+].join("; ");
+
+function buildCspForRequest(url, allowedOrigin, resourceType) {
+  if (!allowedOrigin || typeof url !== "string") {
+    return null;
+  }
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.origin !== allowedOrigin) {
+    return null;
+  }
+  if (resourceType === "mainFrame") {
+    return MAIN_FRAME_CSP;
+  }
+  if (resourceType === "subFrame") {
+    if (/^\/api\/windows\/[^/]+\/frame$/.test(parsed.pathname)) {
+      return SANDBOX_SUBFRAME_CSP;
+    }
+    return MAIN_FRAME_CSP;
+  }
+  return null;
+}
+
 module.exports = {
   RunnerSupervisor,
+  buildCspForRequest,
   buildRuntimeEnvironment,
   isAllowedExternalUrl,
   resolveRuntimePaths,
