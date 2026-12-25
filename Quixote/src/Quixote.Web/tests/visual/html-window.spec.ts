@@ -169,7 +169,9 @@ test("type: html window supports live qx:data patch without reload, theme sync, 
   await expect(frame.locator("#count")).toHaveText("1");
 
   // Toggle dark mode: theme syncs live without reload
-  await page.getByRole("button", { name: /Switch to dark mode/i }).click();
+  await page.getByTestId("settings-button").click();
+  await page.getByTestId("theme-toggle").click();
+  await page.keyboard.press("Escape");
   await expect(frame.locator("#theme-badge")).toHaveText("dark");
   await expect(frame.locator("#count")).toHaveText("1");
 
