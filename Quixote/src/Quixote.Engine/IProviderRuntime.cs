@@ -8,6 +8,7 @@ public interface IProviderRuntime : IAsyncDisposable
   string? Cwd { get; }
   IReadOnlyList<ModelOption> AvailableModels { get; }
   string? CurrentModelId { get; }
+  bool SessionResumed => false;
 
   event Action<RuntimeConnectionState, string?>? OnStateChanged;
   event Action<string>? OnTextChunk;

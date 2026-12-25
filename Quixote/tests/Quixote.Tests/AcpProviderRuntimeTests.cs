@@ -619,6 +619,189 @@ public sealed class AcpProviderRuntimeTests
     Assert.Equal("gemini-2.5-flash", runtime.CurrentModelId);
   }
 
+  [Fact]
+  public async Task StartAsync_WithResumeSessionId_CallsSessionLoad_SuppressesReplay_AndSetsSessionResumed()
+  {
+    string? loadedSessionId = null;
+    var observedText = new List<string>();
+    var observedTools = new List<ToolUpdate>();
+
+    var fake = new FakeAcpTransport((msg, reply) =>
+    {
+      var id = msg["id"]?.GetValue<long>();
+      var method = msg["method"]?.GetValue<string>();
+      switch (method)
+      {
+        case "initialize":
+          reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["protocolVersion"] = 1 } });
+          break;
+        case "session/load":
+          loadedSessionId = msg["params"]?["sessionId"]?.GetValue<string>();
+          // Emit historical replay updates during session/load that must be suppressed
+          reply(new JsonObject
+          {
+            ["jsonrpc"] = "2.0",
+            ["method"] = "session/update",
+            ["params"] = new JsonObject
+            {
+              ["sessionId"] = loadedSessionId,
+              ["update"] = new JsonObject
+              {
+                ["sessionUpdate"] = "agent_message_chunk",
+                ["content"] = new JsonObject { ["type"] = "text", ["text"] = "Replayed old answer" }
+              }
+            }
+          });
+          reply(new JsonObject
+          {
+            ["jsonrpc"] = "2.0",
+            ["method"] = "session/update",
+            ["params"] = new JsonObject
+            {
+              ["sessionId"] = loadedSessionId,
+              ["update"] = new JsonObject
+              {
+                ["sessionUpdate"] = "tool_call",
+                ["toolCallId"] = "old-tc",
+                ["title"] = "Old tool",
+                ["status"] = "completed"
+              }
+            }
+          });
+          // Omit sessionId in result (returning models only) to verify fallback to requested sessionId
+          reply(new JsonObject
+          {
+            ["jsonrpc"] = "2.0",
+            ["id"] = id,
+            ["result"] = new JsonObject
+            {
+              ["models"] = new JsonObject
+              {
+                ["currentModelId"] = "claude-sonnet-5.5",
+                ["availableModels"] = new JsonArray
+                {
+                  new JsonObject { ["modelId"] = "claude-sonnet-5.5", ["name"] = "Claude Sonnet 5.5" }
+                }
+              }
+            }
+          });
+          break;
+        case "session/prompt":
+          reply(new JsonObject
+          {
+            ["jsonrpc"] = "2.0",
+            ["method"] = "session/update",
+            ["params"] = new JsonObject
+            {
+              ["sessionId"] = loadedSessionId,
+              ["update"] = new JsonObject
+              {
+                ["sessionUpdate"] = "agent_message_chunk",
+                ["content"] = new JsonObject { ["type"] = "text", ["text"] = "Live reply" }
+              }
+            }
+          });
+          reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["stopReason"] = "end_turn" } });
+          break;
+      }
+      return Task.CompletedTask;
+    });
+
+    await using var runtime = new AcpProviderRuntime(new SingleTransportFactory(fake));
+    runtime.OnTextChunk += text => observedText.Add(text);
+    runtime.OnToolUpdate += tool => observedTools.Add(tool);
+
+    var resolvedId = await runtime.StartAsync(
+      Path.GetTempPath(),
+      null,
+      new RuntimeStartOptions("copilot", ResumeSessionId: "sess-old-42"));
+
+    Assert.Equal("sess-old-42", loadedSessionId);
+    Assert.Equal("sess-old-42", resolvedId);
+    Assert.True(runtime.SessionResumed);
+    Assert.Equal("claude-sonnet-5.5", runtime.CurrentModelId);
+    Assert.Empty(observedText);
+    Assert.Empty(observedTools);
+
+    var turn = await runtime.SendPromptAsync([new PromptBlock("text", "Continue")]);
+    Assert.Equal("end_turn", turn.StopReason);
+    Assert.Equal(["Live reply"], observedText);
+
+    await runtime.StopAsync();
+    Assert.False(runtime.SessionResumed);
+  }
+
+  [Fact]
+  public async Task StartAsync_WhenSessionLoadUnsupportedOrAuthRequired_HandlesFallbackAndAuthProperly()
+  {
+    var fakeFallback = new FakeAcpTransport((msg, reply) =>
+    {
+      var id = msg["id"]?.GetValue<long>();
+      var method = msg["method"]?.GetValue<string>();
+      switch (method)
+      {
+        case "initialize":
+          reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["protocolVersion"] = 1 } });
+          break;
+        case "session/load":
+          reply(new JsonObject
+          {
+            ["jsonrpc"] = "2.0",
+            ["id"] = id,
+            ["error"] = new JsonObject { ["code"] = -32601, ["message"] = "Method not found" }
+          });
+          break;
+        case "session/new":
+          reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["sessionId"] = "sess-fresh-1" } });
+          break;
+      }
+      return Task.CompletedTask;
+    });
+
+    await using var runtime1 = new AcpProviderRuntime(new SingleTransportFactory(fakeFallback));
+    var sid = await runtime1.StartAsync(
+      Path.GetTempPath(),
+      null,
+      new RuntimeStartOptions("copilot", ResumeSessionId: "sess-expired"));
+
+    Assert.Equal("sess-fresh-1", sid);
+    Assert.Equal(RuntimeConnectionState.Ready, runtime1.State);
+    Assert.False(runtime1.SessionResumed);
+
+    // -32000 AuthRequired must NOT fall back to session/new
+    var newCalled = false;
+    var fakeAuth = new FakeAcpTransport((msg, reply) =>
+    {
+      var id = msg["id"]?.GetValue<long>();
+      var method = msg["method"]?.GetValue<string>();
+      if (method == "initialize")
+      {
+        reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["protocolVersion"] = 1 } });
+      }
+      else if (method == "session/load")
+      {
+        reply(new JsonObject
+        {
+          ["jsonrpc"] = "2.0",
+          ["id"] = id,
+          ["error"] = new JsonObject { ["code"] = -32000, ["message"] = "Auth required" }
+        });
+      }
+      else if (method == "session/new")
+      {
+        newCalled = true;
+      }
+      return Task.CompletedTask;
+    });
+
+    await using var runtime2 = new AcpProviderRuntime(new SingleTransportFactory(fakeAuth));
+    await Assert.ThrowsAsync<InvalidOperationException>(() =>
+      runtime2.StartAsync(Path.GetTempPath(), null, new RuntimeStartOptions("copilot", ResumeSessionId: "sess-auth")));
+    Assert.Equal(RuntimeConnectionState.AuthRequired, runtime2.State);
+    Assert.False(runtime2.SessionResumed);
+    Assert.False(newCalled);
+  }
+
   private sealed class SingleTransportFactory(IAcpTransport transport) : IAcpTransportFactory
   {
     public IAcpTransport Create(ProviderDescriptor provider, string cwd, RuntimeStartOptions options) => transport;
