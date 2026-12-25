@@ -54,6 +54,7 @@ public sealed class AgentThreadService : IAsyncDisposable
   private int _activePlanIndex = -1;
   private string? _lastReason;
   private bool _framingSent;
+  private bool _allowAllForSession;
 
   public AgentThreadService(IProviderRuntime runtime, string? sessionFraming = null)
   {
@@ -100,6 +101,7 @@ public sealed class AgentThreadService : IAsyncDisposable
       ResetStreams();
       _lastReason = null;
       _framingSent = false;
+      _allowAllForSession = false;
     }
 
     await _runtime.StartAsync(cwd, mcpServers, options, ct).ConfigureAwait(false);
@@ -191,14 +193,78 @@ public sealed class AgentThreadService : IAsyncDisposable
     }
   }
 
-  public Task RespondPermissionAsync(string requestId, string? optionId, CancellationToken ct = default)
+  public Task RespondPermissionAsync(string requestId, string? optionId, CancellationToken ct = default) =>
+    RespondPermissionAsync(requestId, optionId, allowAllForSession: false, ct);
+
+  public async Task RespondPermissionAsync(
+    string requestId,
+    string? optionId,
+    bool allowAllForSession,
+    CancellationToken ct = default)
   {
+    List<(string Id, string OptionId)> extraApprovals = [];
+    string? resolvedOptionId = optionId;
+
     lock (_gate)
     {
+      if (allowAllForSession)
+      {
+        _allowAllForSession = true;
+        if (resolvedOptionId is null && _pendingPermissions.TryGetValue(requestId, out var current))
+        {
+          resolvedOptionId = TryPickAllowOnceOptionId(current.Options);
+        }
+      }
+
       _pendingPermissions.Remove(requestId);
+
+      if (allowAllForSession && _pendingPermissions.Count > 0)
+      {
+        foreach (var (otherId, otherReq) in _pendingPermissions.ToArray())
+        {
+          var autoId = TryPickAllowOnceOptionId(otherReq.Options);
+          if (autoId is not null)
+          {
+            _pendingPermissions.Remove(otherId);
+            extraApprovals.Add((otherId, autoId));
+          }
+        }
+      }
     }
-    Broadcast("permission_resolved", new { requestId, optionId });
-    return _runtime.RespondPermissionAsync(requestId, optionId, ct);
+
+    Broadcast("permission_resolved", new { requestId, optionId = resolvedOptionId });
+    await _runtime.RespondPermissionAsync(requestId, resolvedOptionId, ct).ConfigureAwait(false);
+
+    foreach (var (otherId, autoId) in extraApprovals)
+    {
+      Broadcast("permission_resolved", new { requestId = otherId, optionId = autoId });
+      await _runtime.RespondPermissionAsync(otherId, autoId, ct).ConfigureAwait(false);
+    }
+  }
+
+  private static string? TryPickAllowOnceOptionId(IReadOnlyList<PermissionOption> options)
+  {
+    foreach (var option in options)
+    {
+      if (string.Equals(option.Kind, "allow_once", StringComparison.OrdinalIgnoreCase))
+      {
+        return option.OptionId;
+      }
+    }
+    return null;
+  }
+
+  private async Task AutoApprovePermissionAsync(string requestId, string optionId)
+  {
+    try
+    {
+      Broadcast("permission_resolved", new { requestId, optionId });
+      await _runtime.RespondPermissionAsync(requestId, optionId, CancellationToken.None).ConfigureAwait(false);
+    }
+    catch
+    {
+      // Ignore failures if the turn or session has already ended.
+    }
   }
 
   public Task SetConfigOptionAsync(string key, string value, CancellationToken ct = default) =>
@@ -340,6 +406,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     lock (_gate)
     {
       _pendingPermissions.Clear();
+      _allowAllForSession = false;
       EndStreams();
     }
     await _runtime.StopAsync(ct).ConfigureAwait(false);
@@ -520,9 +587,24 @@ public sealed class AgentThreadService : IAsyncDisposable
 
   private void HandlePermissionRequested(PermissionRequest request)
   {
+    string? autoOptionId = null;
     lock (_gate)
     {
-      _pendingPermissions[request.RequestId] = request;
+      if (_allowAllForSession)
+      {
+        autoOptionId = TryPickAllowOnceOptionId(request.Options);
+      }
+
+      if (autoOptionId is null)
+      {
+        _pendingPermissions[request.RequestId] = request;
+      }
+    }
+
+    if (autoOptionId is not null)
+    {
+      _ = AutoApprovePermissionAsync(request.RequestId, autoOptionId);
+      return;
     }
 
     Broadcast("permission_requested", request);
@@ -533,6 +615,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     lock (_gate)
     {
       _pendingPermissions.Clear();
+      _allowAllForSession = false;
       EndStreams();
     }
 

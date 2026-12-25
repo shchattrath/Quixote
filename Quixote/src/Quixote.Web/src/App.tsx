@@ -323,13 +323,7 @@ export default function App() {
     void runAction(async () => {
       const allowOptionId = pickAllowOptionId(permission.options);
       if (!allowOptionId) return;
-      sessionEpochRef.current += 1;
-      const result = await api.prompt("/allow-all");
-      if (result.error) {
-        setError(result.error);
-        return;
-      }
-      await api.respondPermission(permission.requestId, allowOptionId);
+      await api.respondPermission(permission.requestId, allowOptionId, true);
       setSession((current) => ({
         ...current,
         pendingPermissions: current.pendingPermissions.filter(

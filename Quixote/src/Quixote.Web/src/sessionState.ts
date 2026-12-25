@@ -144,20 +144,23 @@ export type TranscriptItem =
   | { kind: "message"; message: SessionMessage; isSystemNote?: boolean }
   | { kind: "activity"; id: string; items: SessionMessage[] };
 
+const KNOWN_SLASH_COMMAND_RE =
+  /^\/(allow-all|autoapprove|clear|compact|help|model|mode|reset|status|stop|theme)(?:\s|$)/i;
+
 export function isSlashCommand(text: string): boolean {
-  return /^\/\S+/.test(text.trim());
+  return KNOWN_SLASH_COMMAND_RE.test(text.trim());
 }
 
 export function pickAllowOptionId(options: PermissionOption[]): string | null {
-  if (options.length === 0) return null;
-  const byKind = (needle: string) =>
-    options.find((opt) => opt.kind.toLowerCase() === needle)?.optionId;
-  return (
-    byKind("allow_always") ??
-    byKind("allow_once") ??
-    options.find((opt) => opt.kind.toLowerCase().includes("allow"))?.optionId ??
-    null
-  );
+  return options.find((opt) => opt.kind.toLowerCase() === "allow_once")?.optionId ?? null;
+}
+
+function isShortStatusAcknowledgement(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 240) return false;
+  if (trimmed.includes("```") || trimmed.includes("\n")) return false;
+  if (/^(?:#{1,6}\s|[-*]\s|\d+\.\s)/.test(trimmed)) return false;
+  return true;
 }
 
 function isSlashCommandReply(
@@ -167,7 +170,7 @@ function isSlashCommandReply(
 ): boolean {
   if (message.role !== "assistant" || index <= 0) return false;
   const prev = messages[index - 1];
-  return prev.role === "user" && isSlashCommand(prev.text);
+  return prev.role === "user" && isSlashCommand(prev.text) && isShortStatusAcknowledgement(message.text);
 }
 
 function isActivityMessage(

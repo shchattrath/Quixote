@@ -7,7 +7,11 @@ test("renders slash-command replies as quiet inline system notes and supports Al
   page,
 }) => {
   const prompts: string[] = [];
-  const permResponses: Array<{ requestId: string; optionId: string | null }> = [];
+  const permResponses: Array<{
+    requestId: string;
+    optionId: string | null;
+    allowAllForSession?: boolean;
+  }> = [];
 
   await page.route("**/api/health", (route) =>
     route.fulfill({
@@ -44,7 +48,7 @@ test("renders slash-command replies as quiet inline system notes and supports Al
           {
             id: "u2",
             role: "user",
-            text: "Run the test suite",
+            text: "/tmp/build.log is failing, explain why",
             timestamp: "2026-12-25T11:48:00.000Z",
           },
           {
@@ -59,7 +63,10 @@ test("renders slash-command replies as quiet inline system notes and supports Al
             requestId: "perm-1",
             title: "Run npm test",
             detail: "npm test",
-            options: [{ optionId: "allow_once", name: "Allow once", kind: "allow_once" }],
+            options: [
+              { optionId: "allow_always", name: "Allow always", kind: "allow_always" },
+              { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+            ],
           },
         ],
       }),
@@ -74,8 +81,15 @@ test("renders slash-command replies as quiet inline system notes and supports Al
 
   await page.route("**/api/session/permissions/*", async (route) => {
     const requestId = route.request().url().split("/").pop() ?? "";
-    const body = route.request().postDataJSON() as { optionId: string | null };
-    permResponses.push({ requestId, optionId: body.optionId });
+    const body = route.request().postDataJSON() as {
+      optionId: string | null;
+      allowAllForSession?: boolean;
+    };
+    permResponses.push({
+      requestId,
+      optionId: body.optionId,
+      allowAllForSession: body.allowAllForSession,
+    });
     await route.fulfill({ contentType: "application/json", body: JSON.stringify({ resolved: true }) });
   });
 
@@ -122,10 +136,10 @@ test("renders slash-command replies as quiet inline system notes and supports Al
   );
   expect(hasOverflow).toBe(false);
 
-  // Clicking Allow all (session) sends /allow-all and approves the pending permission
+  // Clicking Allow all (session) uses session-scoped allow_once without sending a new prompt
   await allowAllBtn.click();
-  await expect.poll(() => prompts).toEqual(["/allow-all"]);
   await expect.poll(() => permResponses).toEqual([
-    { requestId: "perm-1", optionId: "allow_once" },
+    { requestId: "perm-1", optionId: "allow_once", allowAllForSession: true },
   ]);
+  expect(prompts).toEqual([]);
 });
