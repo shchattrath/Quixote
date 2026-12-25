@@ -160,8 +160,8 @@ public static partial class HtmlWindowFrameRenderer
           tCbs.forEach(function(fn){fn(theme,m.tokens)})
         }
       });
-      var lastH=0,emitH=function(){var h=Math.ceil(Math.max(document.documentElement.scrollHeight,document.body?document.body.scrollHeight:0));if(h>0&&h!==lastH){lastH=h;post({type:"qx:resize",id:id,height:h})}};
-      if(typeof ResizeObserver!=="undefined"){var ro=new ResizeObserver(emitH);window.addEventListener("DOMContentLoaded",function(){ro.observe(document.documentElement);if(document.body)ro.observe(document.body);emitH()})}
+      var lastH=0,emitH=function(){if(!document.body)return;var h=Math.ceil(document.body.getBoundingClientRect().height);if(h>0&&h!==lastH){lastH=h;post({type:"qx:resize",id:id,height:h})}};
+      if(typeof ResizeObserver!=="undefined"){var ro=new ResizeObserver(emitH);window.addEventListener("DOMContentLoaded",function(){if(document.body)ro.observe(document.body);emitH()})}
       window.addEventListener("load",emitH);
       window.addEventListener("error",function(e){post({type:"qx:error",id:id,message:String(e.message||"Script error"),stack:e.error&&e.error.stack?String(e.error.stack):""})});
       window.addEventListener("unhandledrejection",function(e){var r=e&&e.reason;post({type:"qx:error",id:id,message:String(r&&r.message||r||"Unhandled rejection"),stack:r&&r.stack?String(r.stack):""})});

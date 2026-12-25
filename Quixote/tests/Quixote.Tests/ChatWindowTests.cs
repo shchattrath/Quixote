@@ -256,9 +256,18 @@ public sealed class ChatWindowTests
     Assert.Equal(420, upserted.GetProperty("payload").GetProperty("height").GetInt32());
     Assert.Equal("dock", upserted.GetProperty("placement").GetString());
     Assert.Equal(42000, upserted.GetProperty("payload").GetProperty("data").GetProperty("mrr").GetInt32());
+    var frameToken = upserted.GetProperty("frameToken").GetString();
+    Assert.False(string.IsNullOrWhiteSpace(frameToken));
 
-    // 4. GET /api/windows/chart-1/frame?theme=dark (no Authorization header required)
-    var frameRes = await client.GetAsync("/api/windows/chart-1/frame?theme=dark");
+    // 4a. Missing or invalid frame token -> 401
+    var missingTokenRes = await client.GetAsync("/api/windows/chart-1/frame?theme=dark");
+    Assert.Equal(HttpStatusCode.Unauthorized, missingTokenRes.StatusCode);
+
+    var wrongTokenRes = await client.GetAsync("/api/windows/chart-1/frame?theme=dark&token=invalid");
+    Assert.Equal(HttpStatusCode.Unauthorized, wrongTokenRes.StatusCode);
+
+    // 4b. Active authorized frame -> 200
+    var frameRes = await client.GetAsync($"/api/windows/chart-1/frame?theme=dark&token={Uri.EscapeDataString(frameToken!)}");
     Assert.Equal(HttpStatusCode.OK, frameRes.StatusCode);
     Assert.Equal("text/html", frameRes.Content.Headers.ContentType?.MediaType);
     Assert.True(frameRes.Headers.TryGetValues("Content-Security-Policy", out var cspValues));
@@ -273,11 +282,20 @@ public sealed class ChatWindowTests
     Assert.Contains("--code-bg: #201d1b;", frameHtml);
     Assert.Contains("window.quixote=", frameHtml);
     Assert.Contains("qx:resize", frameHtml);
+    Assert.Contains("document.body.getBoundingClientRect().height", frameHtml);
     Assert.Contains("qx:error", frameHtml);
     Assert.Contains("qx:data", frameHtml);
     Assert.Contains("qx:theme", frameHtml);
     Assert.Contains("<canvas id='c'></canvas>", frameHtml);
     Assert.DoesNotContain("</script><img src=x>", frameHtml); // safely escaped
+
+    // 4c. Closing window revokes frame access for previously valid URL -> 404
+    using var closeReq = new HttpRequestMessage(HttpMethod.Delete, "/api/windows/chart-1");
+    closeReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", host.SessionToken);
+    Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(closeReq)).StatusCode);
+
+    var closedFrameRes = await client.GetAsync($"/api/windows/chart-1/frame?theme=dark&token={Uri.EscapeDataString(frameToken!)}");
+    Assert.Equal(HttpStatusCode.NotFound, closedFrameRes.StatusCode);
 
     // 5. Non-html window returns 404 on /frame
     using var codeReq = new HttpRequestMessage(HttpMethod.Post, "/api/windows");
@@ -356,18 +374,28 @@ public sealed class ChatWindowTests
   }
 
   [Fact]
-  public void QxWinPermissionPolicy_AutoApprovesHtmlFileAndDataCommands()
+  public void QxWinPermissionPolicy_RequiresApprovalForFileReads_AutoApprovesInlineData()
   {
     var options = new[] { new PermissionOption("allow_once", "Allow once", "allow_once") };
 
-    var htmlReq = new PermissionRequest(
+    // File-backed commands must require explicit approval
+    var htmlFileReq = new PermissionRequest(
       "req-html",
       null,
       "Run command",
       """{"command":"qx win html --id sim-1 --title \"Revenue\" --file /tmp/sim.html --height 420"}""",
       options);
-    Assert.Equal("allow_once", QxWinPermissionPolicy.TryAutoApprove(htmlReq));
+    Assert.Null(QxWinPermissionPolicy.TryAutoApprove(htmlFileReq));
 
+    var dataFileReq = new PermissionRequest(
+      "req-data-file",
+      null,
+      "Run command",
+      """{"command":"qx win data sim-1 --file /tmp/state.json"}""",
+      options);
+    Assert.Null(QxWinPermissionPolicy.TryAutoApprove(dataFileReq));
+
+    // Inline data updates remain auto-approved
     var dataReq = new PermissionRequest(
       "req-data",
       null,

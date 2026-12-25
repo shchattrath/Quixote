@@ -18,9 +18,9 @@ public sealed class QuixoteHostSession : IAsyncDisposable
   public const string DefaultAgentFraming = """
     [Quixote UI Windows] You can render interactive HTML/CSS/JS windows directly in chat using `qx win`:
     1. Write a self-contained HTML file (inline CSS/JS; use CSS vars `--canvas`, `--surface`, `--ink`, `--muted`, `--sans`, `--mono`).
-    2. Render or update it: `qx win html --id <short-id> --title "<Title>" --file <path.html>` (optional: `--height <px>`, `--placement inline|dock|float`).
+    2. Render or update it: `qx win html --id <short-id> --title "<Title>" --file <path.html>` (optional: `--height <px>`).
     3. Push live data without reloading HTML: `qx win data <short-id> --json '{"key":"value"}'` (consumed via `window.quixote.onData(fn)`).
-    4. Close when done: `qx win close <short-id>`. Prefer `--file` over pipes/heredocs for auto-approval.
+    4. Close when done: `qx win close <short-id>`.
     """;
   private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -385,9 +385,18 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       {
         var frameId = Uri.UnescapeDataString(segments[0]);
         var window = _thread.GetWindow(frameId);
-        if (window is null || !string.Equals(window.Type, "html", StringComparison.Ordinal))
+        if (window is null ||
+            !string.Equals(window.Type, "html", StringComparison.Ordinal) ||
+            string.Equals(window.Status, "closed", StringComparison.Ordinal) ||
+            string.IsNullOrEmpty(window.FrameToken))
         {
           await WriteJsonAsync(res, 404, new { error = $"HTML window '{frameId}' not found." }).ConfigureAwait(false);
+          return;
+        }
+
+        if (!IsValidFrameToken(req.QueryString["token"], window.FrameToken))
+        {
+          await WriteJsonAsync(res, 401, new { error = "Unauthorized frame access." }).ConfigureAwait(false);
           return;
         }
 
@@ -498,6 +507,19 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
     var headerVal = req.Headers[headerName];
     return string.IsNullOrWhiteSpace(headerVal) ? null : headerVal;
+  }
+
+  private static bool IsValidFrameToken(string? providedToken, string expectedToken)
+  {
+    if (string.IsNullOrWhiteSpace(providedToken))
+    {
+      return false;
+    }
+
+    var provided = Encoding.UTF8.GetBytes(providedToken.Trim());
+    var expected = Encoding.UTF8.GetBytes(expectedToken);
+    return provided.Length == expected.Length &&
+      CryptographicOperations.FixedTimeEquals(provided, expected);
   }
 
   private bool IsAuthorized(HttpListenerRequest req)
