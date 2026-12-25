@@ -593,15 +593,13 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
   border-radius: 0;
   background: transparent;
   box-shadow: none;
-  font-size: 14.5px;
-  line-height: 1.62;
 }
 
 .bubble.agent .bubble-text {
   color: var(--ink-soft);
   font-family: var(--serif);
   font-size: 16px;
-  line-height: 1.58;
+  line-height: 1.62;
 }
 
 .bubble-main { min-width: 0; flex: 1; }
@@ -1468,9 +1466,6 @@ select.input { width: auto; cursor: pointer; }
   .agent-list-item .pill.status { grid-column: 1 / -1; margin-left: 48px; }
   .agent-metadata { grid-template-columns: 1fr; }
   .editor { padding-inline: 24px; }
-  .chat-thread { padding-inline: 24px; }
-  .bubble.agent { padding-inline: 15px; }
-  .composer { padding-inline: 20px; }
   .mcp-topbar { align-items: stretch; flex-direction: column; gap: 12px; }
   .mcp-toolbar { width: 100%; flex-wrap: nowrap; }
   .mcp-toolbar .marketplace-search { min-width: 0; flex: 1; }
@@ -1514,8 +1509,7 @@ select.input { width: auto; cursor: pointer; }
   .agent-actions, .agents-heading { align-items: stretch; flex-direction: column; }
   .agent-profile-card, .lead-framing-card { padding: 18px; }
   .lifecycle-grid { grid-template-columns: 1fr; }
-  .topbar, .composer { padding-inline: 18px; }
-  .chat-thread { padding-inline: 20px; }
+  .topbar { padding-inline: 18px; }
   .cards, .mcp-list, .marketplace-grid { padding: 18px; }
   .mcp-topbar { align-items: stretch; flex-direction: column; }
   .mcp-toolbar { width: 100%; }
@@ -1853,7 +1847,7 @@ select.input { width: auto; cursor: pointer; }
   color: var(--ink-soft);
   font-family: var(--serif);
   font-size: 16px;
-  line-height: 1.58;
+  line-height: 1.62;
   overflow-wrap: anywhere;
 }
 

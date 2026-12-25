@@ -76,6 +76,7 @@ export default function App() {
   const [sseDisconnected, setSseDisconnected] = useState(false);
   const [theme, setTheme] = useState<Theme>(readInitialTheme);
   const listRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const hadDisconnectRef = useRef(false);
   const sessionEpochRef = useRef(0);
@@ -192,12 +193,23 @@ export default function App() {
       ? (session.windows?.[lastMessage.windowId]?.version ?? 0)
       : 0;
 
+  const handleThreadScroll = () => {
+    const el = listRef.current;
+    if (!el) return;
+    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  };
+
   useEffect(() => {
     const el = listRef.current;
     if (!el) return;
-    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    if (nearBottom) el.scrollTop = el.scrollHeight;
-  }, [session.messages.length, lastMessageLength, lastWindowVersion, session.pendingPermissions.length]);
+    if (stickToBottomRef.current) el.scrollTop = el.scrollHeight;
+  }, [
+    session.messages.length,
+    lastMessageLength,
+    lastWindowVersion,
+    session.pendingPermissions.length,
+    session.state,
+  ]);
 
   useEffect(() => {
     const el = inputRef.current;
@@ -425,7 +437,12 @@ export default function App() {
         </div>
       )}
 
-      <main className="chat-thread" data-testid="message-list" ref={listRef}>
+      <main
+        className="chat-thread"
+        data-testid="message-list"
+        ref={listRef}
+        onScroll={handleThreadScroll}
+      >
         {session.messages.length === 0 && !showStandaloneThinking && (
           <div className="empty">
             {session.state === "Ready"
@@ -520,13 +537,9 @@ export default function App() {
             value={draft}
             disabled={!canCompose}
             placeholder={
-              session.state === "Ready"
+              canCompose
                 ? "Ask anything…"
-                : session.state === "Working" || session.state === "Stalled"
-                  ? "Type to interrupt and send a new prompt…"
-                  : session.state === "WaitingPermission"
-                    ? "Send a new prompt to cancel permission and interrupt…"
-                    : `Session is ${STATE_LABELS[session.state].toLowerCase()}…`
+                : `Session is ${STATE_LABELS[session.state].toLowerCase()}…`
             }
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
