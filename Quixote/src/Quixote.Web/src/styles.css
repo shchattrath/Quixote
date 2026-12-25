@@ -1615,3 +1615,305 @@ select.input { width: auto; cursor: pointer; }
   opacity: 0.55;
   cursor: not-allowed;
 }
+
+/* Japandi Brutalist-Cafe Tokens (Markdown & ChatWindow) */
+:root {
+  --code-bg: #efefe9;
+  --code-head: #e5e5df;
+  --code-border: #d2d1c9;
+  --code-highlight: rgba(77, 100, 122, 0.11);
+  --syn-keyword: #4d647a;
+  --syn-type: #4c6b5b;
+  --syn-string: #9d6350;
+  --syn-function: #6c5a74;
+  --syn-number: #8e7040;
+  --syn-comment: #6f7574;
+}
+
+:root[data-theme="dark"] {
+  --code-bg: #201d1b;
+  --code-head: #292523;
+  --code-border: #3c3632;
+  --code-highlight: rgba(142, 168, 194, 0.14);
+  --syn-keyword: #8ea8c2;
+  --syn-type: #8eae99;
+  --syn-string: #cc907a;
+  --syn-function: #b29dba;
+  --syn-number: #cca970;
+  --syn-comment: #8a908f;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --code-bg: #201d1b;
+    --code-head: #292523;
+    --code-border: #3c3632;
+    --code-highlight: rgba(142, 168, 194, 0.14);
+    --syn-keyword: #8ea8c2;
+    --syn-type: #8eae99;
+    --syn-string: #cc907a;
+    --syn-function: #b29dba;
+    --syn-number: #cca970;
+    --syn-comment: #8a908f;
+  }
+}
+
+/* Native Markdown inside assistant bubbles */
+.bubble-markdown {
+  color: var(--ink-soft);
+  font-family: var(--serif);
+  font-size: 16px;
+  line-height: 1.58;
+  overflow-wrap: anywhere;
+}
+
+.bubble-markdown > :first-child { margin-top: 0; }
+.bubble-markdown > :last-child { margin-bottom: 0; }
+
+.bubble-markdown h1,
+.bubble-markdown h2,
+.bubble-markdown h3,
+.bubble-markdown h4 {
+  font-family: var(--sans);
+  color: var(--ink);
+  font-weight: 600;
+  line-height: 1.3;
+  margin: 14px 0 6px;
+}
+
+.bubble-markdown h1 { font-size: 1.25em; }
+.bubble-markdown h2 { font-size: 1.12em; }
+.bubble-markdown h3 { font-size: 1.02em; }
+
+.bubble-markdown p { margin: 8px 0; }
+.bubble-markdown ul,
+.bubble-markdown ol { margin: 8px 0; padding-left: 22px; }
+.bubble-markdown li { margin: 3px 0; }
+
+.bubble-markdown blockquote {
+  margin: 10px 0;
+  padding: 4px 12px;
+  border-left: 3px solid var(--code-border);
+  color: var(--muted);
+}
+
+.bubble-markdown a {
+  color: var(--syn-keyword);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.md-inline-code {
+  padding: 1px 5px;
+  border: 1px solid var(--code-border);
+  border-radius: 5px;
+  background: var(--code-bg);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 0.85em;
+}
+
+.md-table-wrap {
+  margin: 10px 0;
+  overflow-x: auto;
+  border: 1px solid var(--code-border);
+  border-radius: 8px;
+}
+
+.bubble-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--sans);
+  font-size: 13px;
+}
+
+.bubble-markdown th,
+.bubble-markdown td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--code-border);
+  text-align: left;
+}
+
+.bubble-markdown th {
+  background: var(--code-head);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Shared Japandi CodeBlock */
+.code-block {
+  margin: 10px 0;
+  border: 1px solid var(--code-border);
+  border-radius: 10px;
+  background: var(--code-bg);
+  overflow: hidden;
+  font-family: var(--mono);
+}
+
+.code-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--code-border);
+  background: var(--code-head);
+  font-family: var(--sans);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.code-block-label {
+  font-family: var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.code-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: 1px solid var(--code-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.code-copy-btn:hover,
+.code-copy-btn:focus-visible {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.code-block-scroll {
+  overflow-x: auto;
+  max-height: 420px;
+}
+
+.code-block-pre {
+  margin: 0;
+  padding: 10px 0;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.code-line {
+  display: flex;
+  padding: 0 12px;
+  border-left: 3px solid transparent;
+}
+
+.code-line.is-highlighted {
+  background: var(--code-highlight);
+  border-left-color: var(--syn-keyword);
+}
+
+.code-line-no {
+  min-width: 32px;
+  padding-right: 12px;
+  color: var(--syn-comment);
+  text-align: right;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.code-line-content {
+  white-space: pre;
+}
+
+/* Extendable ChatWindow Card */
+.chat-window {
+  align-self: flex-start;
+  width: min(760px, 94%);
+  border: 1px solid var(--code-border);
+  border-radius: 12px;
+  background: var(--code-bg);
+  overflow: hidden;
+  box-shadow: var(--card-shadow);
+}
+
+.chat-window-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--code-border);
+  background: var(--code-head);
+}
+
+.chat-window-title-group,
+.chat-window-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.chat-window-title {
+  font-family: var(--sans);
+  font-size: 13px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.window-status-ready { color: var(--sage-dark); background: var(--sage-soft); }
+.window-status-streaming { color: var(--working-ink); background: var(--working-soft); }
+.window-status-error { color: var(--danger); background: var(--danger-soft); }
+.window-status-closed { color: var(--muted); background: var(--idle-soft); }
+
+.chat-window-body {
+  padding: 12px;
+}
+
+.chat-window-body .code-block {
+  margin: 0;
+}
+
+.mermaid-stage {
+  overflow-x: auto;
+  display: flex;
+  justify-content: center;
+  padding: 6px 0;
+}
+
+.mermaid-stage svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.window-loading {
+  padding: 12px 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.window-error-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.window-error-msg {
+  padding: 8px 12px;
+  color: var(--danger);
+  font-size: 12.5px;
+}
+
+.window-json-wrap {
+  max-height: 320px;
+  overflow: auto;
+}
+
+.window-json {
+  margin: 0;
+  font-size: 12px;
+}

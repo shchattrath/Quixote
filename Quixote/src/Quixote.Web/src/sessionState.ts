@@ -1,4 +1,5 @@
 import type {
+  ChatWindow,
   ChunkEvent,
   PermissionRequest,
   PermissionResolvedEvent,
@@ -6,6 +7,8 @@ import type {
   SessionSnapshot,
   StateEvent,
   ToolUpdateEvent,
+  WindowClosedEvent,
+  WindowCreatedEvent,
 } from "./types";
 
 export function applyStateEvent(current: SessionSnapshot, data: StateEvent): SessionSnapshot {
@@ -87,5 +90,51 @@ export function applyPermissionResolved(
     pendingPermissions: current.pendingPermissions.filter(
       (item) => item.requestId !== data.requestId,
     ),
+  };
+}
+
+export function applyWindowCreated(
+  current: SessionSnapshot,
+  payload: WindowCreatedEvent | ChatWindow,
+): SessionSnapshot {
+  const win = "window" in payload ? payload.window : payload;
+  const anchor = "window" in payload ? payload.message : null;
+  const windows = { ...(current.windows ?? {}), [win.id]: win };
+  const hasAnchor = current.messages.some(
+    (item) => item.role === "window" && item.windowId === win.id,
+  );
+  const messages = hasAnchor
+    ? current.messages
+    : [
+        ...current.messages,
+        anchor ?? {
+          id: `window-${win.id}`,
+          role: "window" as const,
+          text: win.title,
+          timestamp: win.updatedAt || new Date().toISOString(),
+          windowId: win.id,
+        },
+      ];
+  return { ...current, windows, messages };
+}
+
+export function applyWindowPatched(current: SessionSnapshot, win: ChatWindow): SessionSnapshot {
+  const prev = current.windows?.[win.id];
+  if (prev && win.version < prev.version) return current;
+  return applyWindowCreated(current, win);
+}
+
+export function applyWindowClosed(
+  current: SessionSnapshot,
+  data: WindowClosedEvent,
+): SessionSnapshot {
+  const existing = current.windows?.[data.id];
+  if (!existing) return current;
+  return {
+    ...current,
+    windows: {
+      ...(current.windows ?? {}),
+      [data.id]: { ...existing, status: "closed", updatedAt: new Date().toISOString() },
+    },
   };
 }
