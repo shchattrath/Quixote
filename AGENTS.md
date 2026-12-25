@@ -75,15 +75,12 @@ If none else specified, have one subagent that uses the Ponytail Audit skill (pr
 
 ## Scrum Board (Notion Operations Hubs)
 
-The team tracks all work in Notion under **Quixote HQ** in the shared **Quixote Tasks** database (discover both by name via Notion search — do not hardcode Notion IDs or URLs in this public repo). Every task card must follow [WORK_ITEM_SPEC.md](WORK_ITEM_SPEC.md).
-
-### Self-Managed Operations Hubs
-- Each agent owns a page named `"<Agent Role> — Ops Hub"` under **Quixote HQ** (filtering `Quixote Tasks` by `Owner = <Agent Role>`), creating it if it does not exist yet.
+The team tracks all work in Notion under **Quixote HQ** in the shared **Quixote Tasks** database (discover both by name via Notion search — do not hardcode Notion IDs or URLs in this public repo). Each agent owns a page named `"<Agent Role> — Ops Hub"` under **Quixote HQ** (filtering `Quixote Tasks` by `Owner = <Agent Role>`), creating it if it does not exist yet. Every task card must follow [WORK_ITEM_SPEC.md](WORK_ITEM_SPEC.md).
 
 ### Autonomous Queue Protocol (All Agents)
-1. **Create & Reorder Tasks:** You may create new `Queued` tasks in `Quixote Tasks` for discovered bugs, follow-ups, or split work (following `WORK_ITEM_SPEC.md`). You may reorder `Priority` (`P0` > `P1` > `P2`) or `Order` when a blocker or higher-value dependency surfaces — log a 1-line reason in `Notes`.
-2. **Claim & Complete:** Before starting a task, set `Status = In Progress`. When finished (isolated worktree, tests passing, 3-subagent reviews iterated, unmerged PR open with proof), paste `PR Link` and set `Status = In Review` (Scrum Leader flips `In Review` → `Done` on merge; use `Done` directly for non-PR/research tasks, or `Blocked` with a 1-line blocker reason if stuck).
-3. **Drain Queue Immediately:** Right after marking a task `In Review` / `Done`, query `Quixote Tasks` for your next unblocked `Queued` task ordered by `Priority` then `Order`. Pick it up automatically until your queue is empty, then report idle to Scrum Leader.
+1. **Create & Reorder Tasks:** You may create new `Queued` tasks in `Quixote Tasks` for discovered bugs, follow-ups, or split work (following `WORK_ITEM_SPEC.md`) — always set `Owner` so the card appears in the right Ops Hub. You may reorder `Priority` (`P0` > `P1` > `P2`) or `Order` when a blocker or higher-value dependency surfaces — log a 1-line reason in `Notes`.
+2. **Claim, Resume & Complete (WIP = 1):** Before claiming a new `Queued` card, resume any existing `In Progress` card you own. Set `Status = In Progress` when claiming a card. When finished, paste `PR Link` and set `Status = In Review` (Scrum Leader flips `In Review` → `Done` on merge; use `Done` directly for non-PR/research tasks, or `Blocked` with a 1-line blocker reason if stuck). If an `In Review` PR receives review feedback while you are on another task, address it after your current task reaches a clean pause (or immediately if `P0`) without creating a duplicate card.
+3. **Drain Queue Immediately:** Right after marking a task `In Review`, `Done`, or `Blocked`, query `Quixote Tasks` for your next unblocked `Queued` task ordered by `Priority` then `Order`. A card is unblocked when `Depends On` is empty, all prerequisites are `Done`, or the spec explicitly allows parallel/mocked work; **skip** cards with unmet dependencies and leave them `Queued` (reserve `Blocked` for missing specs or external blockers). Keep draining until your queue is empty, then report idle to Scrum Leader.
 
 
 
