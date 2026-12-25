@@ -378,6 +378,7 @@ export default function App() {
             className="input compact-input"
             aria-label="Provider"
             data-testid="provider-select"
+            title={providers.find((provider) => provider.id === providerId)?.displayName || providerId || "Provider"}
             value={providerId}
             disabled={isRunning || busy}
             onChange={(event) => setProviderId(event.target.value)}
@@ -393,6 +394,7 @@ export default function App() {
             className="input compact-input cwd-input"
             aria-label="Working directory"
             data-testid="cwd-input"
+            title={cwd || "Working directory (.)"}
             placeholder="Working directory (.)"
             value={cwd}
             disabled={isRunning || busy}
