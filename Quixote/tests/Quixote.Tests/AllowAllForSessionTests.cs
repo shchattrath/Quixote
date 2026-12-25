@@ -62,6 +62,9 @@ public sealed class AllowAllForSessionTests
     public string? ProviderId { get; private set; }
     public string? Cwd { get; private set; }
     public string? SessionId { get; private set; }
+    public IReadOnlyList<ModelOption> AvailableModels => [];
+    public string? CurrentModelId => null;
+    public Task SetModelAsync(string modelId, CancellationToken ct = default) => Task.CompletedTask;
     public int CancelCount { get; private set; }
     public int PromptCount { get; private set; }
     public List<(string RequestId, string? OptionId)> ResolvedPermissions { get; } = [];

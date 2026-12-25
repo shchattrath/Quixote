@@ -246,6 +246,19 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         return;
       }
 
+      if (path == "/api/session/model" && req.HttpMethod == "POST")
+      {
+        var body = await ReadJsonAsync<SetModelRequest>(req).ConfigureAwait(false);
+        var modelId = await _thread.SetModelAsync(body.ModelId, _stop.Token).ConfigureAwait(false);
+        var snapshot = _thread.GetSnapshot();
+        await WriteJsonAsync(res, 200, new
+        {
+          modelId,
+          availableModels = snapshot.AvailableModels
+        }).ConfigureAwait(false);
+        return;
+      }
+
       const string permPrefix = "/api/session/permissions/";
       if (path.StartsWith(permPrefix, StringComparison.Ordinal) && req.HttpMethod == "POST")
       {
@@ -680,5 +693,6 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     IReadOnlyList<PromptBlock>? Blocks = null);
 
   private sealed record ConfigOptionRequest(string Key, string Value);
+  private sealed record SetModelRequest(string ModelId);
   private sealed record PermissionResponseRequest(string? OptionId, bool AllowAllForSession = false);
 }

@@ -236,6 +236,7 @@ public sealed class AcpProviderRuntime(
   TimeSpan? cancelAckTimeout = null) : IProviderRuntime
 {
   private const int AuthRequiredErrorCode = -32000;
+  private const int MethodNotFoundErrorCode = -32601;
   private static readonly TimeSpan DefaultInactivityTimeout = TimeSpan.FromSeconds(45);
   private static readonly TimeSpan DefaultCancelAckTimeout = TimeSpan.FromSeconds(1);
 
@@ -258,6 +259,8 @@ public sealed class AcpProviderRuntime(
   public string? SessionId { get; private set; }
   public string? ProviderId { get; private set; }
   public string? Cwd { get; private set; }
+  public IReadOnlyList<ModelOption> AvailableModels { get; private set; } = [];
+  public string? CurrentModelId { get; private set; }
 
   public event Action<RuntimeConnectionState, string?>? OnStateChanged;
   public event Action<string>? OnTextChunk;
@@ -311,7 +314,10 @@ public sealed class AcpProviderRuntime(
       var startToken = startTimeoutCts?.Token ?? ct;
 
       await _client.InitializeAsync(ct: startToken).ConfigureAwait(false);
-      SessionId = await _client.NewSessionAsync(Cwd, mcpServers, startToken).ConfigureAwait(false);
+      var newSession = await _client.NewSessionAsync(Cwd, mcpServers, startToken).ConfigureAwait(false);
+      SessionId = newSession.SessionId;
+      AvailableModels = newSession.AvailableModels;
+      CurrentModelId = newSession.CurrentModelId;
 
       if (provider.SupportsConfigOptions)
       {
@@ -324,6 +330,9 @@ public sealed class AcpProviderRuntime(
     catch (AcpRpcException error) when (error.Code == AuthRequiredErrorCode)
     {
       await DisposeTransportAsync().ConfigureAwait(false);
+      SessionId = null;
+      AvailableModels = [];
+      CurrentModelId = null;
       Transition(RuntimeConnectionState.AuthRequired, provider.AuthHint);
       throw new InvalidOperationException(provider.AuthHint, error);
     }
@@ -331,6 +340,9 @@ public sealed class AcpProviderRuntime(
     {
       var message = AppendStderr(error.Message);
       await DisposeTransportAsync().ConfigureAwait(false);
+      SessionId = null;
+      AvailableModels = [];
+      CurrentModelId = null;
       Transition(RuntimeConnectionState.Error, message);
       throw new InvalidOperationException(message, error);
     }
@@ -502,6 +514,46 @@ public sealed class AcpProviderRuntime(
     await client.SetConfigOptionAsync(sessionId, key, value, ct).ConfigureAwait(false);
   }
 
+  public async Task SetModelAsync(string modelId, CancellationToken ct = default)
+  {
+    if (string.IsNullOrWhiteSpace(modelId))
+    {
+      throw new ArgumentException("modelId is required.", nameof(modelId));
+    }
+
+    if (State is RuntimeConnectionState.Working or RuntimeConnectionState.Stalled or RuntimeConnectionState.WaitingPermission)
+    {
+      throw new InvalidOperationException("Cannot switch models while a turn is in progress.");
+    }
+
+    var (client, sessionId) = RequireActiveSession();
+    if (State != RuntimeConnectionState.Ready)
+    {
+      throw new InvalidOperationException("No active session.");
+    }
+
+    var trimmed = modelId.Trim();
+    try
+    {
+      await client.SetModelAsync(sessionId, trimmed, ct).ConfigureAwait(false);
+    }
+    catch (AcpRpcException error) when (error.Code == MethodNotFoundErrorCode)
+    {
+      if (_provider?.SupportsConfigOptions == true)
+      {
+        await client.SetConfigOptionAsync(sessionId, _provider.ModelConfigKey, trimmed, ct).ConfigureAwait(false);
+      }
+      else
+      {
+        throw new InvalidOperationException(
+          $"{_provider?.DisplayName ?? "Provider"} does not support live model switching.",
+          error);
+      }
+    }
+
+    CurrentModelId = trimmed;
+  }
+
   public async Task StopAsync(CancellationToken ct = default)
   {
     _stopping = true;
@@ -521,6 +573,8 @@ public sealed class AcpProviderRuntime(
 
     await DisposeTransportAsync().ConfigureAwait(false);
     SessionId = null;
+    AvailableModels = [];
+    CurrentModelId = null;
     if (State != RuntimeConnectionState.Offline)
     {
       Transition(RuntimeConnectionState.Offline);
@@ -637,6 +691,7 @@ public sealed class AcpProviderRuntime(
       try
       {
         await _client.SetConfigOptionAsync(SessionId, _provider.ModelConfigKey, options.Model, ct).ConfigureAwait(false);
+        CurrentModelId = options.Model.Trim();
       }
       catch (AcpRpcException)
       {

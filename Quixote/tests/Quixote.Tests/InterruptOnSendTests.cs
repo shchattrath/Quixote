@@ -244,6 +244,9 @@ public sealed class InterruptOnSendTests
     public string? ProviderId => "copilot";
     public string? Cwd => "/tmp";
     public string? SessionId => "sess-interrupt";
+    public IReadOnlyList<ModelOption> AvailableModels => [];
+    public string? CurrentModelId => null;
+    public Task SetModelAsync(string modelId, CancellationToken ct = default) => Task.CompletedTask;
 
     public event Action<RuntimeConnectionState, string?>? OnStateChanged;
 #pragma warning disable CS0067

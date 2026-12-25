@@ -527,6 +527,9 @@ public sealed class ChatWindowTests
     public string? ProviderId => "copilot";
     public string? Cwd => "/tmp";
     public string? SessionId => "sess-1";
+    public IReadOnlyList<ModelOption> AvailableModels => [];
+    public string? CurrentModelId => null;
+    public Task SetModelAsync(string modelId, CancellationToken ct = default) => Task.CompletedTask;
     public event Action<RuntimeConnectionState, string?>? OnStateChanged;
 #pragma warning disable CS0067
     public event Action<string>? OnTextChunk;

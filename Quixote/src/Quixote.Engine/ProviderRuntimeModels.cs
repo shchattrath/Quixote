@@ -57,6 +57,11 @@ public sealed record PermissionRequest(
   string? Detail,
   IReadOnlyList<PermissionOption> Options);
 
+public sealed record ModelOption(
+  string Id,
+  string Name,
+  string? Description = null);
+
 public sealed record ProviderDescriptor(
   string Id,
   string DisplayName,

@@ -12,6 +12,11 @@ public sealed class AcpRpcException(int code, string message) : Exception(messag
 /// <summary>
 /// Minimal JSON-RPC 2.0 client over NDJSON stdio for ACP (Agent Client Protocol).
 /// </summary>
+public sealed record AcpNewSessionResult(
+  string SessionId,
+  IReadOnlyList<ModelOption> AvailableModels,
+  string? CurrentModelId);
+
 public sealed class AcpTransportClient(TextReader reader, TextWriter writer) : IAsyncDisposable
 {
   private const int MaxDetailChars = 1000;
@@ -62,7 +67,7 @@ public sealed class AcpTransportClient(TextReader reader, TextWriter writer) : I
       ct);
   }
 
-  public async Task<string> NewSessionAsync(
+  public async Task<AcpNewSessionResult> NewSessionAsync(
     string cwd,
     IReadOnlyList<McpServerConfig>? mcpServers = null,
     CancellationToken ct = default)
@@ -114,11 +119,76 @@ public sealed class AcpTransportClient(TextReader reader, TextWriter writer) : I
       id.ValueKind == JsonValueKind.String &&
       !string.IsNullOrEmpty(id.GetString()))
     {
-      return id.GetString()!;
+      var (models, currentModelId) = ParseModels(result);
+      return new AcpNewSessionResult(id.GetString()!, models, currentModelId);
     }
 
     throw new InvalidDataException("session/new did not return a sessionId.");
   }
+
+  private static (IReadOnlyList<ModelOption> Models, string? CurrentModelId) ParseModels(JsonElement result)
+  {
+    var models = new List<ModelOption>();
+    var seen = new HashSet<string>(StringComparer.Ordinal);
+    string? currentModelId = null;
+
+    if (result.TryGetProperty("models", out var modelsObj) && modelsObj.ValueKind == JsonValueKind.Object)
+    {
+      currentModelId = ReadNonEmptyString(modelsObj, "currentModelId");
+
+      if (modelsObj.TryGetProperty("availableModels", out var available) && available.ValueKind == JsonValueKind.Array)
+      {
+        foreach (var item in available.EnumerateArray())
+        {
+          if (item.ValueKind != JsonValueKind.Object) continue;
+          var modelId = ReadNonEmptyString(item, "modelId") ?? ReadNonEmptyString(item, "id");
+          if (modelId is null || !seen.Add(modelId)) continue;
+          var name = ReadNonEmptyString(item, "name") ?? modelId;
+          var description = ReadNonEmptyString(item, "description");
+          models.Add(new ModelOption(modelId, name, description));
+        }
+      }
+    }
+
+    if (models.Count == 0 &&
+      result.TryGetProperty("configOptions", out var configOptions) &&
+      configOptions.ValueKind == JsonValueKind.Array)
+    {
+      foreach (var opt in configOptions.EnumerateArray())
+      {
+        if (opt.ValueKind != JsonValueKind.Object) continue;
+        var optId = ReadNonEmptyString(opt, "id");
+        var category = ReadNonEmptyString(opt, "category");
+        if (!string.Equals(optId, "model", StringComparison.OrdinalIgnoreCase) &&
+          !string.Equals(category, "model", StringComparison.OrdinalIgnoreCase))
+        {
+          continue;
+        }
+
+        currentModelId ??= ReadNonEmptyString(opt, "currentValue");
+        if (opt.TryGetProperty("options", out var optionsArr) && optionsArr.ValueKind == JsonValueKind.Array)
+        {
+          foreach (var entry in optionsArr.EnumerateArray())
+          {
+            if (entry.ValueKind != JsonValueKind.Object) continue;
+            var value = ReadNonEmptyString(entry, "value") ?? ReadNonEmptyString(entry, "id");
+            if (value is null || !seen.Add(value)) continue;
+            var name = ReadNonEmptyString(entry, "name") ?? value;
+            var description = ReadNonEmptyString(entry, "description");
+            models.Add(new ModelOption(value, name, description));
+          }
+        }
+        break;
+      }
+    }
+
+    return (models, currentModelId);
+  }
+
+  private static string? ReadNonEmptyString(JsonElement obj, string property) =>
+    obj.TryGetProperty(property, out var prop) && prop.ValueKind == JsonValueKind.String
+      ? (string.IsNullOrWhiteSpace(prop.GetString()) ? null : prop.GetString())
+      : null;
 
   public async Task<string> PromptAsync(
     string sessionId,
@@ -176,6 +246,21 @@ public sealed class AcpTransportClient(TextReader reader, TextWriter writer) : I
         ["sessionId"] = sessionId,
         ["configId"] = configId,
         ["value"] = value
+      },
+      ct);
+  }
+
+  public Task<JsonElement> SetModelAsync(
+    string sessionId,
+    string modelId,
+    CancellationToken ct = default)
+  {
+    return SendRequestAsync(
+      "session/set_model",
+      new JsonObject
+      {
+        ["sessionId"] = sessionId,
+        ["modelId"] = modelId
       },
       ct);
   }
