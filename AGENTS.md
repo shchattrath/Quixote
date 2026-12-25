@@ -72,8 +72,17 @@ The different personalities could be defined in a file-system specific reviewing
 If none else specified, have one subagent that uses the Ponytail Audit skill (prioritizes leanness), have another that is more focused on user experience, and have another that is more focused on ensuring good OOP practices that make it easier for the app to remain extendable.  Once they review, do a round of changes, then resubmit to the reviewers that had feedback. If it gets past 2 rounds of feedback, just get the change to a point where its in PR form, and add follow ups in the scrum board so that they can get picked up later.
 
 
-## Scrum Board
-<To do: add notion scrum board info>
+## Scrum Board (Notion Operations Hubs)
+
+The team tracks all work in Notion under **Quixote HQ** in the shared **Quixote Tasks** database (discover both by name via Notion search — do not hardcode Notion IDs or URLs in this public repo). Every task card must follow [WORK_ITEM_SPEC.md](WORK_ITEM_SPEC.md).
+
+### Self-Managed Operations Hubs
+- Each agent owns a page named `"<Agent Role> — Ops Hub"` under **Quixote HQ** (filtering `Quixote Tasks` by `Owner = <Agent Role>`), creating it if it does not exist yet.
+
+### Autonomous Queue Protocol (All Agents)
+1. **Create & Reorder Tasks:** You may create new `Queued` tasks in `Quixote Tasks` for discovered bugs, follow-ups, or split work (following `WORK_ITEM_SPEC.md`). You may reorder `Priority` (`P0` > `P1` > `P2`) or `Order` when a blocker or higher-value dependency surfaces — log a 1-line reason in `Notes`.
+2. **Claim & Complete:** Before starting a task, set `Status = In Progress`. When finished (isolated worktree, tests passing, 3-subagent reviews iterated, unmerged PR open with proof), paste `PR Link` and set `Status = In Review` (Scrum Leader flips `In Review` → `Done` on merge; use `Done` directly for non-PR/research tasks, or `Blocked` with a 1-line blocker reason if stuck).
+3. **Drain Queue Immediately:** Right after marking a task `In Review` / `Done`, query `Quixote Tasks` for your next unblocked `Queued` task ordered by `Priority` then `Order`. Pick it up automatically until your queue is empty, then report idle to Scrum Leader.
 
 
 
