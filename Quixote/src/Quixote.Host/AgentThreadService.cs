@@ -26,7 +26,9 @@ public sealed record SessionSnapshot(
   string? SessionId,
   IReadOnlyList<ThreadMessage> Messages,
   IReadOnlyList<PermissionRequest> PendingPermissions,
-  IReadOnlyDictionary<string, ChatWindow> Windows);
+  IReadOnlyDictionary<string, ChatWindow> Windows,
+  IReadOnlyList<ModelOption> AvailableModels,
+  string? CurrentModelId);
 
 public sealed record SseEvent(string Type, string JsonData);
 
@@ -82,7 +84,9 @@ public sealed class AgentThreadService : IAsyncDisposable
         _runtime.SessionId,
         [.. _messages],
         [.. _pendingPermissions.Values],
-        _windows.Snapshot());
+        _windows.Snapshot(),
+        _runtime.AvailableModels,
+        _runtime.CurrentModelId);
     }
   }
 
@@ -269,6 +273,14 @@ public sealed class AgentThreadService : IAsyncDisposable
 
   public Task SetConfigOptionAsync(string key, string value, CancellationToken ct = default) =>
     _runtime.SetConfigOptionAsync(key, value, ct);
+
+  public async Task<string> SetModelAsync(string modelId, CancellationToken ct = default)
+  {
+    await _runtime.SetModelAsync(modelId, ct).ConfigureAwait(false);
+    var activeModelId = _runtime.CurrentModelId ?? modelId.Trim();
+    Broadcast("model_changed", new { modelId = activeModelId });
+    return activeModelId;
+  }
 
   public ChatWindow CreateOrUpsertWindow(JsonObject body, bool bump = false)
   {

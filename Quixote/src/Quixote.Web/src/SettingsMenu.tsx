@@ -1,12 +1,26 @@
 import { useEffect, useRef, useState } from "react";
-import { Moon, Settings, Sun } from "lucide-react";
+import { Cpu, Moon, Settings, Sun } from "lucide-react";
+import type { ModelOption } from "./types";
 
 interface SettingsMenuProps {
   theme: "light" | "dark";
   onToggleTheme: () => void;
+  models?: ModelOption[];
+  currentModelId?: string | null;
+  modelDisabled?: boolean;
+  modelError?: string | null;
+  onSelectModel?: (modelId: string) => void;
 }
 
-export function SettingsMenu({ theme, onToggleTheme }: SettingsMenuProps) {
+export function SettingsMenu({
+  theme,
+  onToggleTheme,
+  models = [],
+  currentModelId = null,
+  modelDisabled = false,
+  modelError = null,
+  onSelectModel,
+}: SettingsMenuProps) {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -69,6 +83,34 @@ export function SettingsMenu({ theme, onToggleTheme }: SettingsMenuProps) {
               <span className="settings-switch-thumb" aria-hidden="true" />
             </button>
           </div>
+          {models.length > 0 && onSelectModel && (
+            <div className="settings-field">
+              <label className="settings-label" htmlFor="settings-model-select">
+                <Cpu size={14} aria-hidden="true" />
+                Model
+              </label>
+              <select
+                id="settings-model-select"
+                className="settings-select"
+                data-testid="model-select"
+                aria-label="Model"
+                value={currentModelId ?? models[0].id}
+                disabled={modelDisabled}
+                onChange={(event) => onSelectModel(event.target.value)}
+              >
+                {models.map((model) => (
+                  <option key={model.id} value={model.id} title={model.description ?? undefined}>
+                    {model.name}
+                  </option>
+                ))}
+              </select>
+              {modelError && (
+                <div className="settings-error" role="alert" data-testid="model-error">
+                  {modelError}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

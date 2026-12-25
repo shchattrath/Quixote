@@ -6,6 +6,8 @@ public interface IProviderRuntime : IAsyncDisposable
   string? SessionId { get; }
   string? ProviderId { get; }
   string? Cwd { get; }
+  IReadOnlyList<ModelOption> AvailableModels { get; }
+  string? CurrentModelId { get; }
 
   event Action<RuntimeConnectionState, string?>? OnStateChanged;
   event Action<string>? OnTextChunk;
@@ -35,6 +37,10 @@ public interface IProviderRuntime : IAsyncDisposable
   Task SetConfigOptionAsync(
     string key,
     string value,
+    CancellationToken ct = default);
+
+  Task SetModelAsync(
+    string modelId,
     CancellationToken ct = default);
 
   Task StopAsync(CancellationToken ct = default);

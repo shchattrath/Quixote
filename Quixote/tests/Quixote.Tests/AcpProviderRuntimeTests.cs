@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
@@ -456,6 +457,164 @@ public sealed class AcpProviderRuntimeTests
     await runtime.StopAsync();
     await runtime.StopAsync();
     Assert.Equal(RuntimeConnectionState.Offline, runtime.State);
+  }
+
+  [Fact]
+  public async Task SessionNew_ParsesAndDeduplicatesAvailableModels_AndSwitchesLiveViaHttp()
+  {
+    string? receivedSetModel = null;
+    var fake = new FakeAcpTransport((msg, reply) =>
+    {
+      var id = msg["id"]?.GetValue<long>();
+      var method = msg["method"]?.GetValue<string>();
+      switch (method)
+      {
+        case "initialize":
+          reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["protocolVersion"] = 1 } });
+          break;
+        case "session/new":
+          reply(new JsonObject
+          {
+            ["jsonrpc"] = "2.0",
+            ["id"] = id,
+            ["result"] = new JsonObject
+            {
+              ["sessionId"] = "sess-models",
+              ["models"] = new JsonObject
+              {
+                ["currentModelId"] = "claude-sonnet-5.5",
+                ["availableModels"] = new JsonArray
+                {
+                  new JsonObject { ["modelId"] = "auto", ["name"] = "Auto", ["description"] = "Let Copilot pick" },
+                  new JsonObject { ["modelId"] = "auto", ["name"] = "Auto", ["description"] = "Duplicate" },
+                  new JsonObject { ["modelId"] = "claude-sonnet-5.5", ["name"] = "Claude Sonnet 5.5", ["description"] = "Versatile" },
+                  new JsonObject { ["modelId"] = "claude-haiku-4.5", ["name"] = "Claude Haiku 4.5", ["description"] = "Fast" }
+                }
+              }
+            }
+          });
+          break;
+        case "session/set_model":
+          receivedSetModel = msg["params"]?["modelId"]?.GetValue<string>();
+          reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject() });
+          break;
+      }
+      return Task.CompletedTask;
+    });
+
+    await using var runtime = new AcpProviderRuntime(new SingleTransportFactory(fake));
+    await using var host = await QuixoteHostSession.StartAsync(new QuixoteHostOptions
+    {
+      RequireWebUi = false,
+      RuntimeFactory = () => runtime
+    });
+
+    using var http = new HttpClient { BaseAddress = new Uri(host.WebUiUrl) };
+
+    var offlineRes = await http.PostAsJsonAsync("/api/session/model", new { modelId = "claude-haiku-4.5" });
+    Assert.Equal(HttpStatusCode.Conflict, offlineRes.StatusCode);
+
+    var startRes = await http.PostAsJsonAsync("/api/session/start", new
+    {
+      providerId = "copilot",
+      cwd = Path.GetTempPath()
+    });
+    startRes.EnsureSuccessStatusCode();
+
+    var sessionJson = await http.GetFromJsonAsync<JsonElement>("/api/session");
+    Assert.Equal("claude-sonnet-5.5", sessionJson.GetProperty("currentModelId").GetString());
+    var models = sessionJson.GetProperty("availableModels").EnumerateArray().ToList();
+    Assert.Equal(3, models.Count);
+    Assert.Equal("auto", models[0].GetProperty("id").GetString());
+    Assert.Equal("Let Copilot pick", models[0].GetProperty("description").GetString());
+    Assert.Equal("claude-sonnet-5.5", models[1].GetProperty("id").GetString());
+    Assert.Equal("claude-haiku-4.5", models[2].GetProperty("id").GetString());
+
+    var badRes = await http.PostAsJsonAsync("/api/session/model", new { modelId = "   " });
+    Assert.Equal(HttpStatusCode.BadRequest, badRes.StatusCode);
+
+    var switchRes = await http.PostAsJsonAsync("/api/session/model", new { modelId = "claude-haiku-4.5" });
+    switchRes.EnsureSuccessStatusCode();
+    var switchJson = await switchRes.Content.ReadFromJsonAsync<JsonElement>();
+    Assert.Equal("claude-haiku-4.5", switchJson.GetProperty("modelId").GetString());
+    Assert.Equal("claude-haiku-4.5", receivedSetModel);
+
+    var updatedSession = await http.GetFromJsonAsync<JsonElement>("/api/session");
+    Assert.Equal("claude-haiku-4.5", updatedSession.GetProperty("currentModelId").GetString());
+
+    await http.PostAsync("/api/session/stop", null);
+    var stoppedSession = await http.GetFromJsonAsync<JsonElement>("/api/session");
+    Assert.Empty(stoppedSession.GetProperty("availableModels").EnumerateArray());
+    Assert.Equal(JsonValueKind.Null, stoppedSession.GetProperty("currentModelId").ValueKind);
+  }
+
+  [Fact]
+  public async Task SessionNew_FallsBackToConfigOptions_AndSetModelFallsBackToSetConfigOptionOnMethodNotFound()
+  {
+    string? setConfigKey = null;
+    string? setConfigValue = null;
+    var fake = new FakeAcpTransport((msg, reply) =>
+    {
+      var id = msg["id"]?.GetValue<long>();
+      var method = msg["method"]?.GetValue<string>();
+      switch (method)
+      {
+        case "initialize":
+          reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["protocolVersion"] = 1 } });
+          break;
+        case "session/new":
+          reply(new JsonObject
+          {
+            ["jsonrpc"] = "2.0",
+            ["id"] = id,
+            ["result"] = new JsonObject
+            {
+              ["sessionId"] = "sess-cfg",
+              ["configOptions"] = new JsonArray
+              {
+                new JsonObject
+                {
+                  ["id"] = "model",
+                  ["category"] = "model",
+                  ["currentValue"] = "gemini-2.5-pro",
+                  ["options"] = new JsonArray
+                  {
+                    new JsonObject { ["value"] = "gemini-2.5-pro", ["name"] = "Gemini 2.5 Pro" },
+                    new JsonObject { ["value"] = "gemini-2.5-flash", ["name"] = "Gemini 2.5 Flash" }
+                  }
+                }
+              }
+            }
+          });
+          break;
+        case "session/set_model":
+          reply(new JsonObject
+          {
+            ["jsonrpc"] = "2.0",
+            ["id"] = id,
+            ["error"] = new JsonObject { ["code"] = -32601, ["message"] = "Method not found" }
+          });
+          break;
+        case "session/set_config_option":
+          setConfigKey = msg["params"]?["configId"]?.GetValue<string>();
+          setConfigValue = msg["params"]?["value"]?.GetValue<string>();
+          reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject() });
+          break;
+      }
+      return Task.CompletedTask;
+    });
+
+    await using var runtime = new AcpProviderRuntime(new SingleTransportFactory(fake));
+    await runtime.StartAsync(Path.GetTempPath(), null, new RuntimeStartOptions("gemini"));
+
+    Assert.Equal("gemini-2.5-pro", runtime.CurrentModelId);
+    Assert.Equal(2, runtime.AvailableModels.Count);
+    Assert.Equal("gemini-2.5-flash", runtime.AvailableModels[1].Id);
+
+    await runtime.SetModelAsync("gemini-2.5-flash");
+    Assert.Equal("model", setConfigKey);
+    Assert.Equal("gemini-2.5-flash", setConfigValue);
+    Assert.Equal("gemini-2.5-flash", runtime.CurrentModelId);
   }
 
   private sealed class SingleTransportFactory(IAcpTransport transport) : IAcpTransportFactory

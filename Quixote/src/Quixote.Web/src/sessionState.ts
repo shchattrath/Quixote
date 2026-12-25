@@ -1,6 +1,7 @@
 import type {
   ChatWindow,
   ChunkEvent,
+  ModelChangedEvent,
   PermissionOption,
   PermissionRequest,
   PermissionResolvedEvent,
@@ -138,6 +139,13 @@ export function applyWindowClosed(
       [data.id]: { ...existing, status: "closed", updatedAt: new Date().toISOString() },
     },
   };
+}
+
+export function applyModelChanged(
+  current: SessionSnapshot,
+  data: ModelChangedEvent,
+): SessionSnapshot {
+  return { ...current, currentModelId: data.modelId };
 }
 
 export type TranscriptItem =
