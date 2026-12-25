@@ -41,6 +41,7 @@ public sealed class AgentThreadService : IAsyncDisposable
   private readonly string? _sessionFraming;
   private readonly ChatWindowStore _windows = new();
   private readonly object _gate = new();
+  private readonly SemaphoreSlim _promptGate = new(1, 1);
   private readonly List<ThreadMessage> _messages = [];
   private readonly Dictionary<string, int> _toolIndex = new(StringComparer.Ordinal);
   private readonly Dictionary<string, PermissionRequest> _pendingPermissions = new(StringComparer.Ordinal);
@@ -110,42 +111,83 @@ public sealed class AgentThreadService : IAsyncDisposable
       throw new ArgumentException("At least one prompt block is required.", nameof(blocks));
     }
 
-    if (_runtime.State != RuntimeConnectionState.Ready)
+    var state = _runtime.State;
+    if (state is RuntimeConnectionState.Working or RuntimeConnectionState.Stalled or RuntimeConnectionState.WaitingPermission)
     {
-      throw new InvalidOperationException($"Cannot send prompt while runtime is {_runtime.State}.");
+      await CancelTurnAsync(ct).ConfigureAwait(false);
+    }
+    else if (state != RuntimeConnectionState.Ready)
+    {
+      throw new InvalidOperationException($"Cannot send prompt while runtime is {state}.");
     }
 
-    var combined = string.Join("\n", blocks.Select(b => b.Text));
-    IReadOnlyList<PromptBlock> outboundBlocks = blocks;
-    var prependedFraming = false;
-    lock (_gate)
+    await _promptGate.WaitAsync(ct).ConfigureAwait(false);
+    try
     {
-      EndStreams();
-      _messages.Add(new ThreadMessage(
-        Guid.NewGuid().ToString("N"),
-        "user",
-        combined,
-        DateTimeOffset.UtcNow));
-
-      if (!_framingSent && _sessionFraming is not null)
+      if (_runtime.State != RuntimeConnectionState.Ready)
       {
-        prependedFraming = true;
-        outboundBlocks = [new PromptBlock("text", _sessionFraming), .. blocks];
+        throw new InvalidOperationException($"Cannot send prompt while runtime is {_runtime.State}.");
       }
-    }
 
-    var result = await _runtime.SendPromptAsync(outboundBlocks, ct).ConfigureAwait(false);
-    if (prependedFraming)
-    {
+      var combined = string.Join("\n", blocks.Select(b => b.Text));
+      IReadOnlyList<PromptBlock> outboundBlocks = blocks;
+      var prependedFraming = false;
       lock (_gate)
       {
-        _framingSent = true;
+        EndStreams();
+        _messages.Add(new ThreadMessage(
+          Guid.NewGuid().ToString("N"),
+          "user",
+          combined,
+          DateTimeOffset.UtcNow));
+
+        if (!_framingSent && _sessionFraming is not null)
+        {
+          prependedFraming = true;
+          outboundBlocks = [new PromptBlock("text", _sessionFraming), .. blocks];
+        }
       }
+
+      var result = await _runtime.SendPromptAsync(outboundBlocks, ct).ConfigureAwait(false);
+      if (prependedFraming)
+      {
+        lock (_gate)
+        {
+          _framingSent = true;
+        }
+      }
+      return result;
     }
-    return result;
+    finally
+    {
+      _promptGate.Release();
+    }
   }
 
-  public Task CancelTurnAsync(CancellationToken ct = default) => _runtime.CancelTurnAsync(ct);
+  public Task CancelTurnAsync(CancellationToken ct = default)
+  {
+    ClearPendingPermissions();
+    return _runtime.CancelTurnAsync(ct);
+  }
+
+  private void ClearPendingPermissions()
+  {
+    string[] pendingIds;
+    lock (_gate)
+    {
+      if (_pendingPermissions.Count == 0)
+      {
+        return;
+      }
+      pendingIds = [.. _pendingPermissions.Keys];
+      _pendingPermissions.Clear();
+    }
+
+    foreach (var requestId in pendingIds)
+    {
+      Broadcast("permission_resolved", new { requestId, optionId = (string?)null });
+    }
+  }
 
   public Task RespondPermissionAsync(string requestId, string? optionId, CancellationToken ct = default)
   {

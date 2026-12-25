@@ -385,6 +385,13 @@ public sealed class AcpTransportClient(TextReader reader, TextWriter writer) : I
         }
         break;
 
+      case "plan":
+        if (ExtractPlanText(update) is { Length: > 0 } planText)
+        {
+          Invoke(() => OnThoughtChunk?.Invoke(planText));
+        }
+        break;
+
       case "tool_call":
       case "tool_call_update":
         if (GetString(update, "toolCallId") is { } toolCallId)
@@ -453,6 +460,32 @@ public sealed class AcpTransportClient(TextReader reader, TextWriter writer) : I
       error is IOException or ObjectDisposedException or OperationCanceledException)
     {
     }
+  }
+
+  private static string? ExtractPlanText(JsonElement update)
+  {
+    if (!update.TryGetProperty("entries", out var entries) || entries.ValueKind != JsonValueKind.Array)
+    {
+      return null;
+    }
+
+    var lines = new List<string>();
+    foreach (var entry in entries.EnumerateArray())
+    {
+      if (entry.ValueKind != JsonValueKind.Object)
+      {
+        continue;
+      }
+      var text = GetString(entry, "content") ?? GetString(entry, "title");
+      if (string.IsNullOrWhiteSpace(text))
+      {
+        continue;
+      }
+      var status = GetString(entry, "status");
+      lines.Add(string.IsNullOrWhiteSpace(status) ? $"- {text}" : $"- [{status}] {text}");
+    }
+
+    return lines.Count > 0 ? "\n" + string.Join('\n', lines) + "\n" : null;
   }
 
   private static string? ExtractText(JsonElement update)
