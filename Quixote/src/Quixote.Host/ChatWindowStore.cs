@@ -167,6 +167,86 @@ public sealed partial class ChatWindowStore
     }
   }
 
+  public CreateWindowResult UpsertHtml(
+    string html,
+    string? id = null,
+    string? title = null,
+    string? placement = null,
+    int? height = null,
+    string? status = null)
+  {
+    if (height is < 1 or > 10000)
+    {
+      throw new ArgumentException("Window 'height' must be between 1 and 10000.");
+    }
+
+    var resolvedId = string.IsNullOrWhiteSpace(id) ? $"win_{Guid.NewGuid():N}"[..16] : id;
+    ValidateId(resolvedId);
+
+    var resolvedStatus = string.IsNullOrWhiteSpace(status) ? "ready" : status;
+    ValidateStatus(resolvedStatus);
+
+    lock (_gate)
+    {
+      var existing = _windows.GetValueOrDefault(resolvedId);
+      var resolvedPlacement = string.IsNullOrWhiteSpace(placement)
+        ? (existing?.Placement ?? "inline")
+        : placement;
+      ValidatePlacement(resolvedPlacement);
+
+      var payloadObj = new JsonObject
+      {
+        ["html"] = html
+      };
+
+      // Preserve previously pushed `data` (and `height` if omitted) when updating an existing html window.
+      if (existing is not null &&
+          string.Equals(existing.Type, "html", StringComparison.Ordinal) &&
+          existing.Payload.ValueKind == JsonValueKind.Object)
+      {
+        if (existing.Payload.TryGetProperty("data", out var existingData))
+        {
+          payloadObj["data"] = JsonNode.Parse(existingData.GetRawText()) ?? new JsonObject();
+        }
+        else
+        {
+          payloadObj["data"] = new JsonObject();
+        }
+
+        if (height.HasValue)
+        {
+          payloadObj["height"] = height.Value;
+        }
+        else if (existing.Payload.TryGetProperty("height", out var existingHeight) &&
+                 existingHeight.ValueKind == JsonValueKind.Number &&
+                 existingHeight.TryGetInt32(out var h))
+        {
+          payloadObj["height"] = h;
+        }
+      }
+      else
+      {
+        payloadObj["data"] = new JsonObject();
+        if (height.HasValue)
+        {
+          payloadObj["height"] = height.Value;
+        }
+      }
+
+      var body = new JsonObject
+      {
+        ["id"] = resolvedId,
+        ["type"] = "html",
+        ["title"] = string.IsNullOrWhiteSpace(title) ? (existing?.Title ?? resolvedId) : title,
+        ["status"] = resolvedStatus,
+        ["placement"] = resolvedPlacement,
+        ["payload"] = payloadObj
+      };
+
+      return CreateOrUpsert(body);
+    }
+  }
+
   public ChatWindow Patch(string id, JsonObject patch)
   {
     ValidateId(id);

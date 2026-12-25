@@ -38,6 +38,7 @@ public sealed class AgentThreadService : IAsyncDisposable
   private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
   private readonly IProviderRuntime _runtime;
+  private readonly string? _sessionFraming;
   private readonly ChatWindowStore _windows = new();
   private readonly object _gate = new();
   private readonly List<ThreadMessage> _messages = [];
@@ -50,10 +51,12 @@ public sealed class AgentThreadService : IAsyncDisposable
   private int _streamTextIndex = -1;
   private int _streamThoughtIndex = -1;
   private string? _lastReason;
+  private bool _framingSent;
 
-  public AgentThreadService(IProviderRuntime runtime)
+  public AgentThreadService(IProviderRuntime runtime, string? sessionFraming = null)
   {
     _runtime = runtime;
+    _sessionFraming = string.IsNullOrWhiteSpace(sessionFraming) ? null : sessionFraming;
     _runtime.OnStateChanged += HandleStateChanged;
     _runtime.OnTextChunk += HandleTextChunk;
     _runtime.OnThoughtChunk += HandleThoughtChunk;
@@ -93,13 +96,14 @@ public sealed class AgentThreadService : IAsyncDisposable
       _windows.Clear();
       ResetStreams();
       _lastReason = null;
+      _framingSent = false;
     }
 
     await _runtime.StartAsync(cwd, mcpServers, options, ct).ConfigureAwait(false);
     return GetSnapshot();
   }
 
-  public Task<TurnResult> SendPromptAsync(IReadOnlyList<PromptBlock> blocks, CancellationToken ct = default)
+  public async Task<TurnResult> SendPromptAsync(IReadOnlyList<PromptBlock> blocks, CancellationToken ct = default)
   {
     if (blocks.Count == 0)
     {
@@ -112,6 +116,8 @@ public sealed class AgentThreadService : IAsyncDisposable
     }
 
     var combined = string.Join("\n", blocks.Select(b => b.Text));
+    IReadOnlyList<PromptBlock> outboundBlocks = blocks;
+    var prependedFraming = false;
     lock (_gate)
     {
       EndStreams();
@@ -120,9 +126,23 @@ public sealed class AgentThreadService : IAsyncDisposable
         "user",
         combined,
         DateTimeOffset.UtcNow));
+
+      if (!_framingSent && _sessionFraming is not null)
+      {
+        prependedFraming = true;
+        outboundBlocks = [new PromptBlock("text", _sessionFraming), .. blocks];
+      }
     }
 
-    return _runtime.SendPromptAsync(blocks, ct);
+    var result = await _runtime.SendPromptAsync(outboundBlocks, ct).ConfigureAwait(false);
+    if (prependedFraming)
+    {
+      lock (_gate)
+      {
+        _framingSent = true;
+      }
+    }
+    return result;
   }
 
   public Task CancelTurnAsync(CancellationToken ct = default) => _runtime.CancelTurnAsync(ct);
@@ -143,6 +163,23 @@ public sealed class AgentThreadService : IAsyncDisposable
   public ChatWindow CreateOrUpsertWindow(JsonObject body)
   {
     var result = _windows.CreateOrUpsert(body);
+    return PublishUpsertedWindow(result);
+  }
+
+  public ChatWindow UpsertHtmlWindow(
+    string html,
+    string? id = null,
+    string? title = null,
+    string? placement = null,
+    int? height = null,
+    string? status = null)
+  {
+    var result = _windows.UpsertHtml(html, id, title, placement, height, status);
+    return PublishUpsertedWindow(result);
+  }
+
+  private ChatWindow PublishUpsertedWindow(CreateWindowResult result)
+  {
     if (result.Created)
     {
       ThreadMessage anchor;
