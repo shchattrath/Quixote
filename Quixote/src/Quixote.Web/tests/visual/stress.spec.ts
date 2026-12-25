@@ -242,7 +242,7 @@ test("stress 2: ChatWindow SSE bursts, out-of-order versions, broken->valid Merm
   await expect(page.getByTestId("chat-window:win-mmd-empty")).not.toContainText("Rendering diagram");
 
   // 3. Mermaid XSS must not execute
-  await expect(page.getByTestId("chat-window:win-mmd-xss").locator("svg")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByTestId("chat-window:win-mmd-xss").locator(".mermaid-stage svg")).toBeVisible({ timeout: 10000 });
   const mmdXss = await page.evaluate(() => (window as unknown as { __mmdXss?: number }).__mmdXss);
   expect(mmdXss).toBeUndefined();
 

@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const {
   RunnerSupervisor,
+  buildCspForRequest,
   buildRuntimeEnvironment,
   isAllowedExternalUrl,
   resolveRuntimePaths,
@@ -33,6 +34,23 @@ test("isAllowedExternalUrl only permits http and https schemes", () => {
   assert.equal(isAllowedExternalUrl("file:///etc/passwd"), false);
   assert.equal(isAllowedExternalUrl("javascript:alert(1)"), false);
   assert.equal(isAllowedExternalUrl("not a url"), false);
+});
+
+test("buildCspForRequest applies locked mainFrame CSP and strict sandbox subFrame CSP for window frames", () => {
+  const origin = "http://127.0.0.1:54321";
+  const mainCsp = buildCspForRequest(`${origin}/`, origin, "mainFrame");
+  assert.ok(mainCsp.includes("frame-src 'self'"));
+  assert.ok(mainCsp.includes("script-src 'self'"));
+  assert.ok(!mainCsp.includes("script-src 'unsafe-inline'"));
+
+  const frameCsp = buildCspForRequest(`${origin}/api/windows/win-1/frame?v=1&theme=light`, origin, "subFrame");
+  assert.ok(frameCsp.includes("default-src 'none'"));
+  assert.ok(frameCsp.includes("script-src 'unsafe-inline'"));
+  assert.ok(frameCsp.includes("connect-src 'none'"));
+  assert.ok(frameCsp.includes("frame-ancestors 'self'"));
+
+  assert.equal(buildCspForRequest("https://evil.example/api/windows/win-1/frame", origin, "subFrame"), null);
+  assert.equal(buildCspForRequest(`${origin}/api/session`, origin, "xhr"), null);
 });
 
 test("resolveRuntimePaths selects platform binaries for packaged bundles", () => {

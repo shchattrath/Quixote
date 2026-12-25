@@ -141,7 +141,7 @@ test("renders Native Markdown, mermaid & code_preview ChatWindows, live window_p
   await expect(page.locator(".bubble-markdown h3")).toHaveText("Architecture Overview");
   await expect(page.locator(".bubble-markdown table")).toBeVisible();
   await expect(page.getByTestId("chat-window:win-mmd")).toContainText("v2");
-  await expect(page.getByTestId("chat-window:win-mmd").locator("svg")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByTestId("chat-window:win-mmd").locator(".mermaid-stage svg")).toBeVisible({ timeout: 10000 });
   await expect(page.getByTestId("chat-window:win-code")).toContainText("applyWindowPatched");
   await expect(page.getByTestId("chat-window:win-code").locator(".code-line.is-highlighted")).toHaveCount(2);
 

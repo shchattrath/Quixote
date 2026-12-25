@@ -2,6 +2,7 @@ const { app, BrowserWindow, Menu, session, shell } = require("electron");
 const path = require("node:path");
 const {
   RunnerSupervisor,
+  buildCspForRequest,
   buildRuntimeEnvironment,
   isAllowedExternalUrl,
   resolveRuntimePaths,
@@ -126,33 +127,19 @@ function configureSecurityPolicies() {
   });
 
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
-    if (
-      !allowedOrigin ||
-      !details.url.startsWith(allowedOrigin) ||
-      (details.resourceType !== "mainFrame" && details.resourceType !== "subFrame")
-    ) {
+    const csp = buildCspForRequest(details.url, allowedOrigin, details.resourceType);
+    if (!csp) {
       callback({ cancel: false });
       return;
     }
 
-    const csp = [
-      "default-src 'self'",
-      "script-src 'self' 'sha256-+Cqndwm918d05kNVBzgX0yvxYXoDnDMMG/cYdpiU7gE='",
-      "style-src 'self' 'unsafe-inline'",
-      "font-src 'self'",
-      "img-src 'self' data: blob:",
-      "connect-src 'self'",
-      "object-src 'none'",
-      "base-uri 'self'",
-      "frame-ancestors 'none'",
-    ].join("; ");
-
-    callback({
-      responseHeaders: {
-        ...details.responseHeaders,
-        "Content-Security-Policy": [csp],
-      },
-    });
+    const headers = Object.fromEntries(
+      Object.entries(details.responseHeaders ?? {}).filter(
+        ([key]) => key.toLowerCase() !== "content-security-policy",
+      ),
+    );
+    headers["Content-Security-Policy"] = [csp];
+    callback({ responseHeaders: headers });
   });
 }
 
