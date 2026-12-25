@@ -99,6 +99,8 @@ export function applyWindowCreated(
 ): SessionSnapshot {
   const win = "window" in payload ? payload.window : payload;
   const anchor = "window" in payload ? payload.message : null;
+  const prev = current.windows?.[win.id];
+  if (prev && win.version < prev.version) return current;
   const windows = { ...(current.windows ?? {}), [win.id]: win };
   const hasAnchor = current.messages.some(
     (item) => item.role === "window" && item.windowId === win.id,
@@ -119,8 +121,6 @@ export function applyWindowCreated(
 }
 
 export function applyWindowPatched(current: SessionSnapshot, win: ChatWindow): SessionSnapshot {
-  const prev = current.windows?.[win.id];
-  if (prev && win.version < prev.version) return current;
   return applyWindowCreated(current, win);
 }
 

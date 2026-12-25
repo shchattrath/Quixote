@@ -114,8 +114,20 @@ function MermaidRenderer({ window: win, theme }: WindowRendererProps) {
     );
   }
 
+  if (!source.trim()) {
+    return (
+      <div className="window-loading" role="status">
+        {win.status === "streaming" ? "Waiting for diagram…" : "No diagram source."}
+      </div>
+    );
+  }
+
   if (!svg) {
-    return <div className="window-loading">Rendering diagram…</div>;
+    return (
+      <div className="window-loading" role="status">
+        Rendering diagram…
+      </div>
+    );
   }
 
   return (
@@ -133,7 +145,9 @@ function CodePreviewRenderer({ window: win }: WindowRendererProps) {
   const language = typeof win.payload?.language === "string" ? win.payload.language : "text";
   const filePath = typeof win.payload?.filePath === "string" ? win.payload.filePath : undefined;
   const startLine =
-    typeof win.payload?.startLine === "number" && win.payload.startLine > 0
+    typeof win.payload?.startLine === "number" &&
+    Number.isInteger(win.payload.startLine) &&
+    win.payload.startLine > 0
       ? win.payload.startLine
       : 1;
   const highlightLines = Array.isArray(win.payload?.highlightLines)
