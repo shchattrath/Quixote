@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Play, RotateCw, Square } from "lucide-react";
+import { PanelLeft, Play, RotateCw, Square } from "lucide-react";
 import { ActivityStack, ThinkingIndicator } from "./ActivityStack";
 import { api } from "./api";
 import { ChatWindowCard } from "./ChatWindowCard";
 import { MarkdownContent } from "./MarkdownContent";
 import { SettingsMenu } from "./SettingsMenu";
+import { ThreadSidebar } from "./ThreadSidebar";
 import {
   applyChunk,
   applyModelChanged,
@@ -25,11 +26,27 @@ import type {
   ProviderInfo,
   SessionMessage,
   SessionSnapshot,
+  ThreadSummary,
 } from "./types";
 
 type Theme = "light" | "dark";
 
 const THEME_STORAGE_KEY = "quixote-theme";
+const SIDEBAR_STORAGE_KEY = "quixote-sidebar-open";
+const NARROW_QUERY = "(max-width: 719px)";
+
+function readInitialSidebarOpen(): boolean {
+  if (typeof window !== "undefined" && window.matchMedia(NARROW_QUERY).matches) {
+    return false;
+  }
+  try {
+    const saved = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
+    if (saved === "false") return false;
+  } catch {
+    // Ignore storage access errors in restricted contexts.
+  }
+  return true;
+}
 
 function readInitialTheme(): Theme {
   try {
@@ -81,12 +98,42 @@ export default function App() {
   const [modelError, setModelError] = useState<string | null>(null);
   const [sseDisconnected, setSseDisconnected] = useState(false);
   const [theme, setTheme] = useState<Theme>(readInitialTheme);
+  const [threadsSupported, setThreadsSupported] = useState(false);
+  const [threads, setThreads] = useState<ThreadSummary[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [isNarrow, setIsNarrow] = useState(() =>
+    typeof window !== "undefined" ? window.matchMedia(NARROW_QUERY).matches : false,
+  );
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(readInitialSidebarOpen);
   const listRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const sidebarToggleRef = useRef<HTMLButtonElement>(null);
+  const resumeBtnRef = useRef<HTMLButtonElement>(null);
   const hadDisconnectRef = useRef(false);
   const sessionEpochRef = useRef(0);
   const openingStateEpoch = useRef(0);
+  const threadReqSeqRef = useRef(0);
+  const threadsRef = useRef<ThreadSummary[]>([]);
+  const activeThreadIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    threadsRef.current = threads;
+  }, [threads]);
+
+  useEffect(() => {
+    activeThreadIdRef.current = activeThreadId;
+  }, [activeThreadId]);
+
+  useEffect(() => {
+    const media = window.matchMedia(NARROW_QUERY);
+    const onChange = (event: MediaQueryListEvent) => {
+      setIsNarrow(event.matches);
+      if (event.matches) setSidebarOpen(false);
+    };
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -132,13 +179,33 @@ export default function App() {
     return snapshot;
   }, []);
 
+  const syncHeaderConfig = useCallback((snapshot: SessionSnapshot, thread?: ThreadSummary) => {
+    const nextProvider = snapshot.providerId || thread?.providerId;
+    const nextCwd = snapshot.cwd || thread?.cwd;
+    if (nextProvider) setProviderId(nextProvider);
+    if (nextCwd) setCwd(nextCwd);
+  }, []);
+
   const loadInitial = useCallback(async () => {
     try {
-      const [health, snapshot] = await Promise.all([api.health(), refreshSession("connect")]);
+      let threadError = "";
+      const [health, snapshot, threadData] = await Promise.all([
+        api.health(),
+        refreshSession("connect"),
+        api.threads.list().catch((cause) => {
+          threadError = cause instanceof Error ? cause.message : String(cause);
+          return null;
+        }),
+      ]);
       setProviders(health.providers);
       setProviderId((current) => current || snapshot.providerId || health.providers[0]?.id || "");
       setCwd((current) => current || snapshot.cwd || "");
-      setError("");
+      if (threadData) {
+        setThreadsSupported(true);
+        setThreads(threadData.threads);
+        setActiveThreadId(threadData.activeThreadId);
+      }
+      setError(threadError);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
@@ -214,8 +281,23 @@ export default function App() {
         bump();
         setSession((current) => applyModelChanged(current, data));
       },
+      onThreadsChanged: (data) => {
+        if (!data || !Array.isArray(data.threads)) return;
+        setThreadsSupported(true);
+        setThreads(data.threads);
+        setActiveThreadId(data.activeThreadId);
+      },
+      onThreadSnapshot: (data) => {
+        bump();
+        openingStateEpoch.current = 0;
+        stickToBottomRef.current = true;
+        setModelError(null);
+        setSession(data);
+        const active = threadsRef.current.find((item) => item.id === activeThreadIdRef.current);
+        syncHeaderConfig(data, active);
+      },
     });
-  }, [refreshSession]);
+  }, [refreshSession, syncHeaderConfig]);
 
   const lastMessage = session.messages[session.messages.length - 1];
   const lastMessageLength = lastMessage?.text.length ?? 0;
@@ -267,12 +349,16 @@ export default function App() {
         providerId: providerId || providers[0]?.id || "",
         cwd: cwd.trim() || ".",
       });
+      sessionEpochRef.current += 1;
+      openingStateEpoch.current = 0;
       setSession(next);
     });
 
   const handleStop = () =>
     void runAction(async () => {
       const next = await api.stop();
+      sessionEpochRef.current += 1;
+      openingStateEpoch.current = 0;
       setSession(next);
     });
 
@@ -285,6 +371,7 @@ export default function App() {
   const handleSend = () => {
     const text = draft.trim();
     if (!text || busy || !canCompose) return;
+    const reqSeq = threadReqSeqRef.current;
     sessionEpochRef.current += 1;
     openingStateEpoch.current = 0;
     const optimisticId = `user-${Date.now()}`;
@@ -304,27 +391,37 @@ export default function App() {
     void api
       .prompt(text)
       .then((result) => {
+        if (threadReqSeqRef.current !== reqSeq) return;
         if (result.error) {
           setError(result.error);
           setDraft((current) => current || text);
-          void api.session().then(setSession).catch(() => {
-            setSession((current) => ({
-              ...current,
-              state: "Ready",
-              messages: current.messages.filter((item) => item.id !== optimisticId),
-            }));
+          void api.session().then((snap) => {
+            if (threadReqSeqRef.current === reqSeq) setSession(snap);
+          }).catch(() => {
+            if (threadReqSeqRef.current === reqSeq) {
+              setSession((current) => ({
+                ...current,
+                state: "Ready",
+                messages: current.messages.filter((item) => item.id !== optimisticId),
+              }));
+            }
           });
         }
       })
       .catch((cause) => {
+        if (threadReqSeqRef.current !== reqSeq) return;
         setError(cause instanceof Error ? cause.message : String(cause));
         setDraft((current) => current || text);
-        void api.session().then(setSession).catch(() => {
-          setSession((current) => ({
-            ...current,
-            state: current.state === "Working" ? "Ready" : current.state,
-            messages: current.messages.filter((item) => item.id !== optimisticId),
-          }));
+        void api.session().then((snap) => {
+          if (threadReqSeqRef.current === reqSeq) setSession(snap);
+        }).catch(() => {
+          if (threadReqSeqRef.current === reqSeq) {
+            setSession((current) => ({
+              ...current,
+              state: current.state === "Working" ? "Ready" : current.state,
+              messages: current.messages.filter((item) => item.id !== optimisticId),
+            }));
+          }
         });
       });
   };
@@ -357,6 +454,116 @@ export default function App() {
       }));
     });
 
+  const toggleSidebar = () => {
+    setSidebarOpen((current) => {
+      const next = !current;
+      if (!isNarrow) {
+        try {
+          window.localStorage.setItem(SIDEBAR_STORAGE_KEY, String(next));
+        } catch {
+          // Ignore storage access errors.
+        }
+      }
+      return next;
+    });
+  };
+
+  const closeNarrowSidebar = useCallback(() => {
+    setSidebarOpen(false);
+    requestAnimationFrame(() => sidebarToggleRef.current?.focus());
+  }, []);
+
+  const handleNewChat = () => {
+    const seq = ++threadReqSeqRef.current;
+    sessionEpochRef.current += 1;
+    openingStateEpoch.current = 0;
+    setBusy(true);
+    setError("");
+    setModelError(null);
+    void api.threads
+      .create({
+        providerId: providerId || undefined,
+        cwd: cwd.trim() || undefined,
+      })
+      .then((res) => {
+        if (threadReqSeqRef.current !== seq) return;
+        sessionEpochRef.current += 1;
+        openingStateEpoch.current = 0;
+        stickToBottomRef.current = true;
+        setThreadsSupported(true);
+        setActiveThreadId(res.activeThreadId);
+        setThreads((current) => [res.thread, ...current.filter((item) => item.id !== res.thread.id)]);
+        setSession(res.snapshot);
+        syncHeaderConfig(res.snapshot, res.thread);
+        setDraft("");
+        if (isNarrow) setSidebarOpen(false);
+        requestAnimationFrame(() => {
+          if (
+            res.snapshot.state === "Ready" ||
+            res.snapshot.state === "Working" ||
+            res.snapshot.state === "Stalled" ||
+            res.snapshot.state === "WaitingPermission"
+          ) {
+            inputRef.current?.focus();
+          } else if (isNarrow) {
+            sidebarToggleRef.current?.focus();
+          }
+        });
+      })
+      .catch((cause) => {
+        if (threadReqSeqRef.current === seq) {
+          setError(cause instanceof Error ? cause.message : String(cause));
+        }
+      })
+      .finally(() => {
+        if (threadReqSeqRef.current === seq) setBusy(false);
+      });
+  };
+
+  const handleSelectThread = (threadId: string) => {
+    const seq = ++threadReqSeqRef.current;
+    sessionEpochRef.current += 1;
+    openingStateEpoch.current = 0;
+    const thread = threads.find((item) => item.id === threadId);
+    setBusy(true);
+    setError("");
+    setModelError(null);
+    void api.threads
+      .select(threadId)
+      .then((res) => {
+        if (threadReqSeqRef.current !== seq) return;
+        sessionEpochRef.current += 1;
+        openingStateEpoch.current = 0;
+        stickToBottomRef.current = true;
+        setActiveThreadId(res.activeThreadId);
+        setSession(res.snapshot);
+        syncHeaderConfig(res.snapshot, thread);
+        if (isNarrow) setSidebarOpen(false);
+        requestAnimationFrame(() => {
+          if (res.snapshot.state === "Offline" && res.snapshot.messages.length > 0) {
+            resumeBtnRef.current?.focus();
+          } else if (
+            res.snapshot.state === "Ready" ||
+            res.snapshot.state === "Working" ||
+            res.snapshot.state === "Stalled" ||
+            res.snapshot.state === "WaitingPermission"
+          ) {
+            inputRef.current?.focus();
+          } else if (isNarrow) {
+            sidebarToggleRef.current?.focus();
+          }
+        });
+      })
+      .catch((cause) => {
+        if (threadReqSeqRef.current === seq) {
+          setError(cause instanceof Error ? cause.message : String(cause));
+        }
+      })
+      .finally(() => {
+        if (threadReqSeqRef.current === seq) setBusy(false);
+      });
+  };
+
   const isRunning =
     session.state === "Ready" ||
     session.state === "Working" ||
@@ -380,10 +587,29 @@ export default function App() {
   const showStandaloneThinking =
     session.state === "Working" && lastTranscriptItem?.kind !== "activity";
 
+  const showColdResume = session.state === "Offline" && session.messages.length > 0;
+
   return (
-    <div className="overlay-shell">
+    <div
+      className={`overlay-shell ${threadsSupported && sidebarOpen && !isNarrow ? "sidebar-open" : ""}`}
+    >
       <header className="topbar overlay-topbar">
         <div className="overlay-brand">
+          {threadsSupported && (
+            <button
+              ref={sidebarToggleRef}
+              type="button"
+              className="sidebar-toggle-btn"
+              data-testid="sidebar-toggle"
+              aria-label={sidebarOpen ? "Hide chat history" : "Show chat history"}
+              aria-expanded={sidebarOpen}
+              aria-controls="thread-sidebar"
+              title={sidebarOpen ? "Hide chat history" : "Show chat history"}
+              onClick={toggleSidebar}
+            >
+              <PanelLeft size={16} aria-hidden="true" />
+            </button>
+          )}
           <strong>Quixote</strong>
           <span
             className={`pill status-pill tone-${stateTone(session.state)}`}
@@ -450,37 +676,52 @@ export default function App() {
         </div>
       </header>
 
-      {bannerText && (
-        <div className="banner error overlay-banner" data-testid="status-banner" role="alert">
-          <span className="overlay-banner-text" title={bannerText}>
-            {bannerText}
-          </span>
-          <div className="row">
-            {canCancel && (
-              <button type="button" className="btn" disabled={busy} onClick={handleCancel}>
-                Cancel turn
-              </button>
-            )}
-            {!isRunning && (
-              <button type="button" className="btn" disabled={busy} onClick={handleStart}>
-                Retry
-              </button>
-            )}
-            {error && (
-              <button type="button" className="btn" onClick={() => setError("")}>
-                Dismiss
-              </button>
-            )}
-          </div>
-        </div>
-      )}
+      <div className="overlay-body">
+        {threadsSupported && (
+          <ThreadSidebar
+            open={sidebarOpen}
+            isNarrow={isNarrow}
+            threads={threads}
+            activeThreadId={activeThreadId}
+            busy={busy}
+            onNewChat={handleNewChat}
+            onSelectThread={handleSelectThread}
+            onClose={closeNarrowSidebar}
+          />
+        )}
 
-      <main
-        className="chat-thread"
-        data-testid="message-list"
-        ref={listRef}
-        onScroll={handleThreadScroll}
-      >
+        <div className="overlay-main">
+          {bannerText && (
+            <div className="banner error overlay-banner" data-testid="status-banner" role="alert">
+              <span className="overlay-banner-text" title={bannerText}>
+                {bannerText}
+              </span>
+              <div className="row">
+                {canCancel && (
+                  <button type="button" className="btn" disabled={busy} onClick={handleCancel}>
+                    Cancel turn
+                  </button>
+                )}
+                {!isRunning && (
+                  <button type="button" className="btn" disabled={busy} onClick={handleStart}>
+                    Retry
+                  </button>
+                )}
+                {error && (
+                  <button type="button" className="btn" onClick={() => setError("")}>
+                    Dismiss
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          <main
+            className="chat-thread"
+            data-testid="message-list"
+            ref={listRef}
+            onScroll={handleThreadScroll}
+          >
         {session.messages.length === 0 && !showStandaloneThinking && (
           <div className="empty">
             {session.state === "Ready"
@@ -580,9 +821,28 @@ export default function App() {
             </div>
           </section>
         ))}
-      </main>
+          </main>
 
-      <footer className="composer" data-testid="chat-composer">
+          {showColdResume && (
+            <div className="cold-thread-wrap">
+              <div className="cold-thread-bar" data-testid="cold-thread-bar">
+                <span className="cold-thread-label" role="status">Saved conversation · Offline</span>
+                <button
+                  ref={resumeBtnRef}
+                  type="button"
+                  className="btn primary"
+                  data-testid="cold-thread-resume"
+                  disabled={busy || (!providerId && providers.length === 0)}
+                  onClick={handleStart}
+                >
+                  <Play size={14} aria-hidden="true" />
+                  Resume
+                </button>
+              </div>
+            </div>
+          )}
+
+          <footer className="composer" data-testid="chat-composer">
         <div className="composer-card">
           <textarea
             ref={inputRef}
@@ -622,7 +882,9 @@ export default function App() {
             </div>
           </div>
         </div>
-      </footer>
+          </footer>
+        </div>
+      </div>
 
       <SettingsMenu
         theme={theme}
