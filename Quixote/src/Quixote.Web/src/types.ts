@@ -133,3 +133,38 @@ export interface ModelChangedEvent {
 export interface WindowClosedEvent {
   id: string;
 }
+
+export interface ThreadSummary {
+  id: string;
+  title: string;
+  providerId: string | null;
+  modelId?: string | null;
+  cwd: string | null;
+  acpSessionId?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  preview?: string | null;
+  messageCount: number;
+}
+
+export interface ThreadsResponse {
+  activeThreadId: string | null;
+  threads: ThreadSummary[];
+}
+
+export interface CreateThreadResponse {
+  activeThreadId: string;
+  thread: ThreadSummary;
+  snapshot: SessionSnapshot;
+}
+
+export interface SelectThreadResponse {
+  activeThreadId: string;
+  snapshot: SessionSnapshot;
+}
+
+export interface DeleteThreadResponse {
+  deletedId: string;
+  activeThreadId: string | null;
+  snapshot: SessionSnapshot;
+}

@@ -1,20 +1,35 @@
 import type {
   ChatWindow,
   ChunkEvent,
+  CreateThreadResponse,
+  DeleteThreadResponse,
   HealthResponse,
   ModelChangedEvent,
   ModelOption,
   PermissionRequest,
   PermissionResolvedEvent,
   PromptResponse,
+  SelectThreadResponse,
   SessionSnapshot,
   StartSessionRequest,
   StateEvent,
+  ThreadsResponse,
+  ThreadSummary,
   ToolUpdateEvent,
   TurnCompletedEvent,
   WindowClosedEvent,
   WindowCreatedEvent,
 } from "./types";
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(path, {
@@ -42,7 +57,10 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
       message = [error.error, error.message, error.detail]
         .find((item): item is string => typeof item === "string" && item.trim().length > 0)?.trim() ?? "";
     }
-    throw new Error(message || `Request failed (${response.status}${response.statusText ? ` ${response.statusText}` : ""})`);
+    throw new ApiError(
+      response.status,
+      message || `Request failed (${response.status}${response.statusText ? ` ${response.statusText}` : ""})`,
+    );
   }
   return value as T;
 }
@@ -69,6 +87,8 @@ export interface SessionEventHandlers {
   onWindowPatched: (data: ChatWindow) => void;
   onWindowClosed: (data: WindowClosedEvent) => void;
   onModelChanged?: (data: ModelChangedEvent) => void;
+  onThreadsChanged?: (data: ThreadsResponse) => void;
+  onThreadSnapshot?: (data: SessionSnapshot) => void;
 }
 
 const enc = encodeURIComponent;
@@ -92,6 +112,30 @@ export const api = {
       `/api/session/permissions/${enc(requestId)}`,
       allowAllForSession ? { optionId, allowAllForSession: true } : { optionId },
     ),
+  threads: {
+    list: async (): Promise<ThreadsResponse | null> => {
+      try {
+        const res = await call<unknown>("GET", "/api/threads");
+        if (!res || typeof res !== "object" || !Array.isArray((res as ThreadsResponse).threads)) {
+          return null;
+        }
+        return res as ThreadsResponse;
+      } catch (err) {
+        if (err instanceof ApiError && (err.status === 404 || err.status === 501)) {
+          return null;
+        }
+        throw err;
+      }
+    },
+    create: (body?: { title?: string; providerId?: string; cwd?: string }) =>
+      call<CreateThreadResponse>("POST", "/api/threads", body ?? {}),
+    select: (id: string) =>
+      call<SelectThreadResponse>("POST", `/api/threads/${enc(id)}/select`),
+    rename: (id: string, title: string) =>
+      call<ThreadSummary>("PATCH", `/api/threads/${enc(id)}`, { title }),
+    delete: (id: string) =>
+      call<DeleteThreadResponse>("DELETE", `/api/threads/${enc(id)}`),
+  },
   subscribeEvents: (handlers: SessionEventHandlers): (() => void) => {
     const source = new EventSource("/api/events");
     source.onopen = handlers.onOpen;
@@ -116,6 +160,12 @@ export const api = {
     listen<WindowClosedEvent>("window_closed", handlers.onWindowClosed);
     if (handlers.onModelChanged) {
       listen<ModelChangedEvent>("model_changed", handlers.onModelChanged);
+    }
+    if (handlers.onThreadsChanged) {
+      listen<ThreadsResponse>("threads_changed", handlers.onThreadsChanged);
+    }
+    if (handlers.onThreadSnapshot) {
+      listen<SessionSnapshot>("thread_snapshot", handlers.onThreadSnapshot);
     }
 
     return () => source.close();

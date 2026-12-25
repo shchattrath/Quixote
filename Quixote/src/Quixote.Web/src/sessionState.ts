@@ -8,6 +8,7 @@ import type {
   SessionMessage,
   SessionSnapshot,
   StateEvent,
+  ThreadSummary,
   ToolUpdateEvent,
   WindowClosedEvent,
   WindowCreatedEvent,
@@ -146,6 +147,73 @@ export function applyModelChanged(
   data: ModelChangedEvent,
 ): SessionSnapshot {
   return { ...current, currentModelId: data.modelId };
+}
+
+export type ThreadRecencyBucket = "Today" | "Yesterday" | "Previous 7 days" | "Older";
+
+export interface ThreadGroup {
+  label: ThreadRecencyBucket;
+  threads: ThreadSummary[];
+}
+
+const BUCKET_ORDER: ThreadRecencyBucket[] = [
+  "Today",
+  "Yesterday",
+  "Previous 7 days",
+  "Older",
+];
+
+export function groupThreadsByRecency(
+  threads: ThreadSummary[],
+  now: number | Date = Date.now(),
+): ThreadGroup[] {
+  const ref = now instanceof Date ? now : new Date(now);
+  const y = ref.getFullYear();
+  const m = ref.getMonth();
+  const d = ref.getDate();
+  const todayStart = new Date(y, m, d).getTime();
+  const yesterdayStart = new Date(y, m, d - 1).getTime();
+  const weekStart = new Date(y, m, d - 6).getTime();
+
+  const buckets: Record<ThreadRecencyBucket, ThreadSummary[]> = {
+    Today: [],
+    Yesterday: [],
+    "Previous 7 days": [],
+    Older: [],
+  };
+
+  const sorted = [...threads].sort((a, b) => {
+    const ta = Date.parse(a.updatedAt);
+    const tb = Date.parse(b.updatedAt);
+    return (Number.isNaN(tb) ? 0 : tb) - (Number.isNaN(ta) ? 0 : ta);
+  });
+
+  for (const thread of sorted) {
+    const ts = Date.parse(thread.updatedAt);
+    let label: ThreadRecencyBucket = "Older";
+    if (!Number.isNaN(ts)) {
+      if (ts >= todayStart) label = "Today";
+      else if (ts >= yesterdayStart) label = "Yesterday";
+      else if (ts >= weekStart) label = "Previous 7 days";
+    }
+    buckets[label].push(thread);
+  }
+
+  return BUCKET_ORDER.map((label) => ({ label, threads: buckets[label] })).filter(
+    (group) => group.threads.length > 0,
+  );
+}
+
+export function formatThreadTime(iso: string, now: number | Date = Date.now()): string {
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return "";
+  const date = new Date(ts);
+  const ref = now instanceof Date ? now : new Date(now);
+  const todayStart = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate()).getTime();
+  if (ts >= todayStart) {
+    return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+  return date.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
 export type TranscriptItem =
