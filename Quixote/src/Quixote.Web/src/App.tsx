@@ -80,6 +80,7 @@ export default function App() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const hadDisconnectRef = useRef(false);
   const sessionEpochRef = useRef(0);
+  const openingStateEpoch = useRef(0);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -95,21 +96,30 @@ export default function App() {
     }
   };
 
+  const refreshSession = useCallback(async (reason: "connect" | "turn") => {
+    let epoch = sessionEpochRef.current;
+    let snapshot = await api.session();
+    // Only retry a read overtaken by the stream's opening state. Ordinary
+    // updates and new prompts must never trigger a replacement snapshot.
+    if (reason === "connect" && epoch < openingStateEpoch.current) {
+      epoch = sessionEpochRef.current;
+      snapshot = await api.session();
+    }
+    if (sessionEpochRef.current === epoch) setSession(snapshot);
+    return snapshot;
+  }, []);
+
   const loadInitial = useCallback(async () => {
-    const epoch = sessionEpochRef.current;
     try {
-      const [health, snapshot] = await Promise.all([api.health(), api.session()]);
+      const [health, snapshot] = await Promise.all([api.health(), refreshSession("connect")]);
       setProviders(health.providers);
-      if (sessionEpochRef.current === epoch) {
-        setSession(snapshot);
-      }
       setProviderId((current) => current || snapshot.providerId || health.providers[0]?.id || "");
       setCwd((current) => current || snapshot.cwd || "");
       setError("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
-  }, []);
+  }, [refreshSession]);
 
   useEffect(() => {
     void loadInitial();
@@ -119,18 +129,14 @@ export default function App() {
     const bump = () => {
       sessionEpochRef.current += 1;
     };
+    let awaitingState = true;
     return api.subscribeEvents({
       onOpen: () => {
+        awaitingState = true;
         setSseDisconnected(false);
         if (hadDisconnectRef.current) {
           hadDisconnectRef.current = false;
-          const epoch = sessionEpochRef.current;
-          void api
-            .session()
-            .then((snapshot) => {
-              if (sessionEpochRef.current === epoch) setSession(snapshot);
-            })
-            .catch(() => {});
+          void refreshSession("connect").catch(() => {});
         }
       },
       onError: () => {
@@ -139,6 +145,10 @@ export default function App() {
       },
       onState: (data) => {
         bump();
+        if (awaitingState) {
+          openingStateEpoch.current = sessionEpochRef.current;
+          awaitingState = false;
+        }
         setSession((current) => applyStateEvent(current, data));
       },
       onTextChunk: (data) => {
@@ -163,13 +173,7 @@ export default function App() {
       },
       onTurnCompleted: (data) => {
         if (data.error) setError(data.error);
-        const epoch = sessionEpochRef.current;
-        void api
-          .session()
-          .then((snapshot) => {
-            if (sessionEpochRef.current === epoch) setSession(snapshot);
-          })
-          .catch(() => {});
+        void refreshSession("turn").catch(() => {});
       },
       onWindowCreated: (win) => {
         bump();
@@ -184,7 +188,7 @@ export default function App() {
         setSession((current) => applyWindowClosed(current, data));
       },
     });
-  }, []);
+  }, [refreshSession]);
 
   const lastMessage = session.messages[session.messages.length - 1];
   const lastMessageLength = lastMessage?.text.length ?? 0;
@@ -255,6 +259,7 @@ export default function App() {
     const text = draft.trim();
     if (!text || busy || !canCompose) return;
     sessionEpochRef.current += 1;
+    openingStateEpoch.current = 0;
     const optimisticId = `user-${Date.now()}`;
     setDraft("");
     setError("");

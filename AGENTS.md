@@ -52,6 +52,12 @@ Commit proof screenshots to the feature branch (e.g. `docs/pr-proofs/<pr-slug>/`
 
 If no new tests were added, explain why under `# Testing` and list the exact checks run.
 
+### Testing asynchronous chat changes
+
+- For a change to prompts, streaming, cancellation or permissions, extend one existing scenario with the event order most likely to break the user’s task. Keep the component under review real. Use the fake ACP transport for provider behavior and Playwright for what the user can see and do.
+- Control ordering with a held request or event. For example, interrupt one turn, show the next turn’s permission, then release the old response. Verify the decision reaches the correct request and the final reply appears once under the correct prompt. Avoid fixed sleeps.
+- For a regression, reproduce the failure before fixing it. In the PR’s `# Testing` section, give the command, the observed failure, the result after the fix and what was mocked. A successful POST alone does not prove the conversation worked.
+
 ## Boundaries & Style
 
 - **Architecture & Ownership:**

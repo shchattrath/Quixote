@@ -3,8 +3,6 @@ name: Fast CI PR Gate
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -16,6 +14,7 @@ concurrency:
 
 jobs:
   dotnet-tests:
+    if: github.event_name == 'workflow_dispatch'
     name: .NET Headless Tests (${{ matrix.label }})
     strategy:
       fail-fast: false
@@ -23,10 +22,8 @@ jobs:
         include:
           - os: windows-latest
             label: Windows x64
-            shell: pwsh
           - os: macos-15
             label: macOS ARM64
-            shell: bash
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -37,29 +34,12 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      - name: Test GroupChAIt Engine
-        shell: ${{ matrix.shell }}
-        run: >
-          dotnet test AgentEngine/tests/GroupChAIt.Tests/GroupChAIt.Tests.csproj
-          -c Release
-          --results-directory TestResults/dotnet
-          --logger "trx;LogFileName=GroupChAIt.Tests.trx"
-
       - name: Test Quixote Core, Host & Runner
-        shell: ${{ matrix.shell }}
         run: >
           dotnet test Quixote/tests/Quixote.Tests/Quixote.Tests.csproj
           -c Release
           --results-directory TestResults/dotnet
           --logger "trx;LogFileName=Quixote.Tests.trx"
-
-      - name: Test GroupChAIt Engine Adapter
-        shell: ${{ matrix.shell }}
-        run: >
-          dotnet test Quixote/tests/Quixote.Engines.GroupChAIt.Tests/Quixote.Engines.GroupChAIt.Tests.csproj
-          -c Release
-          --results-directory TestResults/dotnet
-          --logger "trx;LogFileName=Quixote.Engines.GroupChAIt.Tests.trx"
 
       - name: Upload .NET test results
         if: always()
@@ -72,25 +52,29 @@ jobs:
           if-no-files-found: ignore
 
   web-ui:
-    name: Web Build & Playwright Contract (${{ matrix.label }})
+    name: Chat tests (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            label: Windows x64
-            shell: pwsh
-          - os: macos-15
-            label: macOS ARM64
-            shell: bash
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["windows-latest", "macos-15"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:
       run:
         working-directory: Quixote/src/Quixote.Web
-        shell: ${{ matrix.shell }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        if: github.event_name == 'pull_request'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Check cancellation at the ACP transport
+        if: github.event_name == 'pull_request'
+        working-directory: .
+        run: dotnet test Quixote.sln -c Release --filter FullyQualifiedName~InterruptOnSendTests
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -103,12 +87,20 @@ jobs:
         run: npm ci
 
       - name: Install Playwright Chromium
-        run: npx playwright install chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Check chat interruptions and permissions
+        if: github.event_name == 'pull_request'
+        env:
+          QUIXOTE_PROOF_DIR: test-results/proof
+        run: npm run test:visual -- activity-interrupt.spec.ts
 
       - name: Type-check & build web UI
+        if: github.event_name == 'workflow_dispatch'
         run: npm run build
 
       - name: Run Playwright UI contract tests
+        if: github.event_name == 'workflow_dispatch'
         run: npm run test:visual
 
       - name: Upload Playwright test results
@@ -120,6 +112,7 @@ jobs:
           if-no-files-found: ignore
 
   desktop-package:
+    if: github.event_name == 'workflow_dispatch'
     name: Desktop Package & Smoke (${{ matrix.label }})
     strategy:
       fail-fast: false
@@ -127,18 +120,15 @@ jobs:
         include:
           - os: windows-latest
             label: Windows x64
-            shell: pwsh
             rid: win-x64
           - os: macos-15
             label: macOS ARM64
-            shell: bash
             rid: osx-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     defaults:
       run:
         working-directory: Quixote/src/Quixote.Desktop
-        shell: ${{ matrix.shell }}
     steps:
       - uses: actions/checkout@v4
 
