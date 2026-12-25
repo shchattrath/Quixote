@@ -13,6 +13,7 @@ public sealed record QuixoteHostOptions
   public bool InstallExternalIntegrations { get; init; } = true;
   public TimeSpan? InactivityTimeout { get; init; }
   public Func<IProviderRuntime>? RuntimeFactory { get; init; }
+  public string? SessionFraming { get; init; } = QuixoteHostSession.DefaultAgentFraming;
 
   public static QuixoteHostOptions CreateDefault() => new();
 

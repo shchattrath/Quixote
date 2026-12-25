@@ -2,7 +2,7 @@
 set -eu
 
 if [ "${1:-}" != "win" ]; then
-  echo "Usage: qx win <create|patch|close|list|get> [args]" >&2
+  echo "Usage: qx win <html|data|create|patch|close|list|get> [args]" >&2
   exit 2
 fi
 shift
@@ -11,7 +11,7 @@ shift
 : "${QUIXOTE_SESSION_TOKEN:?QUIXOTE_SESSION_TOKEN is not set}"
 
 SUB="${1:-}"
-[ -n "$SUB" ] && shift || { echo "Usage: qx win <create|patch|close|list|get>" >&2; exit 2; }
+[ -n "$SUB" ] && shift || { echo "Usage: qx win <html|data|create|patch|close|list|get>" >&2; exit 2; }
 
 AUTH="Authorization: Bearer ${QUIXOTE_SESSION_TOKEN}"
 BASE="${QUIXOTE_HOST_URL%/}/api/windows"
@@ -27,6 +27,56 @@ case "$SUB" in
   close)
     ID="${1:?Missing window id}"
     exec curl --fail-with-body -sS -X DELETE -H "$AUTH" "$BASE/$ID"
+    ;;
+  html)
+    ID=""
+    TITLE=""
+    FILE=""
+    HEIGHT=""
+    PLACEMENT=""
+    STATUS=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --id) ID="${2:?Missing value for --id}"; shift 2 ;;
+        --title) TITLE="${2:?Missing value for --title}"; shift 2 ;;
+        --file) FILE="${2:?Missing value for --file}"; shift 2 ;;
+        --height) HEIGHT="${2:?Missing value for --height}"; shift 2 ;;
+        --placement) PLACEMENT="${2:?Missing value for --placement}"; shift 2 ;;
+        --status) STATUS="${2:?Missing value for --status}"; shift 2 ;;
+        --stdin) FILE="-"; shift ;;
+        *) echo "Unknown option for html: $1" >&2; exit 2 ;;
+      esac
+    done
+    set -- --fail-with-body -sS -X POST -H "$AUTH" -H "Content-Type: text/html; charset=utf-8"
+    [ -n "$ID" ] && set -- "$@" -H "X-Quixote-Id: $ID"
+    [ -n "$TITLE" ] && set -- "$@" -H "X-Quixote-Title: $TITLE"
+    [ -n "$HEIGHT" ] && set -- "$@" -H "X-Quixote-Height: $HEIGHT"
+    [ -n "$PLACEMENT" ] && set -- "$@" -H "X-Quixote-Placement: $PLACEMENT"
+    [ -n "$STATUS" ] && set -- "$@" -H "X-Quixote-Status: $STATUS"
+    if [ -n "$FILE" ] && [ "$FILE" != "-" ]; then
+      exec curl "$@" --data-binary "@$FILE" "$BASE"
+    elif [ "$FILE" = "-" ] || [ ! -t 0 ]; then
+      exec curl "$@" --data-binary @- "$BASE"
+    else
+      echo "Provide HTML via --file <path> or piped stdin." >&2
+      exit 2
+    fi
+    ;;
+  data)
+    ID="${1:?Missing window id}"
+    shift
+    DATA=""
+    if [ "${1:-}" = "--json" ]; then
+      DATA="${2:?Missing JSON data}"
+    elif [ "${1:-}" = "--file" ]; then
+      DATA="$(cat "${2:?Missing file path}")"
+    elif [ "${1:-}" = "--stdin" ] || [ ! -t 0 ]; then
+      DATA="$(cat)"
+    else
+      echo "Provide JSON via --json '<json>', --file <path>, or piped stdin." >&2
+      exit 2
+    fi
+    printf '{"payload":{"data":%s}}' "$DATA" | curl --fail-with-body -sS -X PATCH -H "$AUTH" -H "Content-Type: application/json" --data-binary @- "$BASE/$ID"
     ;;
   create|patch)
     ID=""

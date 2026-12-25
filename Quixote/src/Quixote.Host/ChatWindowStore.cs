@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -15,7 +16,8 @@ public sealed record ChatWindow(
   int Version,
   DateTimeOffset UpdatedAt,
   [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Error = null,
-  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Placement = null);
+  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Placement = null,
+  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FrameToken = null);
 
 public sealed record CreateWindowResult(ChatWindow Window, bool Created);
 
@@ -132,6 +134,10 @@ public sealed partial class ChatWindowStore
     {
       if (_windows.TryGetValue(id, out var existing))
       {
+        var frameToken = string.Equals(type, "html", StringComparison.Ordinal) &&
+                         !string.Equals(status, "closed", StringComparison.Ordinal)
+          ? (existing.FrameToken ?? GenerateFrameToken())
+          : null;
         var updated = existing with
         {
           Type = type,
@@ -141,7 +147,8 @@ public sealed partial class ChatWindowStore
           Version = existing.Version + 1,
           UpdatedAt = DateTimeOffset.UtcNow,
           Error = error,
-          Placement = placement
+          Placement = placement,
+          FrameToken = frameToken
         };
         _windows[id] = updated;
         return new CreateWindowResult(updated, Created: false);
@@ -152,6 +159,10 @@ public sealed partial class ChatWindowStore
         throw new InvalidOperationException($"Maximum window limit ({MaxWindows}) reached.");
       }
 
+      var createdToken = string.Equals(type, "html", StringComparison.Ordinal) &&
+                         !string.Equals(status, "closed", StringComparison.Ordinal)
+        ? GenerateFrameToken()
+        : null;
       var created = new ChatWindow(
         Id: id,
         Type: type,
@@ -161,9 +172,90 @@ public sealed partial class ChatWindowStore
         Version: 1,
         UpdatedAt: DateTimeOffset.UtcNow,
         Error: error,
-        Placement: placement);
+        Placement: placement,
+        FrameToken: createdToken);
       _windows[id] = created;
       return new CreateWindowResult(created, Created: true);
+    }
+  }
+
+  public CreateWindowResult UpsertHtml(
+    string html,
+    string? id = null,
+    string? title = null,
+    string? placement = null,
+    int? height = null,
+    string? status = null)
+  {
+    if (height is < 1 or > 10000)
+    {
+      throw new ArgumentException("Window 'height' must be between 1 and 10000.");
+    }
+
+    var resolvedId = string.IsNullOrWhiteSpace(id) ? $"win_{Guid.NewGuid():N}"[..16] : id;
+    ValidateId(resolvedId);
+
+    var resolvedStatus = string.IsNullOrWhiteSpace(status) ? "ready" : status;
+    ValidateStatus(resolvedStatus);
+
+    lock (_gate)
+    {
+      var existing = _windows.GetValueOrDefault(resolvedId);
+      var resolvedPlacement = string.IsNullOrWhiteSpace(placement)
+        ? (existing?.Placement ?? "inline")
+        : placement;
+      ValidatePlacement(resolvedPlacement);
+
+      var payloadObj = new JsonObject
+      {
+        ["html"] = html
+      };
+
+      // Preserve previously pushed `data` (and `height` if omitted) when updating an existing html window.
+      if (existing is not null &&
+          string.Equals(existing.Type, "html", StringComparison.Ordinal) &&
+          existing.Payload.ValueKind == JsonValueKind.Object)
+      {
+        if (existing.Payload.TryGetProperty("data", out var existingData))
+        {
+          payloadObj["data"] = JsonNode.Parse(existingData.GetRawText()) ?? new JsonObject();
+        }
+        else
+        {
+          payloadObj["data"] = new JsonObject();
+        }
+
+        if (height.HasValue)
+        {
+          payloadObj["height"] = height.Value;
+        }
+        else if (existing.Payload.TryGetProperty("height", out var existingHeight) &&
+                 existingHeight.ValueKind == JsonValueKind.Number &&
+                 existingHeight.TryGetInt32(out var h))
+        {
+          payloadObj["height"] = h;
+        }
+      }
+      else
+      {
+        payloadObj["data"] = new JsonObject();
+        if (height.HasValue)
+        {
+          payloadObj["height"] = height.Value;
+        }
+      }
+
+      var body = new JsonObject
+      {
+        ["id"] = resolvedId,
+        ["type"] = "html",
+        ["title"] = string.IsNullOrWhiteSpace(title) ? (existing?.Title ?? resolvedId) : title,
+        ["status"] = resolvedStatus,
+        ["placement"] = resolvedPlacement,
+        ["payload"] = payloadObj
+      };
+
+      return CreateOrUpsert(body);
     }
   }
 
@@ -263,12 +355,16 @@ public sealed partial class ChatWindowStore
       {
         Status = "closed",
         Version = existing.Version + 1,
-        UpdatedAt = DateTimeOffset.UtcNow
+        UpdatedAt = DateTimeOffset.UtcNow,
+        FrameToken = null
       };
       _windows[id] = closed;
       return closed;
     }
   }
+
+  private static string GenerateFrameToken() =>
+    Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
 
   private static string RequireString(JsonNode node, string fieldName)
   {
@@ -351,6 +447,12 @@ public static class QxWinPermissionPolicy
       }
     }
 
+    // Require explicit user approval for file-backed commands that read arbitrary disk paths.
+    if (ContainsFileFlag(trimmed))
+    {
+      return null;
+    }
+
     // Never auto-select allow_always; require an explicit allow_once option.
     foreach (var option in request.Options)
     {
@@ -363,6 +465,20 @@ public static class QxWinPermissionPolicy
     }
 
     return null;
+  }
+
+  private static bool ContainsFileFlag(string command)
+  {
+    var tokens = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+    foreach (var token in tokens)
+    {
+      if (token.Equals("--file", StringComparison.Ordinal) ||
+          token.StartsWith("--file=", StringComparison.Ordinal))
+      {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static string? ExtractCommand(string? detail)

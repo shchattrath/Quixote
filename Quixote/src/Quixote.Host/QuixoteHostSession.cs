@@ -15,6 +15,13 @@ namespace Quixote.Host;
 public sealed class QuixoteHostSession : IAsyncDisposable
 {
   public const int MaxWindowBodyBytes = 512 * 1024;
+  public const string DefaultAgentFraming = """
+    [Quixote UI Windows] You can render interactive HTML/CSS/JS windows directly in chat using `qx win`:
+    1. Write a self-contained HTML file (inline CSS/JS; use CSS vars `--canvas`, `--surface`, `--ink`, `--muted`, `--sans`, `--mono`).
+    2. Render or update it: `qx win html --id <short-id> --title "<Title>" --file <path.html>` (optional: `--height <px>`).
+    3. Push live data without reloading HTML: `qx win data <short-id> --json '{"key":"value"}'` (consumed via `window.quixote.onData(fn)`).
+    4. Close when done: `qx win close <short-id>`.
+    """;
   private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
   private readonly HttpListener _listener;
@@ -71,7 +78,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       : new AcpProviderRuntime(
           defaultInactivityTimeout: options.InactivityTimeout,
           autoApprovePermission: QxWinPermissionPolicy.TryAutoApprove);
-    var thread = new AgentThreadService(runtime);
+    var thread = new AgentThreadService(runtime, options.SessionFraming);
     var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
     var scriptsDir = ResolveScriptsDirectory();
 
@@ -147,7 +154,8 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     var res = context.Response;
     res.Headers["Access-Control-Allow-Origin"] = WebUiUrl;
     res.Headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS";
-    res.Headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization";
+    res.Headers["Access-Control-Allow-Headers"] =
+      "Content-Type, Authorization, X-Quixote-Id, X-Quixote-Title, X-Quixote-Placement, X-Quixote-Height, X-Quixote-Status";
 
     if (req.HttpMethod == "OPTIONS")
     {
@@ -367,6 +375,37 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
   private async Task HandleWindowRouteAsync(HttpListenerRequest req, HttpListenerResponse res, string path)
   {
+    const string prefix = "/api/windows/";
+    if (path.StartsWith(prefix, StringComparison.Ordinal))
+    {
+      var segments = path[prefix.Length..].Split('/', StringSplitOptions.RemoveEmptyEntries);
+      if (segments.Length == 2 &&
+          string.Equals(segments[1], "frame", StringComparison.Ordinal) &&
+          req.HttpMethod == "GET")
+      {
+        var frameId = Uri.UnescapeDataString(segments[0]);
+        var window = _thread.GetWindow(frameId);
+        if (window is null ||
+            !string.Equals(window.Type, "html", StringComparison.Ordinal) ||
+            string.Equals(window.Status, "closed", StringComparison.Ordinal) ||
+            string.IsNullOrEmpty(window.FrameToken))
+        {
+          await WriteJsonAsync(res, 404, new { error = $"HTML window '{frameId}' not found." }).ConfigureAwait(false);
+          return;
+        }
+
+        if (!IsValidFrameToken(req.QueryString["token"], window.FrameToken))
+        {
+          await WriteJsonAsync(res, 401, new { error = "Unauthorized frame access." }).ConfigureAwait(false);
+          return;
+        }
+
+        var html = HtmlWindowFrameRenderer.Render(window, req.QueryString["theme"]);
+        await WriteHtmlAsync(res, 200, html, HtmlWindowFrameRenderer.ContentSecurityPolicy).ConfigureAwait(false);
+        return;
+      }
+    }
+
     if (!IsAuthorized(req))
     {
       await WriteJsonAsync(res, 401, new { error = "Unauthorized." }).ConfigureAwait(false);
@@ -384,6 +423,29 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
       if (req.HttpMethod == "POST")
       {
+        if (IsHtmlContentType(req.ContentType))
+        {
+          var html = await ReadBodyAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
+          var id = GetWindowMeta(req, "id", "X-Quixote-Id");
+          var title = GetWindowMeta(req, "title", "X-Quixote-Title");
+          var placement = GetWindowMeta(req, "placement", "X-Quixote-Placement");
+          var status = GetWindowMeta(req, "status", "X-Quixote-Status");
+          var heightRaw = GetWindowMeta(req, "height", "X-Quixote-Height");
+          int? height = null;
+          if (!string.IsNullOrWhiteSpace(heightRaw))
+          {
+            if (!int.TryParse(heightRaw, out var parsedHeight))
+            {
+              throw new ArgumentException("Window 'height' must be an integer.");
+            }
+            height = parsedHeight;
+          }
+
+          var htmlWindow = _thread.UpsertHtmlWindow(html, id, title, placement, height, status);
+          await WriteJsonAsync(res, 200, htmlWindow).ConfigureAwait(false);
+          return;
+        }
+
         var body = await ReadJsonObjectAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
         var window = _thread.CreateOrUpsertWindow(body);
         await WriteJsonAsync(res, 200, window).ConfigureAwait(false);
@@ -391,34 +453,73 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       }
     }
 
-    const string prefix = "/api/windows/";
     if (path.StartsWith(prefix, StringComparison.Ordinal))
     {
-      var id = Uri.UnescapeDataString(path[prefix.Length..]);
-      if (req.HttpMethod == "GET")
+      var segments = path[prefix.Length..].Split('/', StringSplitOptions.RemoveEmptyEntries);
+      if (segments.Length == 1)
       {
-        var window = _thread.GetWindow(id) ?? throw new KeyNotFoundException($"Window '{id}' not found.");
-        await WriteJsonAsync(res, 200, window).ConfigureAwait(false);
-        return;
-      }
+        var id = Uri.UnescapeDataString(segments[0]);
+        if (req.HttpMethod == "GET")
+        {
+          var window = _thread.GetWindow(id) ?? throw new KeyNotFoundException($"Window '{id}' not found.");
+          await WriteJsonAsync(res, 200, window).ConfigureAwait(false);
+          return;
+        }
 
-      if (req.HttpMethod == "PATCH")
-      {
-        var patch = await ReadJsonObjectAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
-        var updated = _thread.PatchWindow(id, patch);
-        await WriteJsonAsync(res, 200, updated).ConfigureAwait(false);
-        return;
-      }
+        if (req.HttpMethod == "PATCH")
+        {
+          var patch = await ReadJsonObjectAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
+          var updated = _thread.PatchWindow(id, patch);
+          await WriteJsonAsync(res, 200, updated).ConfigureAwait(false);
+          return;
+        }
 
-      if (req.HttpMethod == "DELETE")
-      {
-        var closed = _thread.CloseWindow(id);
-        await WriteJsonAsync(res, 200, closed).ConfigureAwait(false);
-        return;
+        if (req.HttpMethod == "DELETE")
+        {
+          var closed = _thread.CloseWindow(id);
+          await WriteJsonAsync(res, 200, closed).ConfigureAwait(false);
+          return;
+        }
       }
     }
 
     await WriteJsonAsync(res, 404, new { error = "Not found." }).ConfigureAwait(false);
+  }
+
+  private static bool IsHtmlContentType(string? contentType)
+  {
+    if (string.IsNullOrWhiteSpace(contentType))
+    {
+      return false;
+    }
+
+    var mediaType = contentType.Split(';', 2)[0].Trim();
+    return string.Equals(mediaType, "text/html", StringComparison.OrdinalIgnoreCase);
+  }
+
+  private static string? GetWindowMeta(HttpListenerRequest req, string queryKey, string headerName)
+  {
+    var queryVal = req.QueryString[queryKey];
+    if (!string.IsNullOrWhiteSpace(queryVal))
+    {
+      return queryVal;
+    }
+
+    var headerVal = req.Headers[headerName];
+    return string.IsNullOrWhiteSpace(headerVal) ? null : headerVal;
+  }
+
+  private static bool IsValidFrameToken(string? providedToken, string expectedToken)
+  {
+    if (string.IsNullOrWhiteSpace(providedToken))
+    {
+      return false;
+    }
+
+    var provided = Encoding.UTF8.GetBytes(providedToken.Trim());
+    var expected = Encoding.UTF8.GetBytes(expectedToken);
+    return provided.Length == expected.Length &&
+      CryptographicOperations.FixedTimeEquals(provided, expected);
   }
 
   private bool IsAuthorized(HttpListenerRequest req)
@@ -501,6 +602,27 @@ public sealed class QuixoteHostSession : IAsyncDisposable
   }
 
   private sealed class PayloadTooLargeException(string message) : Exception(message);
+
+  private static async Task WriteHtmlAsync(HttpListenerResponse res, int statusCode, string html, string csp)
+  {
+    var bytes = Encoding.UTF8.GetBytes(html);
+    res.StatusCode = statusCode;
+    res.ContentType = HtmlWindowFrameRenderer.ContentType;
+    res.Headers["Content-Security-Policy"] = csp;
+    res.Headers["Cache-Control"] = "no-store";
+    res.ContentLength64 = bytes.Length;
+    try
+    {
+      await res.OutputStream.WriteAsync(bytes).ConfigureAwait(false);
+    }
+    catch (Exception error) when (error is IOException or HttpListenerException)
+    {
+    }
+    finally
+    {
+      try { res.Close(); } catch { }
+    }
+  }
 
   private static async Task WriteJsonAsync(HttpListenerResponse res, int statusCode, object payload)
   {
