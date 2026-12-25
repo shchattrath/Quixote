@@ -1584,6 +1584,7 @@ select.input { width: auto; cursor: pointer; }
 
 .thought-card {
   align-self: flex-start;
+  flex-shrink: 0;
   max-width: min(760px, 92%);
   padding: 8px 12px;
   border: 1px solid var(--line);
@@ -1603,6 +1604,7 @@ select.input { width: auto; cursor: pointer; }
   align-items: center;
   gap: 8px;
   align-self: flex-start;
+  flex-shrink: 0;
   max-width: min(760px, 92%);
   padding: 6px 10px;
   border: 1px solid var(--line);
@@ -1835,6 +1837,7 @@ select.input { width: auto; cursor: pointer; }
 /* Extendable ChatWindow Card */
 .chat-window {
   align-self: flex-start;
+  flex-shrink: 0;
   width: min(760px, 94%);
   border: 1px solid var(--code-border);
   border-radius: 12px;

@@ -104,6 +104,12 @@ test("type: html window supports live qx:data patch without reload, theme sync, 
         sessionId: "sess-html",
         windows: { "win-html": initialWindow },
         messages: [
+          ...Array.from({ length: 18 }, (_, i) => ({
+            id: `filler-${i}`,
+            role: i % 2 === 0 ? "user" : "assistant",
+            text: `Overflow filler message ${i + 1} to ensure the flex transcript scrolls.`,
+            timestamp: "2026-12-24T19:59:00Z",
+          })),
           { id: "w1", role: "window", text: "Interactive Counter Widget", windowId: "win-html", timestamp: "2026-12-24T20:00:00Z" },
         ],
         pendingPermissions: [],
@@ -133,6 +139,10 @@ test("type: html window supports live qx:data patch without reload, theme sync, 
 
   const iframe = page.getByTestId("html-frame:win-html");
   await expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
+
+  // Regression: .chat-window must not be crushed by flex-shrink inside an overflowing transcript
+  const cardBox = await page.getByTestId("chat-window:win-html").boundingBox();
+  expect(cardBox?.height ?? 0).toBeGreaterThanOrEqual(200);
 
   const frame = page.frameLocator('[data-testid="html-frame:win-html"]');
   await expect(frame.locator("#label")).toHaveText("v1-data");
