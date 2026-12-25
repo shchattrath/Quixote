@@ -21,6 +21,7 @@ export interface ChatWindow {
   updatedAt: string;
   error?: string | null;
   placement?: ChatWindowPlacement | null;
+  frameToken?: string | null;
 }
 
 export interface ProviderInfo {

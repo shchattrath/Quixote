@@ -142,7 +142,8 @@ export function HtmlWindowRenderer({
     return () => window.removeEventListener("message", onMessage);
   }, [onRuntimeError, onEscape]);
 
-  const src = `/api/windows/${encodeURIComponent(win.id)}/frame?v=${codeVersion}&theme=${encodeURIComponent(initialThemeRef.current)}`;
+  const tokenQuery = win.frameToken ? `&token=${encodeURIComponent(win.frameToken)}` : "";
+  const src = `/api/windows/${encodeURIComponent(win.id)}/frame?v=${codeVersion}&theme=${encodeURIComponent(initialThemeRef.current)}${tokenQuery}`;
 
   return (
     <iframe

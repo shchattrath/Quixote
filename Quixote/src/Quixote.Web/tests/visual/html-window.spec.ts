@@ -69,6 +69,7 @@ test("type: html window supports live qx:data patch without reload, theme sync, 
     status: "ready",
     version: 1,
     updatedAt: "2026-12-24T20:00:00Z",
+    frameToken: "tok-html-1",
     payload: {
       html: "<div>Counter widget</div>",
       height: 360,
@@ -145,6 +146,7 @@ test("type: html window supports live qx:data patch without reload, theme sync, 
 
   const iframe = page.getByTestId("html-frame:win-html");
   await expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
+  await expect(iframe).toHaveAttribute("src", /token=tok-html-1/);
 
   // Regression: .chat-window must not be crushed by flex-shrink inside an overflowing transcript
   const cardBox = await page.getByTestId("chat-window:win-html").boundingBox();
