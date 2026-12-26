@@ -270,21 +270,27 @@ test("Composer stays enabled and interrupts via POST /api/session/prompt while W
   const input = page.getByTestId("chat-input");
   const sendBtn = page.getByTestId("chat-send");
 
-  // Single morphing Cancel & Send button while Working (no separate chat-cancel button)
+  // Single icon-only Stop/Send button while Working (no separate chat-cancel button, fixed 34x34 size)
   await expect(input).toBeEnabled();
   await expect(page.getByTestId("chat-cancel")).toHaveCount(0);
-  await expect(sendBtn).toHaveAttribute("data-mode", "cancel-and-send");
+  await expect(sendBtn).toHaveAttribute("data-mode", "stop");
+  await expect(sendBtn).toHaveAttribute("aria-label", "Cancel turn");
+  expect(await sendBtn.boundingBox()).toMatchObject({ width: 34, height: 34 });
   await expect(sendBtn).toBeEnabled();
   await input.fill("Interrupt while working");
+  await expect(sendBtn).toHaveAttribute("data-mode", "send");
+  await expect(sendBtn).toHaveAttribute("aria-label", "Cancel and send");
+  expect(await sendBtn.boundingBox()).toMatchObject({ width: 34, height: 34 });
   await sendBtn.click();
   await expect.poll(() => sentPrompts).toEqual(["Interrupt while working"]);
 
-  // Enabled while Stalled
+  // Enabled while Stalled (Stop when draft empty, Send when draft entered)
   currentState = "Stalled";
   await page.reload();
   await expect(input).toBeEnabled();
-  await expect(sendBtn).toHaveAttribute("data-mode", "cancel-and-send");
+  await expect(sendBtn).toHaveAttribute("data-mode", "stop");
   await input.fill("Interrupt while stalled");
+  await expect(sendBtn).toHaveAttribute("data-mode", "send");
   await expect(sendBtn).toBeEnabled();
   await sendBtn.click();
   await expect.poll(() => sentPrompts).toEqual([
@@ -292,11 +298,12 @@ test("Composer stays enabled and interrupts via POST /api/session/prompt while W
     "Interrupt while stalled",
   ]);
 
-  // Disabled when Offline and morphed back to Send
+  // Disabled when Offline and morphed back to Send arrow
   currentState = "Offline";
   await page.reload();
   await expect(input).toBeDisabled();
   await expect(sendBtn).toHaveAttribute("data-mode", "send");
+  await expect(sendBtn).toHaveAttribute("aria-label", "Send");
   await expect(sendBtn).toBeDisabled();
 });
 

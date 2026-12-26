@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Play, RotateCw, Square } from "lucide-react";
+import { ArrowUp, Play, RotateCw, Square } from "lucide-react";
 import { ActivityStack, ThinkingIndicator } from "./ActivityStack";
 import { api } from "./api";
 import { ChatWindowCard } from "./ChatWindowCard";
@@ -609,15 +609,11 @@ export default function App() {
             <span className="composer-hint">Enter to send · Shift+Enter for newline</span>
             <div className="composer-actions">
               <ComposerSendButton
-                mode={canCancel ? "cancel-and-send" : "send"}
+                mode={canCancel && !draft.trim() ? "stop" : "send"}
+                canCancel={canCancel}
                 disabled={busy || (!canCancel && (!canCompose || !draft.trim()))}
-                onClick={() => {
-                  if (canCancel && !draft.trim()) {
-                    handleCancel();
-                  } else {
-                    handleSend();
-                  }
-                }}
+                onSend={handleSend}
+                onStop={handleCancel}
               />
             </div>
           </div>
@@ -637,19 +633,24 @@ export default function App() {
   );
 }
 
-type ComposerSendMode = "send" | "cancel-and-send";
+type ComposerSendMode = "send" | "stop";
 
 function ComposerSendButton({
   mode,
+  canCancel,
   disabled,
-  onClick,
+  onSend,
+  onStop,
 }: {
   mode: ComposerSendMode;
+  canCancel: boolean;
   disabled: boolean;
-  onClick: () => void;
+  onSend: () => void;
+  onStop: () => void;
 }) {
-  const isCancelAndSend = mode === "cancel-and-send";
-  const label = isCancelAndSend ? "Cancel & Send" : "Send";
+  const isStop = mode === "stop";
+  const label = isStop ? "Cancel turn" : canCancel ? "Cancel and send" : "Send";
+  const title = isStop ? "Cancel current turn" : canCancel ? "Cancel current turn and send" : "Send message";
 
   return (
     <button
@@ -658,15 +659,15 @@ function ComposerSendButton({
       data-testid="chat-send"
       data-mode={mode}
       aria-label={label}
-      title={isCancelAndSend ? "Cancel current turn or interrupt and send" : "Send prompt"}
+      title={title}
       disabled={disabled}
-      onClick={onClick}
+      onClick={isStop ? onStop : onSend}
     >
-      <span className="composer-send-window" aria-hidden="true">
-        <span className="composer-send-track">
-          <span className="composer-send-slot">Send</span>
-          <span className="composer-send-slot">Cancel &amp; Send</span>
-        </span>
+      <span className="composer-send-icon composer-send-icon-arrow" aria-hidden="true">
+        <ArrowUp size={16} strokeWidth={2.2} />
+      </span>
+      <span className="composer-send-icon composer-send-icon-stop" aria-hidden="true">
+        <Square size={12} strokeWidth={1.8} fill="currentColor" />
       </span>
     </button>
   );
