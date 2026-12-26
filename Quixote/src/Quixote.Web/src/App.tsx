@@ -443,6 +443,7 @@ export default function App() {
           title: win.title,
           kind: win.type === "html" ? "html" : "app",
           content: htmlContent,
+          frameUrl: win.type === "html" ? `/api/windows/${encodeURIComponent(win.id)}/frame` : undefined,
           updatedAt: win.updatedAt,
         },
         { activate: true },
@@ -809,7 +810,6 @@ export default function App() {
           (!workspace.splitView && activeWorkspaceWindow.kind !== "chat")) && (
           <div className="workspace-subwindow-pane">
             <SubwindowRunner
-              key={(workspace.splitView && splitSubwindow ? splitSubwindow : activeWorkspaceWindow).id}
               window={workspace.splitView && splitSubwindow ? splitSubwindow : activeWorkspaceWindow}
               theme={theme}
               onClose={handleCloseWorkspaceWindow}

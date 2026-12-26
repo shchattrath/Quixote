@@ -74,6 +74,7 @@ export function SubwindowRunner({ window: win, theme = "light", onClose }: Subwi
       <SandboxedHtmlFrame
         title={win.title}
         html={win.content}
+        src={win.frameUrl ? `${win.frameUrl}${win.frameUrl.includes("?") ? "&" : "?"}theme=${theme}` : undefined}
         theme={theme}
         className="subwindow-iframe"
         testId={`subwindow-iframe-${win.id}`}
