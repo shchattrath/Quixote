@@ -443,7 +443,10 @@ export default function App() {
           title: win.title,
           kind: win.type === "html" ? "html" : "app",
           content: htmlContent,
-          frameUrl: win.type === "html" ? `/api/windows/${encodeURIComponent(win.id)}/frame` : undefined,
+          frameUrl:
+            win.type === "html"
+              ? `/api/windows/${encodeURIComponent(win.id)}/frame${win.frameToken ? `?token=${encodeURIComponent(win.frameToken)}` : ""}`
+              : undefined,
           updatedAt: win.updatedAt,
         },
         { activate: true },

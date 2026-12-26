@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 
 export interface SandboxedHtmlFrameProps {
   title: string;
@@ -28,6 +28,16 @@ export function SandboxedHtmlFrame({
   testId,
   reloadKey = 0,
 }: SandboxedHtmlFrameProps) {
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+
+  const sendTheme = useCallback(() => {
+    iframeRef.current?.contentWindow?.postMessage({ type: "qx:theme", theme }, "*");
+  }, [theme]);
+
+  useEffect(() => {
+    sendTheme();
+  }, [sendTheme]);
+
   const blobUrl = useMemo(() => {
     if (src) return "";
     const blob = new Blob([withThemeBase(html, theme)], { type: "text/html" });
@@ -43,12 +53,14 @@ export function SandboxedHtmlFrame({
 
   return (
     <iframe
+      ref={iframeRef}
       key={reloadKey}
       className={className}
       data-testid={testId}
       title={title}
       sandbox="allow-scripts"
       src={src || blobUrl}
+      onLoad={sendTheme}
     />
   );
 }
