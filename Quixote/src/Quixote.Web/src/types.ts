@@ -18,7 +18,7 @@ export type ChatWindowPlacement = "inline" | "dock" | "float";
 
 export interface ChatWindow extends EventThreadMeta {
   id: string;
-  type: "mermaid" | "code_preview" | "diff" | "chart" | "html" | (string & {});
+  type: "mermaid" | "code_preview" | "diff" | "chart" | "html" | "question" | "text" | (string & {});
   title: string;
   status: ChatWindowStatus;
   payload: Record<string, unknown>;

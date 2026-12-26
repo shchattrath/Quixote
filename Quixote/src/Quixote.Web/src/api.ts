@@ -123,6 +123,12 @@ export const api = {
       "/api/session/model",
       threadId ? { modelId, threadId } : { modelId },
     ),
+  answerWindow: (windowId: string, answer: unknown, threadId?: string | null) =>
+    call<ChatWindow>(
+      "POST",
+      `/api/windows/${enc(windowId)}/answer`,
+      threadId ? { answer, threadId } : { answer },
+    ),
   respondPermission: (
     requestId: string,
     optionId: string | null,

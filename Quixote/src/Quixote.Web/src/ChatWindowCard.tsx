@@ -5,6 +5,7 @@ import type { ChatWindow } from "./types";
 import {
   JsonFallbackRenderer,
   getWindowSource,
+  isFramelessWindow,
   resolveWindowRenderer,
   type UiTheme,
   type WindowRuntimeError,
@@ -39,13 +40,16 @@ export function ChatWindowCard({
   window: win,
   theme,
   threadId = null,
+  onAnswerQuestion,
 }: {
   window: ChatWindow;
   theme: UiTheme;
   threadId?: string | null;
+  onAnswerQuestion?: (windowId: string, answer: string | string[]) => Promise<void> | void;
 }) {
   const Renderer = resolveWindowRenderer(win.type);
   const windowSource = getWindowSource(win);
+  const frameless = isFramelessWindow(win.type);
 
   const [collapsed, setCollapsed] = useState(false);
   const [showSource, setShowSource] = useState(false);
@@ -112,7 +116,33 @@ export function ChatWindowCard({
   };
 
   const isClosed = win.status === "closed";
-  const activeFullscreen = isFullscreen && !isClosed;
+  const activeFullscreen = !frameless && isFullscreen && !isClosed;
+
+  if (frameless) {
+    if (isClosed) return null;
+    return (
+      <section
+        className={`chat-window-frameless status-${win.status}`}
+        data-testid={`chat-window:${win.id}`}
+        data-window-type={win.type}
+        data-window-status={win.status}
+        aria-label={win.title}
+      >
+        <WindowErrorBoundary
+          resetKey={`${win.type}:${win.version}`}
+          fallback={<JsonFallbackRenderer window={win} theme={theme} />}
+        >
+          <Renderer
+            window={win}
+            theme={theme}
+            threadId={threadId}
+            onRuntimeError={setRuntimeError}
+            onAnswerQuestion={onAnswerQuestion}
+          />
+        </WindowErrorBoundary>
+      </section>
+    );
+  }
 
   return (
     <>
