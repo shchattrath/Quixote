@@ -1796,7 +1796,32 @@ select.input { width: auto; cursor: pointer; }
   outline-offset: -2px;
 }
 
+.thread-row-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.thread-running-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.thread-running-dot.tone-ok {
+  background: var(--sage);
+}
+
+.thread-running-dot.tone-warn {
+  background: var(--amber);
+}
+
 .thread-row-title {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 13px;
   font-weight: 500;
   line-height: 1.3;

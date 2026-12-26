@@ -120,15 +120,18 @@ async function createThreadTestHost(page: Page, opts: HostOptions = {}) {
     }),
   );
 
-  await page.route("**/api/session", (route) => {
-    const snap = (activeThreadId && snapshots[activeThreadId]) || emptySnapshot;
+  await page.route(/\/api\/session(?:\?.*)?$/, (route) => {
+    const url = new URL(route.request().url());
+    const reqThreadId = url.searchParams.get("threadId") ?? activeThreadId;
+    const snap = (reqThreadId && snapshots[reqThreadId]) || emptySnapshot;
     return route.fulfill({ contentType: "application/json", body: JSON.stringify(snap) });
   });
 
   await page.route("**/api/session/start", async (route) => {
-    const body = route.request().postDataJSON() as { providerId: string; cwd: string };
+    const body = route.request().postDataJSON() as { providerId: string; cwd: string; threadId?: string };
     requests.startPayloads.push(body);
-    const current = (activeThreadId && snapshots[activeThreadId]) || emptySnapshot;
+    const targetId = body.threadId ?? activeThreadId;
+    const current = (targetId && snapshots[targetId]) || emptySnapshot;
     const next: SnapshotData = {
       ...current,
       state: "Ready",
@@ -136,8 +139,9 @@ async function createThreadTestHost(page: Page, opts: HostOptions = {}) {
       providerId: body.providerId,
       cwd: body.cwd,
       sessionId: `sess-resumed-${Date.now()}`,
+      activeThreadId: targetId,
     };
-    if (activeThreadId) snapshots[activeThreadId] = next;
+    if (targetId) snapshots[targetId] = next;
     await route.fulfill({ contentType: "application/json", body: JSON.stringify(next) });
   });
 
@@ -427,7 +431,7 @@ test("+ New chat and thread switching preserve distinct messages, ChatWindows, a
   await page.getByLabel("Prompt").fill("Continue the offline review");
   await page.getByLabel("Prompt").press("Enter");
   await expect.poll(() => host.requests.startPayloads).toEqual([
-    { providerId: "claude", cwd: "/Users/shchattrath/Quixote/backend" },
+    { providerId: "claude", cwd: "/Users/shchattrath/Quixote/backend", threadId: "t-cold" },
   ]);
   await expect.poll(() => host.requests.promptTexts).toEqual(["Continue the offline review"]);
   await expect(page.getByTestId("message-list").getByText("Continue the offline review", { exact: true })).toBeVisible();
@@ -906,6 +910,111 @@ test("420px narrow drawer, Escape ordering, strict single-line topbar, Settings 
   await expect(page.getByTestId("thread-sidebar-backdrop")).toBeVisible();
   await page.getByTestId("thread-sidebar-backdrop").click({ position: { x: 350, y: 200 } });
   await expect(sidebar).toHaveAttribute("aria-hidden", "true");
+
+  expect(pageErrors).toEqual([]);
+  expect(consoleErrors).toEqual([]);
+});
+
+test("multiple threads run concurrently: switch while working, stream independently, and return to chat", async ({
+  page,
+}) => {
+  const { pageErrors, consoleErrors } = attachErrorGuards(page);
+  const now = new Date().toISOString();
+
+  const host = await createThreadTestHost(page, {
+    activeThreadId: "t-a",
+    threads: [
+      {
+        id: "t-a",
+        title: "Thread A",
+        providerId: "copilot",
+        cwd: "/Users/shchattrath/Quixote",
+        createdAt: now,
+        updatedAt: now,
+        messageCount: 0,
+      },
+      {
+        id: "t-b",
+        title: "Thread B",
+        providerId: "claude",
+        cwd: "/Users/shchattrath/Quixote/backend",
+        createdAt: now,
+        updatedAt: now,
+        messageCount: 0,
+      },
+    ],
+    snapshots: {
+      "t-a": {
+        state: "Offline",
+        reason: null,
+        providerId: "copilot",
+        cwd: "/Users/shchattrath/Quixote",
+        sessionId: null,
+        messages: [],
+        pendingPermissions: [],
+        activeThreadId: "t-a",
+      },
+      "t-b": {
+        state: "Offline",
+        reason: null,
+        providerId: "claude",
+        cwd: "/Users/shchattrath/Quixote/backend",
+        sessionId: null,
+        messages: [],
+        pendingPermissions: [],
+        activeThreadId: "t-b",
+      },
+    },
+  });
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+
+  // Start Thread A by sending a message
+  const composer = page.getByLabel("Prompt");
+  await composer.fill("Hello from A");
+  await composer.press("Enter");
+  await expect.poll(() => host.requests.promptTexts.length).toBe(1);
+  await expect(page.getByTestId("thread-running:t-a")).toBeVisible();
+
+  // Switch to Thread B while Thread A is running and start Thread B
+  await page.getByTestId("thread-item:t-b").click();
+  await expect(page.getByTestId("thread-item:t-b")).toHaveAttribute("aria-current", "true");
+  await composer.fill("Hello from B");
+  await composer.press("Enter");
+  await expect.poll(() => host.requests.promptTexts.length).toBe(2);
+
+  // Both threads show running indicators in the sidebar
+  await expect(page.getByTestId("thread-running:t-a")).toBeVisible();
+  await expect(page.getByTestId("thread-running:t-b")).toBeVisible();
+
+  // Background chunk for Thread A does not leak into Thread B
+  host.snapshots["t-a"] = {
+    ...host.snapshots["t-a"],
+    messages: [
+      { id: "u-a-1", role: "user", text: "Hello from A", timestamp: now },
+      { id: "a-msg-1", role: "assistant", text: "Reply for A.", timestamp: now },
+    ],
+  };
+  await host.emitSse("text_chunk", { threadId: "t-a", seq: 1, messageId: "a-msg-1", text: "Reply for A." });
+  await host.emitSse("text_chunk", { threadId: "t-b", seq: 1, messageId: "b-msg-1", text: "Reply for B." });
+  await expect(page.getByText("Reply for B.")).toBeVisible();
+  await expect(page.getByText("Reply for A.")).toHaveCount(0);
+
+  // Switch back to Thread A: its streamed reply is preserved and we can chat immediately without restarting
+  await page.getByTestId("thread-item:t-a").click();
+  await expect(page.getByText("Reply for A.")).toBeVisible();
+  await expect(page.getByText("Reply for B.")).toHaveCount(0);
+
+  await composer.fill("Follow-up in A");
+  await composer.press("Enter");
+  await expect.poll(() => host.requests.promptTexts).toEqual([
+    "Hello from A",
+    "Hello from B",
+    "Follow-up in A",
+  ]);
+  // Thread A did not have to restart
+  expect(host.requests.startPayloads.length).toBe(2);
 
   expect(pageErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);

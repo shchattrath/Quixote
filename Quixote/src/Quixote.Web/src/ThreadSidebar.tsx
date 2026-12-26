@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pencil, Plus, Search, Trash2, X } from "lucide-react";
-import { filterThreads, formatThreadTime, groupThreadsByRecency } from "./sessionState";
+import { filterThreads, formatThreadTime, groupThreadsByRecency, isRunningState } from "./sessionState";
+import type { ConnectionState } from "./types";
 import type { ThreadSummary } from "./types";
 
 type RowAction = { id: string; mode: "rename" | "delete" } | null;
@@ -13,6 +14,7 @@ interface ThreadSidebarProps {
   switchingThreadId: string | null;
   busy: boolean;
   focusSearchSeq: number;
+  threadStates?: Record<string, string>;
   onNewChat: () => void;
   onSelectThread: (threadId: string) => void;
   onRenameThread: (threadId: string, title: string) => Promise<void>;
@@ -28,6 +30,7 @@ export function ThreadSidebar({
   switchingThreadId,
   busy,
   focusSearchSeq,
+  threadStates,
   onNewChat,
   onSelectThread,
   onRenameThread,
@@ -250,6 +253,7 @@ export function ThreadSidebar({
                       thread={thread}
                       active={thread.id === activeThreadId}
                       switching={thread.id === switchingThreadId}
+                      runningState={threadStates?.[thread.id]}
                       mode={rowAction?.id === thread.id ? rowAction.mode : null}
                       submitting={submittingId === thread.id}
                       disabled={busy}
@@ -279,10 +283,19 @@ export function ThreadSidebar({
   );
 }
 
+const RUNNING_STATE_LABELS: Partial<Record<ConnectionState, string>> = {
+  Starting: "Starting…",
+  Ready: "Session running",
+  Working: "Working…",
+  WaitingPermission: "Permission needed",
+  Stalled: "Stalled",
+};
+
 function ThreadRow({
   thread,
   active,
   switching,
+  runningState,
   mode,
   submitting,
   disabled,
@@ -297,6 +310,7 @@ function ThreadRow({
   thread: ThreadSummary;
   active: boolean;
   switching: boolean;
+  runningState?: string;
   mode: "rename" | "delete" | null;
   submitting: boolean;
   disabled: boolean;
@@ -311,6 +325,12 @@ function ThreadRow({
   const title = thread.title.trim() || "New chat";
   const timeLabel = formatThreadTime(thread.updatedAt);
   const metaParts = [thread.providerId, timeLabel].filter(Boolean);
+  const runningStateValue = runningState as ConnectionState | undefined;
+  const runningLabel =
+    runningStateValue && isRunningState(runningStateValue)
+      ? RUNNING_STATE_LABELS[runningStateValue]
+      : undefined;
+  const runningTone = runningStateValue === "Ready" ? "ok" : "warn";
 
   const renameInputRef = useRef<HTMLInputElement>(null);
   const renameBtnRef = useRef<HTMLButtonElement>(null);
@@ -487,7 +507,19 @@ function ThreadRow({
         onClick={onSelect}
         onDoubleClick={active ? onStartRename : undefined}
       >
-        <span className="thread-row-title">{title}</span>
+        <span className="thread-row-head">
+          {runningLabel && (
+            <span
+              className={`thread-running-dot tone-${runningTone}`}
+              data-testid={`thread-running:${thread.id}`}
+              data-state={runningStateValue}
+              title={runningLabel}
+              aria-label={runningLabel}
+              role="status"
+            />
+          )}
+          <span className="thread-row-title">{title}</span>
+        </span>
         {metaParts.length > 0 && (
           <span className="thread-row-meta">{metaParts.join(" · ")}</span>
         )}
