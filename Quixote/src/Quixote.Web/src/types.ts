@@ -1,3 +1,8 @@
+export interface EventThreadMeta {
+  threadId?: string | null;
+  seq?: number;
+}
+
 export type ConnectionState =
   | "Offline"
   | "Starting"
@@ -11,7 +16,7 @@ export type ConnectionState =
 export type ChatWindowStatus = "streaming" | "ready" | "error" | "closed";
 export type ChatWindowPlacement = "inline" | "dock" | "float";
 
-export interface ChatWindow {
+export interface ChatWindow extends EventThreadMeta {
   id: string;
   type: "mermaid" | "code_preview" | "diff" | "chart" | "html" | (string & {});
   title: string;
@@ -52,7 +57,7 @@ export interface PermissionOption {
   kind: string;
 }
 
-export interface PermissionRequest {
+export interface PermissionRequest extends EventThreadMeta {
   requestId: string;
   toolCallId?: string | null;
   title: string;
@@ -77,6 +82,8 @@ export interface SessionSnapshot {
   windows?: Record<string, ChatWindow>;
   availableModels?: ModelOption[];
   currentModelId?: string | null;
+  activeThreadId?: string | null;
+  eventSeq?: number;
 }
 
 export interface StartSessionRequest {
@@ -85,6 +92,7 @@ export interface StartSessionRequest {
   model?: string;
   reasoningEffort?: string;
   allowAllActions?: boolean;
+  threadId?: string;
 }
 
 export interface PromptResponse {
@@ -93,45 +101,49 @@ export interface PromptResponse {
   errorCode?: number | null;
 }
 
-export interface StateEvent {
+export interface StateEvent extends EventThreadMeta {
   state: ConnectionState;
   reason?: string | null;
 }
 
-export interface ChunkEvent {
+export interface ChunkEvent extends EventThreadMeta {
   messageId?: string | null;
   text: string;
 }
 
-export interface ToolUpdateEvent {
+export interface ToolUpdateEvent extends EventThreadMeta {
   id: string;
   title?: string | null;
   status?: string | null;
   kind?: string | null;
 }
 
-export interface PermissionResolvedEvent {
+export interface PermissionResolvedEvent extends EventThreadMeta {
   requestId: string;
   optionId?: string | null;
 }
 
-export interface TurnCompletedEvent {
+export interface TurnCompletedEvent extends EventThreadMeta {
   stopReason?: string;
   error?: string | null;
   errorCode?: number | null;
 }
 
-export interface WindowCreatedEvent {
+export interface WindowCreatedEvent extends EventThreadMeta {
   window: ChatWindow;
   message?: SessionMessage | null;
 }
 
-export interface ModelChangedEvent {
+export interface ModelChangedEvent extends EventThreadMeta {
   modelId: string;
 }
 
-export interface WindowClosedEvent {
+export interface WindowClosedEvent extends EventThreadMeta {
   id: string;
+}
+
+export interface MessageRemovedEvent extends EventThreadMeta {
+  messageId: string;
 }
 
 export interface ThreadSummary {
@@ -150,6 +162,7 @@ export interface ThreadSummary {
 export interface ThreadsResponse {
   activeThreadId: string | null;
   threads: ThreadSummary[];
+  threadStates?: Record<string, ConnectionState>;
 }
 
 export interface CreateThreadResponse {

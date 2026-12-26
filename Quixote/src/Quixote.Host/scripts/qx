@@ -14,19 +14,20 @@ SUB="${1:-}"
 [ -n "$SUB" ] && shift || { echo "Usage: qx win <html|data|create|patch|close|list|get>" >&2; exit 2; }
 
 AUTH="Authorization: Bearer ${QUIXOTE_SESSION_TOKEN}"
+THREAD_HDR="X-Quixote-Thread: ${QUIXOTE_THREAD_ID:-}"
 BASE="${QUIXOTE_HOST_URL%/}/api/windows"
 
 case "$SUB" in
   list)
-    exec curl --fail-with-body -sS -H "$AUTH" "$BASE"
+    exec curl --fail-with-body -sS -H "$AUTH" -H "$THREAD_HDR" "$BASE"
     ;;
   get)
     ID="${1:?Missing window id}"
-    exec curl --fail-with-body -sS -H "$AUTH" "$BASE/$ID"
+    exec curl --fail-with-body -sS -H "$AUTH" -H "$THREAD_HDR" "$BASE/$ID"
     ;;
   close)
     ID="${1:?Missing window id}"
-    exec curl --fail-with-body -sS -X DELETE -H "$AUTH" "$BASE/$ID"
+    exec curl --fail-with-body -sS -X DELETE -H "$AUTH" -H "$THREAD_HDR" "$BASE/$ID"
     ;;
   html)
     ID=""
@@ -49,7 +50,7 @@ case "$SUB" in
         *) echo "Unknown option for html: $1" >&2; exit 2 ;;
       esac
     done
-    set -- --fail-with-body -sS -X POST -H "$AUTH" -H "Content-Type: text/html; charset=utf-8"
+    set -- --fail-with-body -sS -X POST -H "$AUTH" -H "$THREAD_HDR" -H "Content-Type: text/html; charset=utf-8"
     [ -n "$ID" ] && set -- "$@" -H "X-Quixote-Id: $ID"
     [ -n "$TITLE" ] && set -- "$@" -H "X-Quixote-Title: $TITLE"
     [ -n "$HEIGHT" ] && set -- "$@" -H "X-Quixote-Height: $HEIGHT"
@@ -87,7 +88,7 @@ case "$SUB" in
       echo "Provide JSON via --json '<json>', --file <path>, or piped stdin." >&2
       exit 2
     fi
-    set -- --fail-with-body -sS -X PATCH -H "$AUTH" -H "Content-Type: application/json"
+    set -- --fail-with-body -sS -X PATCH -H "$AUTH" -H "$THREAD_HDR" -H "Content-Type: application/json"
     [ -n "$BUMP" ] && set -- "$@" -H "X-Quixote-Bump: true"
     printf '{"payload":{"data":%s}}' "$DATA" | curl "$@" --data-binary @- "$BASE/$ID"
     ;;
@@ -107,9 +108,9 @@ case "$SUB" in
       exit 2
     fi
     if [ "$SUB" = "create" ]; then
-      printf '%s' "$BODY" | curl --fail-with-body -sS -X POST -H "$AUTH" -H "Content-Type: application/json" --data-binary @- "$BASE"
+      printf '%s' "$BODY" | curl --fail-with-body -sS -X POST -H "$AUTH" -H "$THREAD_HDR" -H "Content-Type: application/json" --data-binary @- "$BASE"
     else
-      printf '%s' "$BODY" | curl --fail-with-body -sS -X PATCH -H "$AUTH" -H "Content-Type: application/json" --data-binary @- "$BASE/$ID"
+      printf '%s' "$BODY" | curl --fail-with-body -sS -X PATCH -H "$AUTH" -H "$THREAD_HDR" -H "Content-Type: application/json" --data-binary @- "$BASE/$ID"
     fi
     ;;
   *)

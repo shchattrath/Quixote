@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
@@ -186,6 +187,201 @@ public sealed class ThreadsApiTests : IDisposable
   }
 
   [Fact]
+  public async Task ConcurrentSessions_KeepIndependentRuntimes_AndTagSseEventsPerThread()
+  {
+    var pool = new HeldRuntimePool();
+    await using var host = await QuixoteHostSession.StartAsync(new QuixoteHostOptions
+    {
+      RequireWebUi = false,
+      QuixoteDataDirectory = _dataDir,
+      RuntimeFactory = pool.Create
+    });
+    using var http = new HttpClient { BaseAddress = new Uri(host.WebUiUrl) };
+
+    using var sseCts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+    using var sseRes = await http.GetAsync("/api/events", HttpCompletionOption.ResponseHeadersRead, sseCts.Token);
+    await using var sseStream = await sseRes.Content.ReadAsStreamAsync(sseCts.Token);
+    using var sseReader = new StreamReader(sseStream, Encoding.UTF8);
+    var initial = await ReadNextSseEventAsync(sseReader, sseCts.Token);
+    Assert.Equal("state", initial.Type);
+
+    // Thread A created and started; its runtime is held in a running turn.
+    var createdA = await (await http.PostAsync("/api/threads", new StringContent("", Encoding.UTF8, "application/json")))
+      .Content.ReadFromJsonAsync<JsonElement>();
+    var t1 = createdA.GetProperty("activeThreadId").GetString()!;
+    (await http.PostAsJsonAsync("/api/session/start", new { threadId = t1, providerId = "copilot", cwd = Path.GetTempPath() })).EnsureSuccessStatusCode();
+    var runtimeA = pool.Created[0];
+    Assert.Equal(t1, runtimeA.LastStartOptions?.Environment?["QUIXOTE_THREAD_ID"]);
+
+    var promptA1 = http.PostAsJsonAsync("/api/session/prompt", new { threadId = t1, text = "Long A" });
+    await runtimeA.WaitForPromptAsync(1);
+    runtimeA.EmitText("partial A");
+
+    var chunkEvt = await WaitForSseEventAsync(sseReader, "text_chunk",
+      d => d.TryGetProperty("threadId", out var tid) && tid.GetString() == t1 && d.GetProperty("text").GetString() == "partial A",
+      sseCts.Token);
+    var firstSeq = chunkEvt.Data.GetProperty("seq").GetInt64();
+    Assert.True(firstSeq > 0);
+
+    // Create + start thread B while A keeps running. A's runtime must not be stopped.
+    var createdB = await (await http.PostAsJsonAsync("/api/threads", new { title = "Thread B" }))
+      .Content.ReadFromJsonAsync<JsonElement>();
+    var t2 = createdB.GetProperty("activeThreadId").GetString()!;
+    Assert.NotEqual(t1, t2);
+    Assert.Equal(0, runtimeA.StopCount);
+    Assert.Equal("Working", (await http.GetFromJsonAsync<JsonElement>($"/api/session?threadId={t1}")).GetProperty("state").GetString());
+
+    (await http.PostAsJsonAsync("/api/session/start", new { threadId = t2, providerId = "gemini", cwd = Path.GetTempPath() })).EnsureSuccessStatusCode();
+    Assert.Equal(2, pool.Created.Count);
+    var runtimeB = pool.Created[1];
+    Assert.NotSame(runtimeA, runtimeB);
+    Assert.NotEqual(runtimeA.LastStartOptions?.Environment?["QUIXOTE_THREAD_ID"], runtimeB.LastStartOptions?.Environment?["QUIXOTE_THREAD_ID"]);
+    Assert.Equal(t2, runtimeB.LastStartOptions?.Environment?["QUIXOTE_THREAD_ID"]);
+
+    var promptB = http.PostAsJsonAsync("/api/session/prompt", new { threadId = t2, text = "Quick B" });
+    await runtimeB.WaitForPromptAsync(1);
+    runtimeB.EmitText("reply B");
+    runtimeB.CompleteTurn(new TurnResult("end_turn"));
+    (await promptB.WaitAsync(TimeSpan.FromSeconds(10))).EnsureSuccessStatusCode();
+    var bChunk = await WaitForSseEventAsync(sseReader, "text_chunk",
+      d => d.TryGetProperty("threadId", out var tid) && tid.GetString() == t2,
+      sseCts.Token);
+    Assert.True(bChunk.Data.GetProperty("seq").GetInt64() > 0);
+
+    // A is still running with its own transcript; B is Ready with its own.
+    var snapA = await http.GetFromJsonAsync<JsonElement>($"/api/session?threadId={t1}");
+    Assert.Equal("Working", snapA.GetProperty("state").GetString());
+    Assert.Equal(t1, snapA.GetProperty("activeThreadId").GetString());
+    Assert.Contains(snapA.GetProperty("messages").EnumerateArray(), m => m.GetProperty("text").GetString() == "partial A");
+    Assert.DoesNotContain(snapA.GetProperty("messages").EnumerateArray(), m => m.GetProperty("text").GetString() == "Quick B");
+
+    var threadsInfo = await http.GetFromJsonAsync<JsonElement>("/api/threads");
+    Assert.Equal("Working", threadsInfo.GetProperty("threadStates").GetProperty(t1).GetString());
+    Assert.Equal("Ready", threadsInfo.GetProperty("threadStates").GetProperty(t2).GetString());
+
+    // Switching the active thread back to A keeps both runtimes alive and reports A's seq snapshot.
+    var selectRes = await http.PostAsync($"/api/threads/{t1}/select", null);
+    selectRes.EnsureSuccessStatusCode();
+    var selected = await selectRes.Content.ReadFromJsonAsync<JsonElement>();
+    Assert.Equal(t1, selected.GetProperty("activeThreadId").GetString());
+    Assert.Equal("Working", selected.GetProperty("snapshot").GetProperty("state").GetString());
+    Assert.True(selected.GetProperty("snapshot").GetProperty("eventSeq").GetInt64() >= firstSeq);
+    Assert.Equal(0, runtimeA.StopCount);
+    Assert.Equal(0, runtimeB.StopCount);
+
+    // Sending a follow-up on A interrupts A's old turn only and runs on A's same runtime.
+    var promptA2 = http.PostAsJsonAsync("/api/session/prompt", new { threadId = t1, text = "Follow up A" });
+    var firstResult = await (await promptA1.WaitAsync(TimeSpan.FromSeconds(10))).Content.ReadFromJsonAsync<JsonElement>();
+    Assert.Equal("cancelled", firstResult.GetProperty("stopReason").GetString());
+    await runtimeA.WaitForPromptAsync(2);
+    runtimeA.CompleteTurn(new TurnResult("end_turn"));
+    (await promptA2.WaitAsync(TimeSpan.FromSeconds(10))).EnsureSuccessStatusCode();
+
+    Assert.Equal(2, runtimeA.Prompts.Count);
+    Assert.EndsWith("Long A", runtimeA.Prompts[0]);
+    Assert.EndsWith("Follow up A", runtimeA.Prompts[1]);
+    Assert.EndsWith("Quick B", Assert.Single(runtimeB.Prompts));
+    Assert.Equal(0, runtimeB.StopCount);
+    Assert.Equal("Ready", (await http.GetFromJsonAsync<JsonElement>($"/api/session?threadId={t2}")).GetProperty("state").GetString());
+
+    // SSE seq for a thread is strictly monotonic across its events.
+    var seqs = new List<long>();
+    while (true)
+    {
+      var evt = await TryReadSseEventWithinAsync(sseReader, TimeSpan.FromMilliseconds(150), sseCts.Token);
+      if (evt is null) break;
+      if (evt.Value.Type is "text_chunk" or "state" or "turn_completed" or "user_message" &&
+          evt.Value.Data.TryGetProperty("threadId", out var tid) && tid.GetString() == t1)
+      {
+        seqs.Add(evt.Value.Data.GetProperty("seq").GetInt64());
+      }
+    }
+    Assert.True(seqs.Count >= 3);
+    for (var i = 1; i < seqs.Count; i++)
+    {
+      Assert.True(seqs[i] > seqs[i - 1], $"Expected strictly increasing seq for t1 but got {seqs[i - 1]} then {seqs[i]}.");
+    }
+  }
+
+  [Fact]
+  public async Task Windows_AreScopedByThreadHeader_AndFrameRouteResolvesPerThread()
+  {
+    var pool = new HeldRuntimePool();
+    await using var host = await QuixoteHostSession.StartAsync(new QuixoteHostOptions
+    {
+      RequireWebUi = false,
+      QuixoteDataDirectory = _dataDir,
+      RuntimeFactory = pool.Create
+    });
+    using var http = new HttpClient { BaseAddress = new Uri(host.WebUiUrl) };
+    http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", host.SessionToken);
+
+    var t1 = (await (await http.PostAsync("/api/threads", new StringContent("", Encoding.UTF8, "application/json")))
+      .Content.ReadFromJsonAsync<JsonElement>()).GetProperty("activeThreadId").GetString()!;
+    var t2 = (await (await http.PostAsJsonAsync("/api/threads", new { title = "Second" }))
+      .Content.ReadFromJsonAsync<JsonElement>()).GetProperty("activeThreadId").GetString()!;
+
+    // Create an HTML window attributed to t1 while t2 is the active thread.
+    using var createReq = new HttpRequestMessage(HttpMethod.Post, "/api/windows")
+    {
+      Content = new StringContent("<h1>A window</h1>", Encoding.UTF8, "text/html")
+    };
+    createReq.Headers.Add("X-Quixote-Thread", t1);
+    var createRes = await http.SendAsync(createReq);
+    createRes.EnsureSuccessStatusCode();
+    var created = await createRes.Content.ReadFromJsonAsync<JsonElement>();
+    var winId = created.GetProperty("id").GetString()!;
+    var frameToken = created.GetProperty("frameToken").GetString()!;
+
+    // Listing without thread header targets the active thread (t2) and must not show t1's window.
+    var t2Windows = await http.GetFromJsonAsync<JsonElement>("/api/windows");
+    Assert.DoesNotContain(t2Windows.EnumerateArray(), w => w.GetProperty("id").GetString() == winId);
+
+    using var listT1 = new HttpRequestMessage(HttpMethod.Get, "/api/windows");
+    listT1.Headers.Add("X-Quixote-Thread", t1);
+    var t1Windows = await (await http.SendAsync(listT1)).Content.ReadFromJsonAsync<JsonElement>();
+    Assert.Contains(t1Windows.EnumerateArray(), w => w.GetProperty("id").GetString() == winId);
+
+    // Frame resolves with the thread id query param even though t2 is active.
+    var frameRes = await http.GetAsync($"/api/windows/{winId}/frame?token={Uri.EscapeDataString(frameToken)}&threadId={t1}");
+    frameRes.EnsureSuccessStatusCode();
+    Assert.Contains("A window", await frameRes.Content.ReadAsStringAsync());
+
+    // A second window with the same id on t2 stays independent.
+    using var createT2 = new HttpRequestMessage(HttpMethod.Post, "/api/windows")
+    {
+      Content = new StringContent("<h1>B window</h1>", Encoding.UTF8, "text/html")
+    };
+    createT2.Headers.Add("X-Quixote-Thread", t2);
+    createT2.Headers.Add("X-Quixote-Id", winId);
+    var createdB = await (await http.SendAsync(createT2)).Content.ReadFromJsonAsync<JsonElement>();
+    Assert.Equal(winId, createdB.GetProperty("id").GetString());
+    Assert.NotEqual(frameToken, createdB.GetProperty("frameToken").GetString());
+
+    using var listT1Again = new HttpRequestMessage(HttpMethod.Get, "/api/windows");
+    listT1Again.Headers.Add("X-Quixote-Thread", t1);
+    var t1WindowsAgain = await (await http.SendAsync(listT1Again)).Content.ReadFromJsonAsync<JsonElement>();
+    Assert.Contains(t1WindowsAgain.EnumerateArray(), w => w.GetProperty("id").GetString() == winId && w.GetProperty("frameToken").GetString() == frameToken);
+  }
+
+  private static async Task<(string Type, JsonElement Data)?> TryReadSseEventWithinAsync(
+    StreamReader reader,
+    TimeSpan timeout,
+    CancellationToken ct)
+  {
+    using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+    timeoutCts.CancelAfter(timeout);
+    try
+    {
+      return await ReadNextSseEventAsync(reader, timeoutCts.Token);
+    }
+    catch (OperationCanceledException)
+    {
+      return null;
+    }
+  }
+
+  [Fact]
   public async Task PostThreads_WhenPersistThreadsDisabled_ReturnsConflict()
   {
     await using var host = await QuixoteHostSession.StartAsync(new QuixoteHostOptions
@@ -300,6 +496,121 @@ public sealed class ThreadsApiTests : IDisposable
 
     public Task StopAsync(CancellationToken ct = default)
     {
+      SessionId = null;
+      State = RuntimeConnectionState.Offline;
+      OnStateChanged?.Invoke(State, null);
+      return Task.CompletedTask;
+    }
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+  }
+  private sealed class HeldRuntimePool
+  {
+    public List<HeldRuntime> Created { get; } = [];
+    public IProviderRuntime Create()
+    {
+      var runtime = new HeldRuntime();
+      Created.Add(runtime);
+      return runtime;
+    }
+  }
+
+  private sealed class HeldRuntime : IProviderRuntime
+  {
+    private readonly object _sync = new();
+    private readonly List<TaskCompletionSource<TurnResult>> _turns = [];
+    public List<string> Prompts { get; } = [];
+    public RuntimeStartOptions? LastStartOptions { get; private set; }
+    public int StopCount { get; private set; }
+    public RuntimeConnectionState State { get; private set; } = RuntimeConnectionState.Offline;
+    public string? SessionId { get; private set; }
+    public string? ProviderId { get; private set; }
+    public string? Cwd { get; private set; }
+    public IReadOnlyList<ModelOption> AvailableModels => [];
+    public string? CurrentModelId => null;
+
+    public event Action<RuntimeConnectionState, string?>? OnStateChanged;
+    public event Action<string>? OnTextChunk;
+#pragma warning disable CS0067
+    public event Action<string>? OnThoughtChunk;
+    public event Action<string?>? OnPlanUpdated;
+    public event Action<ToolUpdate>? OnToolUpdate;
+    public event Action<PermissionRequest>? OnPermissionRequested;
+#pragma warning restore CS0067
+    public event Action<TurnResult>? OnTurnCompleted;
+
+    public async Task WaitForPromptAsync(int count)
+    {
+      var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+      while (DateTime.UtcNow < deadline)
+      {
+        lock (_sync)
+        {
+          if (Prompts.Count >= count && _turns.Count >= count) return;
+        }
+        await Task.Delay(10);
+      }
+      throw new TimeoutException($"Timed out waiting for prompt #{count}.");
+    }
+
+    public void EmitText(string text) => OnTextChunk?.Invoke(text);
+
+    public void CompleteTurn(TurnResult result)
+    {
+      TaskCompletionSource<TurnResult>? tcs;
+      lock (_sync)
+      {
+        tcs = _turns.LastOrDefault(t => !t.Task.IsCompleted);
+      }
+      tcs?.TrySetResult(result);
+    }
+
+    public Task<string> StartAsync(string cwd, IReadOnlyList<McpServerConfig>? mcpServers, RuntimeStartOptions options, CancellationToken ct = default)
+    {
+      LastStartOptions = options;
+      ProviderId = options.ProviderId;
+      Cwd = cwd;
+      SessionId = "sess-" + Guid.NewGuid().ToString("N")[..8];
+      State = RuntimeConnectionState.Ready;
+      OnStateChanged?.Invoke(State, null);
+      return Task.FromResult(SessionId);
+    }
+
+    public async Task<TurnResult> SendPromptAsync(IReadOnlyList<PromptBlock> blocks, CancellationToken ct = default)
+    {
+      TaskCompletionSource<TurnResult> tcs;
+      lock (_sync)
+      {
+        Prompts.Add(string.Join("\n", blocks.Select(b => b.Text)));
+        tcs = new TaskCompletionSource<TurnResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _turns.Add(tcs);
+      }
+      State = RuntimeConnectionState.Working;
+      OnStateChanged?.Invoke(State, null);
+      var result = await tcs.Task.ConfigureAwait(false);
+      if (State != RuntimeConnectionState.Offline)
+      {
+        State = RuntimeConnectionState.Ready;
+        OnStateChanged?.Invoke(State, null);
+      }
+      OnTurnCompleted?.Invoke(result);
+      return result;
+    }
+
+    public Task CancelTurnAsync(CancellationToken ct = default)
+    {
+      CompleteTurn(new TurnResult("cancelled"));
+      return Task.CompletedTask;
+    }
+
+    public Task RespondPermissionAsync(string requestId, string? optionId, CancellationToken ct = default) => Task.CompletedTask;
+    public Task SetConfigOptionAsync(string key, string value, CancellationToken ct = default) => Task.CompletedTask;
+    public Task SetModelAsync(string modelId, CancellationToken ct = default) => Task.CompletedTask;
+
+    public Task StopAsync(CancellationToken ct = default)
+    {
+      StopCount++;
+      CompleteTurn(new TurnResult("cancelled"));
       SessionId = null;
       State = RuntimeConnectionState.Offline;
       OnStateChanged?.Invoke(State, null);

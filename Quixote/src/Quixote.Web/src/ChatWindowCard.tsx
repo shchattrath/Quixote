@@ -35,7 +35,15 @@ class WindowErrorBoundary extends Component<
   }
 }
 
-export function ChatWindowCard({ window: win, theme }: { window: ChatWindow; theme: UiTheme }) {
+export function ChatWindowCard({
+  window: win,
+  theme,
+  threadId = null,
+}: {
+  window: ChatWindow;
+  theme: UiTheme;
+  threadId?: string | null;
+}) {
   const Renderer = resolveWindowRenderer(win.type);
   const windowSource = getWindowSource(win);
 
@@ -225,6 +233,7 @@ export function ChatWindowCard({ window: win, theme }: { window: ChatWindow; the
               <Renderer
                 window={win}
                 theme={theme}
+                threadId={threadId}
                 isFullscreen={activeFullscreen}
                 onRuntimeError={setRuntimeError}
                 onEscape={handleFrameEscape}

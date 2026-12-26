@@ -62,6 +62,7 @@ function readRequestedHeight(payload: Record<string, unknown> | undefined): numb
 export function HtmlWindowRenderer({
   window: win,
   theme,
+  threadId = null,
   isFullscreen = false,
   onRuntimeError,
   onEscape,
@@ -143,7 +144,8 @@ export function HtmlWindowRenderer({
   }, [onRuntimeError, onEscape]);
 
   const tokenQuery = win.frameToken ? `&token=${encodeURIComponent(win.frameToken)}` : "";
-  const src = `/api/windows/${encodeURIComponent(win.id)}/frame?v=${codeVersion}&theme=${encodeURIComponent(initialThemeRef.current)}${tokenQuery}`;
+  const threadQuery = threadId ? `&threadId=${encodeURIComponent(threadId)}` : "";
+  const src = `/api/windows/${encodeURIComponent(win.id)}/frame?v=${codeVersion}&theme=${encodeURIComponent(initialThemeRef.current)}${tokenQuery}${threadQuery}`;
 
   return (
     <iframe

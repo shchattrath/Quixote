@@ -14,6 +14,7 @@ export interface WindowRuntimeError {
 export interface WindowRendererProps<TPayload = Record<string, unknown>> {
   window: ChatWindow & { payload: TPayload };
   theme: UiTheme;
+  threadId?: string | null;
   isFullscreen?: boolean;
   onRuntimeError?: (error: WindowRuntimeError | null) => void;
   onEscape?: () => void;

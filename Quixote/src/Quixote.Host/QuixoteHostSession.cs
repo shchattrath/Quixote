@@ -73,15 +73,15 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     listener.Prefixes.Add(baseUrl);
     listener.Start();
 
-    var runtime = options.RuntimeFactory is not null
-      ? options.RuntimeFactory()
-      : new AcpProviderRuntime(
+    Func<IProviderRuntime> runtimeFactory = options.RuntimeFactory is not null
+      ? options.RuntimeFactory
+      : () => new AcpProviderRuntime(
           defaultInactivityTimeout: options.InactivityTimeout,
           autoApprovePermission: QxWinPermissionPolicy.TryAutoApprove);
     var threadStore = options.PersistThreads
       ? new ThreadStore(options.QuixoteDataDirectory)
       : null;
-    var thread = new AgentThreadService(runtime, options.SessionFraming, threadStore);
+    var thread = new AgentThreadService(runtimeFactory, options.SessionFraming, threadStore);
     var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
     var scriptsDir = ResolveScriptsDirectory();
 
@@ -158,7 +158,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     res.Headers["Access-Control-Allow-Origin"] = WebUiUrl;
     res.Headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS";
     res.Headers["Access-Control-Allow-Headers"] =
-      "Content-Type, Authorization, X-Quixote-Id, X-Quixote-Title, X-Quixote-Placement, X-Quixote-Height, X-Quixote-Status, X-Quixote-Bump";
+      "Content-Type, Authorization, X-Quixote-Id, X-Quixote-Title, X-Quixote-Placement, X-Quixote-Height, X-Quixote-Status, X-Quixote-Bump, X-Quixote-Thread";
 
     if (req.HttpMethod == "OPTIONS")
     {
@@ -187,36 +187,46 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
       if (path == "/api/session" && req.HttpMethod == "GET")
       {
-        await WriteJsonAsync(res, 200, _thread.GetSnapshot()).ConfigureAwait(false);
+        var threadId = RequestedThreadId(req);
+        var snapshot = threadId is null ? _thread.GetSnapshot() : _thread.GetSnapshot(threadId);
+        await WriteJsonAsync(res, 200, snapshot).ConfigureAwait(false);
         return;
       }
 
       if (path == "/api/session/start" && req.HttpMethod == "POST")
       {
         var body = await ReadJsonAsync<StartSessionRequest>(req).ConfigureAwait(false);
+        var targetThreadId = body.ThreadId ?? RequestedThreadId(req);
+        var resolvedThreadId = _thread.PrepareThreadForStart(targetThreadId);
         var env = new Dictionary<string, string>(StringComparer.Ordinal)
         {
           ["QUIXOTE_HOST_URL"] = WebUiUrl,
           ["QUIXOTE_SESSION_TOKEN"] = SessionToken
         };
-        var snapshot = await _thread.StartAsync(
-          body.Cwd,
-          body.McpServers,
-          new RuntimeStartOptions(
-            body.ProviderId,
-            body.Model,
-            body.ReasoningEffort,
-            body.AllowAllActions,
-            Environment: env,
-            PrependPathDirectory: _scriptsDirectory),
-          _stop.Token).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(resolvedThreadId))
+        {
+          env["QUIXOTE_THREAD_ID"] = resolvedThreadId;
+        }
+        var startOptions = new RuntimeStartOptions(
+          body.ProviderId,
+          body.Model,
+          body.ReasoningEffort,
+          body.AllowAllActions,
+          Environment: env,
+          PrependPathDirectory: _scriptsDirectory);
+        var snapshot = resolvedThreadId is null
+          ? await _thread.StartAsync(body.Cwd, body.McpServers, startOptions, _stop.Token).ConfigureAwait(false)
+          : await _thread.StartAsync(resolvedThreadId, body.Cwd, body.McpServers, startOptions, _stop.Token).ConfigureAwait(false);
         await WriteJsonAsync(res, 200, snapshot).ConfigureAwait(false);
         return;
       }
 
       if (path == "/api/session/stop" && req.HttpMethod == "POST")
       {
-        var snapshot = await _thread.StopAsync(_stop.Token).ConfigureAwait(false);
+        var threadId = RequestedThreadId(req);
+        var snapshot = threadId is null
+          ? await _thread.StopAsync(_stop.Token).ConfigureAwait(false)
+          : await _thread.StopAsync(threadId, _stop.Token).ConfigureAwait(false);
         await WriteJsonAsync(res, 200, snapshot).ConfigureAwait(false);
         return;
       }
@@ -224,19 +234,30 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       if (path == "/api/session/prompt" && req.HttpMethod == "POST")
       {
         var body = await ReadJsonAsync<PromptRequest>(req).ConfigureAwait(false);
+        var threadId = body.ThreadId ?? RequestedThreadId(req);
         var blocks = body.Blocks is { Count: > 0 }
           ? body.Blocks
           : string.IsNullOrWhiteSpace(body.Text)
             ? throw new ArgumentException("Prompt text or blocks is required.")
             : [new PromptBlock("text", body.Text)];
-        var result = await _thread.SendPromptAsync(blocks, _stop.Token).ConfigureAwait(false);
+        var result = threadId is null
+          ? await _thread.SendPromptAsync(blocks, _stop.Token).ConfigureAwait(false)
+          : await _thread.SendPromptAsync(threadId, blocks, _stop.Token).ConfigureAwait(false);
         await WriteJsonAsync(res, 200, result).ConfigureAwait(false);
         return;
       }
 
       if (path == "/api/session/cancel" && req.HttpMethod == "POST")
       {
-        await _thread.CancelTurnAsync(_stop.Token).ConfigureAwait(false);
+        var threadId = RequestedThreadId(req);
+        if (threadId is null)
+        {
+          await _thread.CancelTurnAsync(_stop.Token).ConfigureAwait(false);
+        }
+        else
+        {
+          await _thread.CancelTurnAsync(threadId, _stop.Token).ConfigureAwait(false);
+        }
         await WriteJsonAsync(res, 200, new { cancelled = true }).ConfigureAwait(false);
         return;
       }
@@ -244,7 +265,15 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       if (path == "/api/session/config" && req.HttpMethod == "POST")
       {
         var body = await ReadJsonAsync<ConfigOptionRequest>(req).ConfigureAwait(false);
-        await _thread.SetConfigOptionAsync(body.Key, body.Value, _stop.Token).ConfigureAwait(false);
+        var threadId = body.ThreadId ?? RequestedThreadId(req);
+        if (threadId is null)
+        {
+          await _thread.SetConfigOptionAsync(body.Key, body.Value, _stop.Token).ConfigureAwait(false);
+        }
+        else
+        {
+          await _thread.SetConfigOptionAsync(threadId, body.Key, body.Value, _stop.Token).ConfigureAwait(false);
+        }
         await WriteJsonAsync(res, 200, new { updated = true }).ConfigureAwait(false);
         return;
       }
@@ -252,8 +281,11 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       if (path == "/api/session/model" && req.HttpMethod == "POST")
       {
         var body = await ReadJsonAsync<SetModelRequest>(req).ConfigureAwait(false);
-        var modelId = await _thread.SetModelAsync(body.ModelId, _stop.Token).ConfigureAwait(false);
-        var snapshot = _thread.GetSnapshot();
+        var threadId = body.ThreadId ?? RequestedThreadId(req);
+        var modelId = threadId is null
+          ? await _thread.SetModelAsync(body.ModelId, _stop.Token).ConfigureAwait(false)
+          : await _thread.SetModelAsync(threadId, body.ModelId, _stop.Token).ConfigureAwait(false);
+        var snapshot = threadId is null ? _thread.GetSnapshot() : _thread.GetSnapshot(threadId);
         await WriteJsonAsync(res, 200, new
         {
           modelId,
@@ -267,7 +299,15 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       {
         var requestId = Uri.UnescapeDataString(path[permPrefix.Length..]);
         var body = await ReadJsonAsync<PermissionResponseRequest>(req).ConfigureAwait(false);
-        await _thread.RespondPermissionAsync(requestId, body.OptionId, body.AllowAllForSession, _stop.Token).ConfigureAwait(false);
+        var threadId = body.ThreadId ?? RequestedThreadId(req);
+        if (threadId is null)
+        {
+          await _thread.RespondPermissionAsync(requestId, body.OptionId, body.AllowAllForSession, _stop.Token).ConfigureAwait(false);
+        }
+        else
+        {
+          await _thread.RespondPermissionAsync(threadId, requestId, body.OptionId, body.AllowAllForSession, _stop.Token).ConfigureAwait(false);
+        }
         await WriteJsonAsync(res, 200, new { resolved = true }).ConfigureAwait(false);
         return;
       }
@@ -336,7 +376,13 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     {
       await using var writer = new StreamWriter(res.OutputStream, new UTF8Encoding(false), leaveOpen: true);
       var snapshot = _thread.GetSnapshot();
-      await writer.WriteAsync($"event: state\ndata: {JsonSerializer.Serialize(new { state = snapshot.State.ToString(), reason = snapshot.Reason }, JsonOptions)}\n\n").ConfigureAwait(false);
+      await writer.WriteAsync($"event: state\ndata: {JsonSerializer.Serialize(new
+      {
+        state = snapshot.State.ToString(),
+        reason = snapshot.Reason,
+        threadId = snapshot.ActiveThreadId,
+        seq = snapshot.EventSeq
+      }, JsonOptions)}\n\n").ConfigureAwait(false);
       await writer.FlushAsync().ConfigureAwait(false);
 
       await foreach (var evt in reader.ReadAllAsync(_stop.Token).ConfigureAwait(false))
@@ -406,7 +452,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
           req.HttpMethod == "GET")
       {
         var frameId = Uri.UnescapeDataString(segments[0]);
-        var window = _thread.GetWindow(frameId);
+        var window = _thread.GetWindowForFrame(frameId, RequestedThreadId(req), req.QueryString["token"]);
         if (window is null ||
             !string.Equals(window.Type, "html", StringComparison.Ordinal) ||
             string.Equals(window.Status, "closed", StringComparison.Ordinal) ||
@@ -434,12 +480,14 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       return;
     }
 
+    var threadId = WindowThreadId(req);
+
     if (path == "/api/windows")
     {
       if (req.HttpMethod == "GET")
       {
         var includeClosed = string.Equals(req.QueryString["includeClosed"], "true", StringComparison.OrdinalIgnoreCase);
-        await WriteJsonAsync(res, 200, _thread.ListWindows(includeClosed)).ConfigureAwait(false);
+        await WriteJsonAsync(res, 200, _thread.ListWindows(includeClosed, threadId)).ConfigureAwait(false);
         return;
       }
 
@@ -464,13 +512,13 @@ public sealed class QuixoteHostSession : IAsyncDisposable
             height = parsedHeight;
           }
 
-          var htmlWindow = _thread.UpsertHtmlWindow(html, id, title, placement, height, status, bump);
+          var htmlWindow = _thread.UpsertHtmlWindow(html, id, title, placement, height, status, bump, threadId);
           await WriteJsonAsync(res, 200, htmlWindow).ConfigureAwait(false);
           return;
         }
 
         var body = await ReadJsonObjectAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
-        var window = _thread.CreateOrUpsertWindow(body, bump);
+        var window = _thread.CreateOrUpsertWindow(body, bump, threadId);
         await WriteJsonAsync(res, 200, window).ConfigureAwait(false);
         return;
       }
@@ -484,7 +532,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         var id = Uri.UnescapeDataString(segments[0]);
         if (req.HttpMethod == "GET")
         {
-          var window = _thread.GetWindow(id) ?? throw new KeyNotFoundException($"Window '{id}' not found.");
+          var window = _thread.GetWindow(id, threadId) ?? throw new KeyNotFoundException($"Window '{id}' not found.");
           await WriteJsonAsync(res, 200, window).ConfigureAwait(false);
           return;
         }
@@ -493,14 +541,14 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         {
           var bump = ParseOptionalBool(GetWindowMeta(req, "bump", "X-Quixote-Bump"), "bump");
           var patch = await ReadJsonObjectAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
-          var updated = _thread.PatchWindow(id, patch, bump);
+          var updated = _thread.PatchWindow(id, patch, bump, threadId);
           await WriteJsonAsync(res, 200, updated).ConfigureAwait(false);
           return;
         }
 
         if (req.HttpMethod == "DELETE")
         {
-          var closed = _thread.CloseWindow(id);
+          var closed = _thread.CloseWindow(id, threadId);
           await WriteJsonAsync(res, 200, closed).ConfigureAwait(false);
           return;
         }
@@ -520,7 +568,8 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         await WriteJsonAsync(res, 200, new
         {
           activeThreadId = snapshot.ActiveThreadId,
-          threads = _thread.ListThreads()
+          threads = _thread.ListThreads(),
+          threadStates = _thread.GetThreadStates()
         }).ConfigureAwait(false);
         return;
       }
@@ -614,6 +663,22 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     }
 
     throw new ArgumentException($"Window '{fieldName}' must be 'true' or 'false'.");
+  }
+
+  private static string? RequestedThreadId(HttpListenerRequest req)
+  {
+    var value = req.QueryString["threadId"];
+    return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+  }
+
+  private static string? WindowThreadId(HttpListenerRequest req)
+  {
+    var header = req.Headers["X-Quixote-Thread"];
+    if (!string.IsNullOrWhiteSpace(header))
+    {
+      return header.Trim();
+    }
+    return RequestedThreadId(req);
   }
 
   private static string? GetWindowMeta(HttpListenerRequest req, string queryKey, string headerName)
@@ -780,15 +845,17 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     string? Model = null,
     string? ReasoningEffort = null,
     bool AllowAllActions = false,
-    IReadOnlyList<McpServerConfig>? McpServers = null);
+    IReadOnlyList<McpServerConfig>? McpServers = null,
+    string? ThreadId = null);
 
   private sealed record PromptRequest(
     string? Text = null,
-    IReadOnlyList<PromptBlock>? Blocks = null);
+    IReadOnlyList<PromptBlock>? Blocks = null,
+    string? ThreadId = null);
 
-  private sealed record ConfigOptionRequest(string Key, string Value);
-  private sealed record SetModelRequest(string ModelId);
+  private sealed record ConfigOptionRequest(string Key, string Value, string? ThreadId = null);
+  private sealed record SetModelRequest(string ModelId, string? ThreadId = null);
   private sealed record CreateThreadRequest(string? Title = null, string? ProviderId = null, string? Cwd = null);
   private sealed record RenameThreadRequest(string? Title = null);
-  private sealed record PermissionResponseRequest(string? OptionId, bool AllowAllForSession = false);
+  private sealed record PermissionResponseRequest(string? OptionId, bool AllowAllForSession = false, string? ThreadId = null);
 }

@@ -4,6 +4,7 @@ import type {
   CreateThreadResponse,
   DeleteThreadResponse,
   HealthResponse,
+  MessageRemovedEvent,
   ModelChangedEvent,
   ModelOption,
   PermissionRequest,
@@ -89,29 +90,50 @@ export interface SessionEventHandlers {
   onModelChanged?: (data: ModelChangedEvent) => void;
   onThreadsChanged?: (data: ThreadsResponse) => void;
   onThreadSnapshot?: (data: SessionSnapshot) => void;
+  onMessageRemoved?: (data: MessageRemovedEvent) => void;
 }
 
 const enc = encodeURIComponent;
 
+function threadQuery(threadId?: string | null): string {
+  return threadId ? `?threadId=${enc(threadId)}` : "";
+}
+
 export const api = {
   health: () => call<HealthResponse>("GET", "/api/health"),
-  session: () => call<SessionSnapshot>("GET", "/api/session"),
+  session: (threadId?: string | null) =>
+    call<SessionSnapshot>("GET", `/api/session${threadQuery(threadId)}`),
   start: (request: StartSessionRequest) =>
     call<SessionSnapshot>("POST", "/api/session/start", request),
-  stop: () => call<SessionSnapshot>("POST", "/api/session/stop"),
-  prompt: (text: string) =>
-    call<PromptResponse>("POST", "/api/session/prompt", { text }),
-  cancel: () => call<{ cancelled: boolean }>("POST", "/api/session/cancel"),
-  setConfig: (key: string, value: string) =>
-    call<{ updated: boolean }>("POST", "/api/session/config", { key, value }),
-  setModel: (modelId: string) =>
-    call<{ modelId: string; availableModels: ModelOption[] }>("POST", "/api/session/model", { modelId }),
-  respondPermission: (requestId: string, optionId: string | null, allowAllForSession?: boolean) =>
-    call<{ resolved: boolean }>(
+  stop: (threadId?: string | null) =>
+    call<SessionSnapshot>("POST", `/api/session/stop${threadQuery(threadId)}`),
+  prompt: (text: string, threadId?: string | null) =>
+    call<PromptResponse>("POST", "/api/session/prompt", threadId ? { text, threadId } : { text }),
+  cancel: (threadId?: string | null) =>
+    call<{ cancelled: boolean }>("POST", `/api/session/cancel${threadQuery(threadId)}`),
+  setConfig: (key: string, value: string, threadId?: string | null) =>
+    call<{ updated: boolean }>(
       "POST",
-      `/api/session/permissions/${enc(requestId)}`,
-      allowAllForSession ? { optionId, allowAllForSession: true } : { optionId },
+      "/api/session/config",
+      threadId ? { key, value, threadId } : { key, value },
     ),
+  setModel: (modelId: string, threadId?: string | null) =>
+    call<{ modelId: string; availableModels: ModelOption[] }>(
+      "POST",
+      "/api/session/model",
+      threadId ? { modelId, threadId } : { modelId },
+    ),
+  respondPermission: (
+    requestId: string,
+    optionId: string | null,
+    allowAllForSession?: boolean,
+    threadId?: string | null,
+  ) =>
+    call<{ resolved: boolean }>("POST", `/api/session/permissions/${enc(requestId)}`, {
+      optionId,
+      ...(allowAllForSession ? { allowAllForSession: true } : {}),
+      ...(threadId ? { threadId } : {}),
+    }),
   threads: {
     list: async (): Promise<ThreadsResponse | null> => {
       try {
@@ -166,6 +188,9 @@ export const api = {
     }
     if (handlers.onThreadSnapshot) {
       listen<SessionSnapshot>("thread_snapshot", handlers.onThreadSnapshot);
+    }
+    if (handlers.onMessageRemoved) {
+      listen<MessageRemovedEvent>("message_removed", handlers.onMessageRemoved);
     }
 
     return () => source.close();
