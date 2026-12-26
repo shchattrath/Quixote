@@ -807,10 +807,10 @@ export default function App() {
     }
   };
 
-  const handleSend = () => {
+  const sendPromptText = (rawText: string) => {
     if (!sessionLoadedRef.current || switchingRef.current !== null) return;
     const key = activeThreadIdRef.current ?? "";
-    const text = (draftsRef.current[key] ?? "").trim();
+    const text = rawText.trim();
     if (!text) return;
     const beforeSession = readSession(key);
     const existingPending = pendingRef.current[key];
@@ -901,6 +901,25 @@ export default function App() {
         restoreAfterFailure(threadKey, token, text, optimistic.id, errorMessage(cause), "Ready");
       }
     })();
+  };
+
+  const handleSend = () => {
+    const key = activeThreadIdRef.current ?? "";
+    sendPromptText(draftsRef.current[key] ?? "");
+  };
+
+  const handleAnswerQuestion = async (windowId: string, answer: string | string[]) => {
+    const key = activeThreadIdRef.current ?? "";
+    const threadId = key || null;
+    try {
+      const updated = await api.answerWindow(windowId, answer, threadId);
+      updateSession(key, (current) => applyWindowPatched(current, updated));
+    } catch (cause) {
+      setThreadError(key, errorMessage(cause));
+      return;
+    }
+    const answerText = Array.isArray(answer) ? answer.join(", ") : answer;
+    sendPromptText(answerText);
   };
 
   const handleCancel = () => {
@@ -1336,6 +1355,7 @@ export default function App() {
                   theme={theme}
                   threadId={activeThreadId}
                   isSystemNote={item.isSystemNote}
+                  onAnswerQuestion={handleAnswerQuestion}
                 />
               );
             })}
@@ -1499,12 +1519,14 @@ function MessageItem({
   theme,
   threadId,
   isSystemNote = false,
+  onAnswerQuestion,
 }: {
   message: SessionMessage;
   windows?: Record<string, ChatWindow>;
   theme: Theme;
   threadId: string | null;
   isSystemNote?: boolean;
+  onAnswerQuestion?: (windowId: string, answer: string | string[]) => Promise<void> | void;
 }) {
   const time = new Date(message.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -1520,7 +1542,14 @@ function MessageItem({
   if (message.role === "window") {
     const win = message.windowId ? windows?.[message.windowId] : undefined;
     if (!win) return null;
-    return <ChatWindowCard window={win} theme={theme} threadId={threadId} />;
+    return (
+      <ChatWindowCard
+        window={win}
+        theme={theme}
+        threadId={threadId}
+        onAnswerQuestion={onAnswerQuestion}
+      />
+    );
   }
 
   if (isSystemNote) {

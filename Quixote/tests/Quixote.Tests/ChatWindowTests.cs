@@ -522,6 +522,43 @@ public sealed class ChatWindowTests
     Assert.Equal(HttpStatusCode.Conflict, closedRes.StatusCode);
   }
 
+  [Fact]
+  public async Task QuestionWindowAnswerEndpoint_PersistsAnswerAndRejectsNonQuestionWindows()
+  {
+    await using var host = await QuixoteHostSession.StartAsync(
+      new QuixoteHostOptions { RequireWebUi = false, PersistThreads = false });
+    using var agentClient = new HttpClient { BaseAddress = new Uri(host.WebUiUrl) };
+    agentClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", host.SessionToken);
+    using var browserClient = new HttpClient { BaseAddress = new Uri(host.WebUiUrl) };
+
+    var createQuestion = await agentClient.PostAsync(
+      "/api/windows",
+      new StringContent(
+        """{"id":"q1","type":"question","title":"Pick DB","payload":{"prompt":"Which DB?","options":["SQLite","Postgres"]}}""",
+        Encoding.UTF8,
+        "application/json"));
+    Assert.Equal(HttpStatusCode.OK, createQuestion.StatusCode);
+
+    var createHtml = await agentClient.PostAsync(
+      "/api/windows?id=h1&title=H",
+      new StringContent("<div>hi</div>", Encoding.UTF8, "text/html"));
+    Assert.Equal(HttpStatusCode.OK, createHtml.StatusCode);
+
+    // Browser can answer question window without bearer token
+    var answerRes = await browserClient.PostAsync(
+      "/api/windows/q1/answer",
+      new StringContent("""{"answer":"SQLite"}""", Encoding.UTF8, "application/json"));
+    Assert.Equal(HttpStatusCode.OK, answerRes.StatusCode);
+    var updated = await answerRes.Content.ReadFromJsonAsync<JsonElement>();
+    Assert.Equal("SQLite", updated.GetProperty("payload").GetProperty("answer").GetString());
+
+    // Non-question window returns 400
+    var badTypeRes = await browserClient.PostAsync(
+      "/api/windows/h1/answer",
+      new StringContent("""{"answer":"x"}""", Encoding.UTF8, "application/json"));
+    Assert.Equal(HttpStatusCode.BadRequest, badTypeRes.StatusCode);
+  }
+
   private sealed class RecordingRuntime : IProviderRuntime
   {
     public List<IReadOnlyList<PromptBlock>> SentPrompts { get; } = [];
