@@ -43,6 +43,7 @@
   --dur-fast: 120ms;
   --dur-base: 180ms;
   --dur-slow: 240ms;
+  --dur-morph: 640ms;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   color-scheme: light;
 }
@@ -2447,8 +2448,8 @@ select.input { width: auto; cursor: pointer; }
   padding: 0;
   border-radius: 999px;
   transition:
-    background-color var(--dur-slow) var(--ease-out),
-    border-color var(--dur-slow) var(--ease-out),
+    background-color var(--dur-morph) var(--ease-out),
+    border-color var(--dur-morph) var(--ease-out),
     transform var(--dur-base) var(--ease-out),
     opacity var(--dur-fast) var(--ease-out);
 }
@@ -2503,7 +2504,7 @@ select.input { width: auto; cursor: pointer; }
   display: grid;
   place-items: center;
   pointer-events: none;
-  transition: opacity var(--dur-slow) var(--ease-out), transform var(--dur-slow) var(--ease-out);
+  transition: opacity var(--dur-morph) var(--ease-out), transform var(--dur-morph) var(--ease-out);
 }
 
 .composer-send-icon-arrow {
