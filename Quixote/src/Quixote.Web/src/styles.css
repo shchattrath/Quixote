@@ -1906,6 +1906,17 @@ select.input { width: auto; cursor: pointer; }
   background: color-mix(in srgb, var(--sage) 10%, var(--surface));
 }
 
+.question-option:focus-visible,
+.question-other-input:focus-visible {
+  outline: 2px solid var(--sage);
+  outline-offset: 2px;
+}
+
+.question-option-check {
+  margin-right: 6px;
+  color: var(--sage);
+}
+
 .question-option.is-selected {
   border-color: var(--sage);
   background: color-mix(in srgb, var(--sage) 16%, var(--surface));

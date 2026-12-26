@@ -807,9 +807,13 @@ export default function App() {
     }
   };
 
-  const sendPromptText = (rawText: string) => {
+  const sendPromptText = (
+    rawText: string,
+    opts?: { threadKey?: string; clearDraft?: boolean },
+  ) => {
     if (!sessionLoadedRef.current || switchingRef.current !== null) return;
-    const key = activeThreadIdRef.current ?? "";
+    const key = opts?.threadKey ?? (activeThreadIdRef.current ?? "");
+    const clearDraft = opts?.clearDraft ?? true;
     const text = rawText.trim();
     if (!text) return;
     const beforeSession = readSession(key);
@@ -838,7 +842,7 @@ export default function App() {
       ...optimisticPrompt,
     };
     setPendingFor(key, pending);
-    setDraftFor(key, "");
+    if (clearDraft) setDraftFor(key, "");
     setThreadError(key, "");
     setDismissedFor(key, null);
     setGlobalError("");
@@ -850,6 +854,8 @@ export default function App() {
       messages: [...current.messages, optimistic],
       activeThreadId: key || null,
     }));
+
+    const failDraft = clearDraft ? text : (draftsRef.current[key] ?? "");
 
     void (async () => {
       let threadKey = key;
@@ -867,7 +873,7 @@ export default function App() {
             setThreadsNow([created.thread, ...threadsRef.current.filter((item) => item.id !== created.thread.id)]);
           } catch (cause) {
             if (!isCurrentToken(key, token)) return;
-            restoreAfterFailure(key, token, text, optimistic.id, errorMessage(cause), "Offline");
+            restoreAfterFailure(key, token, failDraft, optimistic.id, errorMessage(cause), "Offline");
             return;
           }
         }
@@ -878,7 +884,7 @@ export default function App() {
           next = await api.start(buildStartPayload(startSession, threadKey));
         } catch (cause) {
           if (!isCurrentToken(threadKey, token)) return;
-          restoreAfterFailure(threadKey, token, text, optimistic.id, errorMessage(cause), "Offline");
+          restoreAfterFailure(threadKey, token, failDraft, optimistic.id, errorMessage(cause), "Offline");
           return;
         }
         if (!isCurrentToken(threadKey, token)) return;
@@ -890,7 +896,7 @@ export default function App() {
         const result = await api.prompt(text, threadKey || null);
         if (!isCurrentToken(threadKey, token)) return;
         if (result.error) {
-          restoreAfterFailure(threadKey, token, text, optimistic.id, result.error, "Ready");
+          restoreAfterFailure(threadKey, token, failDraft, optimistic.id, result.error, "Ready");
           return;
         }
         if (clearPending(threadKey, token)) {
@@ -898,14 +904,14 @@ export default function App() {
         }
       } catch (cause) {
         if (!isCurrentToken(threadKey, token)) return;
-        restoreAfterFailure(threadKey, token, text, optimistic.id, errorMessage(cause), "Ready");
+        restoreAfterFailure(threadKey, token, failDraft, optimistic.id, errorMessage(cause), "Ready");
       }
     })();
   };
 
   const handleSend = () => {
     const key = activeThreadIdRef.current ?? "";
-    sendPromptText(draftsRef.current[key] ?? "");
+    sendPromptText(draftsRef.current[key] ?? "", { threadKey: key, clearDraft: true });
   };
 
   const handleAnswerQuestion = async (windowId: string, answer: string | string[]) => {
@@ -919,7 +925,7 @@ export default function App() {
       return;
     }
     const answerText = Array.isArray(answer) ? answer.join(", ") : answer;
-    sendPromptText(answerText);
+    sendPromptText(answerText, { threadKey: key, clearDraft: false });
   };
 
   const handleCancel = () => {

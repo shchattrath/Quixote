@@ -140,6 +140,11 @@ export function ChatWindowCard({
             onAnswerQuestion={onAnswerQuestion}
           />
         </WindowErrorBoundary>
+        {errorText && (
+          <div className="chat-window-error" role="alert">
+            {errorText}
+          </div>
+        )}
       </section>
     );
   }

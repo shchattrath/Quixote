@@ -287,15 +287,15 @@ function QuestionWindowRenderer({ window: win, onAnswerQuestion }: WindowRendere
     submitAnswer(combined);
   };
 
-  const knownLabels = new Set(options.map((o) => o.label));
-  const customAnswers = answeredValues.filter((v) => !knownLabels.has(v));
+  const knownValues = new Set(options.flatMap((o) => [o.label, o.id]));
+  const customAnswers = answeredValues.filter((v) => !knownValues.has(v));
 
   return (
     <div className="question-window" data-answered={isAnswered ? "true" : "false"}>
       {prompt && <div className="question-window-prompt">{prompt}</div>}
 
       {options.length > 0 && (
-        <div className="question-window-options" role={multiSelect ? "group" : "radiogroup"} aria-label={prompt}>
+        <div className="question-window-options" role="group" aria-label={prompt}>
           {options.map((opt) => {
             const active = isAnswered
               ? answeredValues.includes(opt.label) || answeredValues.includes(opt.id)
@@ -304,13 +304,20 @@ function QuestionWindowRenderer({ window: win, onAnswerQuestion }: WindowRendere
               <button
                 key={opt.id}
                 type="button"
-                className={`question-option${active ? " is-selected" : ""}`}
+                className={`question-option${active ? " is-selected" : ""}${multiSelect ? " is-multi" : ""}`}
                 disabled={isAnswered || submitting}
                 aria-pressed={active}
                 data-testid={`question-option:${win.id}:${opt.id}`}
                 onClick={() => handleOptionClick(opt)}
               >
-                <span className="question-option-label">{opt.label}</span>
+                <span className="question-option-label">
+                  {multiSelect && (
+                    <span className="question-option-check" aria-hidden="true">
+                      {active ? "☑" : "☐"}
+                    </span>
+                  )}
+                  {opt.label}
+                </span>
                 {opt.description && <span className="question-option-desc">{opt.description}</span>}
               </button>
             );

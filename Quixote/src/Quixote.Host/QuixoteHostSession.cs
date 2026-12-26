@@ -479,7 +479,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
           req.HttpMethod == "POST")
       {
         var windowId = Uri.UnescapeDataString(segments[0]);
-        var body = await ReadJsonAsync<JsonObject>(req).ConfigureAwait(false);
+        var body = await ReadJsonObjectAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
         var answerThreadId = body["threadId"]?.GetValue<string>() ?? RequestedThreadId(req);
         var existing = _thread.GetWindow(windowId, answerThreadId);
         if (existing is null)
@@ -494,6 +494,12 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         }
         var answerNode = body["answer"]?.DeepClone()
           ?? throw new ArgumentException("Answer is required.");
+        if ((answerNode is JsonValue val && string.IsNullOrWhiteSpace(val.ToString())) ||
+            (answerNode is JsonArray arr && arr.Count == 0))
+        {
+          await WriteJsonAsync(res, 400, new { error = "Answer must not be empty." }).ConfigureAwait(false);
+          return;
+        }
         var patch = new JsonObject
         {
           ["payload"] = new JsonObject { ["answer"] = answerNode }
