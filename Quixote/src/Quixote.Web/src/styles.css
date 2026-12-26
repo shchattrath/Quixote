@@ -2436,61 +2436,99 @@ select.input { width: auto; cursor: pointer; }
   overflow: auto;
 }
 
-/* Option B: Fluid vertical slot-roll Send <-> Cancel & Send button */
+/* Fixed circular icon-only Send (arrow) <-> Stop (square) button */
 .composer-send-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 5.8em;
-  padding-inline: 12px;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 999px;
   transition:
-    width var(--dur-slow) var(--ease-out),
     background-color var(--dur-slow) var(--ease-out),
     border-color var(--dur-slow) var(--ease-out),
+    transform var(--dur-base) var(--ease-out),
     opacity var(--dur-fast) var(--ease-out);
 }
 
-.composer-send-btn[data-mode="cancel-and-send"] {
-  width: 10.6em;
+.composer-send-btn[data-mode="stop"] {
   background: var(--rust);
   border-color: var(--rust);
   color: var(--btn-ink);
 }
 
-.composer-send-btn[data-mode="cancel-and-send"]:hover:not(:disabled) {
+.composer-send-btn[data-mode="stop"]:hover:not(:disabled) {
   background: var(--danger);
   border-color: var(--danger);
 }
 
-.composer-send-window {
-  display: block;
-  height: 20px;
-  overflow: hidden;
+/* Ensure >= 4.5:1 dark-mode icon contrast for send hover and stop states */
+:root[data-theme="dark"] .composer-send-btn.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--sage) 68%, var(--canvas));
+  border-color: color-mix(in srgb, var(--sage) 68%, var(--canvas));
 }
 
-.composer-send-track {
-  display: flex;
-  flex-direction: column;
-  transform: translateY(0%);
-  transition: transform var(--dur-slow) var(--ease-out);
+:root[data-theme="dark"] .composer-send-btn[data-mode="stop"] {
+  background: color-mix(in srgb, var(--rust) 76%, var(--canvas));
+  border-color: color-mix(in srgb, var(--rust) 76%, var(--canvas));
 }
 
-.composer-send-btn[data-mode="cancel-and-send"] .composer-send-track {
-  transform: translateY(-50%);
+:root[data-theme="dark"] .composer-send-btn[data-mode="stop"]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 72%, var(--canvas));
+  border-color: color-mix(in srgb, var(--danger) 72%, var(--canvas));
 }
 
-.composer-send-slot {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 20px;
-  line-height: 20px;
-  white-space: nowrap;
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .composer-send-btn.primary:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--sage) 68%, var(--canvas));
+    border-color: color-mix(in srgb, var(--sage) 68%, var(--canvas));
+  }
+
+  :root:not([data-theme="light"]) .composer-send-btn[data-mode="stop"] {
+    background: color-mix(in srgb, var(--rust) 76%, var(--canvas));
+    border-color: color-mix(in srgb, var(--rust) 76%, var(--canvas));
+  }
+
+  :root:not([data-theme="light"]) .composer-send-btn[data-mode="stop"]:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--danger) 72%, var(--canvas));
+    border-color: color-mix(in srgb, var(--danger) 72%, var(--canvas));
+  }
+}
+
+.composer-send-icon {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  transition: opacity var(--dur-slow) var(--ease-out), transform var(--dur-slow) var(--ease-out);
+}
+
+.composer-send-icon-arrow {
+  opacity: 1;
+  transform: scale(1) translateY(0);
+}
+
+.composer-send-icon-stop {
+  opacity: 0;
+  transform: scale(0.55);
+}
+
+.composer-send-btn[data-mode="stop"] .composer-send-icon-arrow {
+  opacity: 0;
+  transform: scale(0.55) translateY(-3px);
+}
+
+.composer-send-btn[data-mode="stop"] .composer-send-icon-stop {
+  opacity: 1;
+  transform: scale(1);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .composer-send-btn,
-  .composer-send-track {
+  .composer-send-icon {
     transition: none;
   }
 }
