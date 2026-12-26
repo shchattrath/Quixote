@@ -20,7 +20,8 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     1. Write a self-contained HTML file (inline CSS/JS; use CSS vars `--canvas`, `--surface`, `--ink`, `--muted`, `--sans`, `--mono`).
     2. Render or update it: `qx win html --id <short-id> --title "<Title>" --file <path.html>` (optional: `--height <px>`, `--bump` to move an updated window to the bottom).
     3. Push live data without reloading HTML: `qx win data <short-id> --json '{"key":"value"}'` (optional: `--bump`; consumed via `window.quixote.onData(fn)`).
-    4. Close when done: `qx win close <short-id>`.
+    4. Ask inline multiple-choice questions during planning: `qx win create --json '{"type":"question","title":"Choose","payload":{"prompt":"...","options":["Option A","Option B"],"allowOther":true}}'`.
+    5. Close when done: `qx win close <short-id>`.
     """;
   private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -470,6 +471,41 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
         var html = HtmlWindowFrameRenderer.Render(window, req.QueryString["theme"]);
         await WriteHtmlAsync(res, 200, html, HtmlWindowFrameRenderer.ContentSecurityPolicy).ConfigureAwait(false);
+        return;
+      }
+
+      if (segments.Length == 2 &&
+          string.Equals(segments[1], "answer", StringComparison.Ordinal) &&
+          req.HttpMethod == "POST")
+      {
+        var windowId = Uri.UnescapeDataString(segments[0]);
+        var body = await ReadJsonObjectAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
+        var answerThreadId = body["threadId"]?.GetValue<string>() ?? RequestedThreadId(req);
+        var existing = _thread.GetWindow(windowId, answerThreadId);
+        if (existing is null)
+        {
+          await WriteJsonAsync(res, 404, new { error = $"Window '{windowId}' not found." }).ConfigureAwait(false);
+          return;
+        }
+        if (!string.Equals(existing.Type, "question", StringComparison.Ordinal))
+        {
+          await WriteJsonAsync(res, 400, new { error = "Only 'question' windows accept answers." }).ConfigureAwait(false);
+          return;
+        }
+        var answerNode = body["answer"]?.DeepClone()
+          ?? throw new ArgumentException("Answer is required.");
+        if ((answerNode is JsonValue val && string.IsNullOrWhiteSpace(val.ToString())) ||
+            (answerNode is JsonArray arr && arr.Count == 0))
+        {
+          await WriteJsonAsync(res, 400, new { error = "Answer must not be empty." }).ConfigureAwait(false);
+          return;
+        }
+        var patch = new JsonObject
+        {
+          ["payload"] = new JsonObject { ["answer"] = answerNode }
+        };
+        var updated = _thread.PatchWindow(windowId, patch, bump: false, threadId: answerThreadId);
+        await WriteJsonAsync(res, 200, updated).ConfigureAwait(false);
         return;
       }
     }

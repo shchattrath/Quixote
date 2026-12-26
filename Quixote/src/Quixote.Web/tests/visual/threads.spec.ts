@@ -1019,3 +1019,90 @@ test("multiple threads run concurrently: switch while working, stream independen
   expect(pageErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);
 });
+
+test("borderless question window renders inline without card header and submits chosen option", async ({
+  page,
+}) => {
+  const { pageErrors, consoleErrors } = attachErrorGuards(page);
+  const now = new Date().toISOString();
+
+  const host = await createThreadTestHost(page, {
+    activeThreadId: "t-q",
+    threads: [
+      {
+        id: "t-q",
+        title: "Planning chat",
+        providerId: "copilot",
+        cwd: "/Users/shchattrath/Quixote",
+        createdAt: now,
+        updatedAt: now,
+        messageCount: 1,
+      },
+    ],
+    snapshots: {
+      "t-q": {
+        state: "Ready",
+        reason: null,
+        providerId: "copilot",
+        cwd: "/Users/shchattrath/Quixote",
+        sessionId: "sess-q",
+        messages: [
+          { id: "win-msg-q1", role: "window", text: "Pick DB", timestamp: now, windowId: "q1" },
+        ],
+        pendingPermissions: [],
+        activeThreadId: "t-q",
+        windows: {
+          q1: {
+            id: "q1",
+            type: "question",
+            title: "Pick DB",
+            status: "ready",
+            version: 1,
+            updatedAt: now,
+            payload: {
+              prompt: "Which database should we use?",
+              options: [
+                { id: "sqlite", label: "SQLite", description: "Zero-config local file" },
+                { id: "postgres", label: "PostgreSQL", description: "Full server" },
+              ],
+            },
+          },
+        },
+      },
+    },
+  });
+
+  let answeredPayload: unknown = null;
+  await page.route("**/api/windows/q1/answer", async (route) => {
+    const body = route.request().postDataJSON() as { answer: unknown };
+    answeredPayload = body.answer;
+    const win = host.snapshots["t-q"].windows!.q1;
+    const updated = {
+      ...win,
+      version: win.version + 1,
+      payload: { ...win.payload, answer: body.answer },
+    };
+    host.snapshots["t-q"].windows!.q1 = updated;
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify(updated) });
+  });
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+
+  const qWin = page.getByTestId("chat-window:q1");
+  await expect(qWin).toBeVisible();
+  await expect(qWin).toHaveAttribute("data-window-type", "question");
+  // Borderless: no card header chrome
+  await expect(qWin.locator(".chat-window-head")).toHaveCount(0);
+  await expect(qWin.getByText("Which database should we use?")).toBeVisible();
+
+  // Clicking an option persists the answer and sends it as a prompt
+  await page.getByTestId("question-option:q1:sqlite").click();
+  await expect.poll(() => answeredPayload).toBe("SQLite");
+  await expect.poll(() => host.requests.promptTexts).toEqual(["SQLite"]);
+  await expect(page.getByTestId("question-option:q1:sqlite")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("question-option:q1:sqlite")).toBeDisabled();
+
+  expect(pageErrors).toEqual([]);
+  expect(consoleErrors).toEqual([]);
+});

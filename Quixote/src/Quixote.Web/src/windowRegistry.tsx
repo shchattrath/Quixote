@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ComponentType } from "react";
 import DOMPurify from "dompurify";
 import { CodeBlock } from "./CodeBlock";
 import { HtmlWindowRenderer } from "./HtmlWindowRenderer";
+import { MarkdownContent } from "./MarkdownContent";
 import type { ChatWindow } from "./types";
 
 export type UiTheme = "light" | "dark";
@@ -18,6 +19,7 @@ export interface WindowRendererProps<TPayload = Record<string, unknown>> {
   isFullscreen?: boolean;
   onRuntimeError?: (error: WindowRuntimeError | null) => void;
   onEscape?: () => void;
+  onAnswerQuestion?: (windowId: string, answer: string | string[]) => Promise<void> | void;
 }
 
 const MERMAID_THEMES: Record<UiTheme, Record<string, string>> = {
@@ -184,11 +186,208 @@ export function JsonFallbackRenderer({ window: win }: WindowRendererProps) {
   );
 }
 
+interface NormalizedQuestionOption {
+  id: string;
+  label: string;
+  description?: string;
+}
+
+function normalizeQuestionOptions(raw: unknown): NormalizedQuestionOption[] {
+  if (!Array.isArray(raw)) return [];
+  const result: NormalizedQuestionOption[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    if (typeof item === "string" && item.trim()) {
+      result.push({ id: item.trim(), label: item.trim() });
+    } else if (item && typeof item === "object") {
+      const obj = item as { id?: unknown; label?: unknown; description?: unknown };
+      const label = typeof obj.label === "string" ? obj.label.trim() : "";
+      if (!label) continue;
+      const id = typeof obj.id === "string" && obj.id.trim() ? obj.id.trim() : label;
+      const description =
+        typeof obj.description === "string" && obj.description.trim()
+          ? obj.description.trim()
+          : undefined;
+      result.push({ id, label, description });
+    }
+  }
+  return result;
+}
+
+function TextWindowRenderer({ window: win }: WindowRendererProps) {
+  const text =
+    typeof win.payload?.text === "string"
+      ? win.payload.text
+      : typeof win.payload?.markdown === "string"
+        ? win.payload.markdown
+        : "";
+  if (!text.trim()) return null;
+  return (
+    <div className="text-window-body">
+      <MarkdownContent text={text} />
+    </div>
+  );
+}
+
+function QuestionWindowRenderer({ window: win, onAnswerQuestion }: WindowRendererProps) {
+  const prompt =
+    typeof win.payload?.prompt === "string" && win.payload.prompt.trim()
+      ? win.payload.prompt.trim()
+      : win.title;
+  const options = normalizeQuestionOptions(win.payload?.options);
+  const multiSelect = Boolean(win.payload?.multiSelect);
+  const allowOther = win.payload?.allowOther !== false;
+
+  const existingAnswer = win.payload?.answer;
+  const answeredValues: string[] = Array.isArray(existingAnswer)
+    ? existingAnswer.filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+    : typeof existingAnswer === "string" && existingAnswer.trim().length > 0
+      ? [existingAnswer.trim()]
+      : [];
+  const isAnswered = answeredValues.length > 0;
+
+  const [selected, setSelected] = useState<string[]>([]);
+  const [otherText, setOtherText] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const submitAnswer = (value: string | string[]) => {
+    if (isAnswered || submitting || !onAnswerQuestion) return;
+    setSubmitting(true);
+    void Promise.resolve(onAnswerQuestion(win.id, value)).finally(() => {
+      setSubmitting(false);
+    });
+  };
+
+  const handleOptionClick = (opt: NormalizedQuestionOption) => {
+    if (isAnswered || submitting) return;
+    if (multiSelect) {
+      setSelected((prev) =>
+        prev.includes(opt.label) ? prev.filter((item) => item !== opt.label) : [...prev, opt.label],
+      );
+      return;
+    }
+    submitAnswer(opt.label);
+  };
+
+  const handleOtherSubmit = () => {
+    const trimmed = otherText.trim();
+    if (!trimmed) return;
+    if (multiSelect) {
+      const combined = Array.from(new Set([...selected, trimmed]));
+      submitAnswer(combined);
+      return;
+    }
+    submitAnswer(trimmed);
+  };
+
+  const handleMultiSubmit = () => {
+    const trimmedOther = otherText.trim();
+    const combined = trimmedOther ? Array.from(new Set([...selected, trimmedOther])) : selected;
+    if (combined.length === 0) return;
+    submitAnswer(combined);
+  };
+
+  const knownValues = new Set(options.flatMap((o) => [o.label, o.id]));
+  const customAnswers = answeredValues.filter((v) => !knownValues.has(v));
+
+  return (
+    <div className="question-window" data-answered={isAnswered ? "true" : "false"}>
+      {prompt && <div className="question-window-prompt">{prompt}</div>}
+
+      {options.length > 0 && (
+        <div className="question-window-options" role="group" aria-label={prompt}>
+          {options.map((opt) => {
+            const active = isAnswered
+              ? answeredValues.includes(opt.label) || answeredValues.includes(opt.id)
+              : selected.includes(opt.label);
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                className={`question-option${active ? " is-selected" : ""}${multiSelect ? " is-multi" : ""}`}
+                disabled={isAnswered || submitting}
+                aria-pressed={active}
+                data-testid={`question-option:${win.id}:${opt.id}`}
+                onClick={() => handleOptionClick(opt)}
+              >
+                <span className="question-option-label">
+                  {multiSelect && (
+                    <span className="question-option-check" aria-hidden="true">
+                      {active ? "☑" : "☐"}
+                    </span>
+                  )}
+                  {opt.label}
+                </span>
+                {opt.description && <span className="question-option-desc">{opt.description}</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {isAnswered && customAnswers.length > 0 && (
+        <div className="question-custom-answer" data-testid={`question-custom-answer:${win.id}`}>
+          {customAnswers.join(", ")}
+        </div>
+      )}
+
+      {!isAnswered && allowOther && (
+        <div className="question-other-row">
+          <input
+            type="text"
+            className="question-other-input"
+            placeholder="Other…"
+            aria-label="Other answer"
+            value={otherText}
+            disabled={submitting}
+            onChange={(e) => setOtherText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                handleOtherSubmit();
+              }
+            }}
+          />
+          {!multiSelect && otherText.trim() && (
+            <button
+              type="button"
+              className="btn"
+              disabled={submitting}
+              onClick={handleOtherSubmit}
+            >
+              Send
+            </button>
+          )}
+        </div>
+      )}
+
+      {!isAnswered && multiSelect && (
+        <div className="question-submit-row">
+          <button
+            type="button"
+            className="btn primary"
+            disabled={submitting || (selected.length === 0 && !otherText.trim())}
+            onClick={handleMultiSubmit}
+          >
+            Continue
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export const WINDOW_RENDERERS: Record<string, ComponentType<WindowRendererProps>> = {
   mermaid: MermaidRenderer,
   code_preview: CodePreviewRenderer,
   html: HtmlWindowRenderer,
+  question: QuestionWindowRenderer,
+  text: TextWindowRenderer,
 };
+
+export function isFramelessWindow(type: string): boolean {
+  return type === "question" || type === "text";
+}
 
 export function resolveWindowRenderer(type: string): ComponentType<WindowRendererProps> {
   return WINDOW_RENDERERS[type] ?? JsonFallbackRenderer;

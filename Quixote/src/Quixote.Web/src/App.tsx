@@ -807,10 +807,14 @@ export default function App() {
     }
   };
 
-  const handleSend = () => {
+  const sendPromptText = (
+    rawText: string,
+    opts?: { threadKey?: string; clearDraft?: boolean },
+  ) => {
     if (!sessionLoadedRef.current || switchingRef.current !== null) return;
-    const key = activeThreadIdRef.current ?? "";
-    const text = (draftsRef.current[key] ?? "").trim();
+    const key = opts?.threadKey ?? (activeThreadIdRef.current ?? "");
+    const clearDraft = opts?.clearDraft ?? true;
+    const text = rawText.trim();
     if (!text) return;
     const beforeSession = readSession(key);
     const existingPending = pendingRef.current[key];
@@ -838,7 +842,7 @@ export default function App() {
       ...optimisticPrompt,
     };
     setPendingFor(key, pending);
-    setDraftFor(key, "");
+    if (clearDraft) setDraftFor(key, "");
     setThreadError(key, "");
     setDismissedFor(key, null);
     setGlobalError("");
@@ -850,6 +854,8 @@ export default function App() {
       messages: [...current.messages, optimistic],
       activeThreadId: key || null,
     }));
+
+    const failDraft = clearDraft ? text : (draftsRef.current[key] ?? "");
 
     void (async () => {
       let threadKey = key;
@@ -867,7 +873,7 @@ export default function App() {
             setThreadsNow([created.thread, ...threadsRef.current.filter((item) => item.id !== created.thread.id)]);
           } catch (cause) {
             if (!isCurrentToken(key, token)) return;
-            restoreAfterFailure(key, token, text, optimistic.id, errorMessage(cause), "Offline");
+            restoreAfterFailure(key, token, failDraft, optimistic.id, errorMessage(cause), "Offline");
             return;
           }
         }
@@ -878,7 +884,7 @@ export default function App() {
           next = await api.start(buildStartPayload(startSession, threadKey));
         } catch (cause) {
           if (!isCurrentToken(threadKey, token)) return;
-          restoreAfterFailure(threadKey, token, text, optimistic.id, errorMessage(cause), "Offline");
+          restoreAfterFailure(threadKey, token, failDraft, optimistic.id, errorMessage(cause), "Offline");
           return;
         }
         if (!isCurrentToken(threadKey, token)) return;
@@ -890,7 +896,7 @@ export default function App() {
         const result = await api.prompt(text, threadKey || null);
         if (!isCurrentToken(threadKey, token)) return;
         if (result.error) {
-          restoreAfterFailure(threadKey, token, text, optimistic.id, result.error, "Ready");
+          restoreAfterFailure(threadKey, token, failDraft, optimistic.id, result.error, "Ready");
           return;
         }
         if (clearPending(threadKey, token)) {
@@ -898,9 +904,28 @@ export default function App() {
         }
       } catch (cause) {
         if (!isCurrentToken(threadKey, token)) return;
-        restoreAfterFailure(threadKey, token, text, optimistic.id, errorMessage(cause), "Ready");
+        restoreAfterFailure(threadKey, token, failDraft, optimistic.id, errorMessage(cause), "Ready");
       }
     })();
+  };
+
+  const handleSend = () => {
+    const key = activeThreadIdRef.current ?? "";
+    sendPromptText(draftsRef.current[key] ?? "", { threadKey: key, clearDraft: true });
+  };
+
+  const handleAnswerQuestion = async (windowId: string, answer: string | string[]) => {
+    const key = activeThreadIdRef.current ?? "";
+    const threadId = key || null;
+    try {
+      const updated = await api.answerWindow(windowId, answer, threadId);
+      updateSession(key, (current) => applyWindowPatched(current, updated));
+    } catch (cause) {
+      setThreadError(key, errorMessage(cause));
+      return;
+    }
+    const answerText = Array.isArray(answer) ? answer.join(", ") : answer;
+    sendPromptText(answerText, { threadKey: key, clearDraft: false });
   };
 
   const handleCancel = () => {
@@ -1336,6 +1361,7 @@ export default function App() {
                   theme={theme}
                   threadId={activeThreadId}
                   isSystemNote={item.isSystemNote}
+                  onAnswerQuestion={handleAnswerQuestion}
                 />
               );
             })}
@@ -1499,12 +1525,14 @@ function MessageItem({
   theme,
   threadId,
   isSystemNote = false,
+  onAnswerQuestion,
 }: {
   message: SessionMessage;
   windows?: Record<string, ChatWindow>;
   theme: Theme;
   threadId: string | null;
   isSystemNote?: boolean;
+  onAnswerQuestion?: (windowId: string, answer: string | string[]) => Promise<void> | void;
 }) {
   const time = new Date(message.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -1520,7 +1548,14 @@ function MessageItem({
   if (message.role === "window") {
     const win = message.windowId ? windows?.[message.windowId] : undefined;
     if (!win) return null;
-    return <ChatWindowCard window={win} theme={theme} threadId={threadId} />;
+    return (
+      <ChatWindowCard
+        window={win}
+        theme={theme}
+        threadId={threadId}
+        onAnswerQuestion={onAnswerQuestion}
+      />
+    );
   }
 
   if (isSystemNote) {
