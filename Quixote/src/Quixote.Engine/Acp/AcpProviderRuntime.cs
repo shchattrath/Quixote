@@ -237,7 +237,8 @@ public sealed class AcpProviderRuntime(
 {
   private const int AuthRequiredErrorCode = -32000;
   private const int MethodNotFoundErrorCode = -32601;
-  private static readonly TimeSpan DefaultInactivityTimeout = TimeSpan.FromSeconds(45);
+  private static readonly TimeSpan DefaultInactivityTimeout = Timeout.InfiniteTimeSpan;
+  private static readonly TimeSpan DefaultStartTimeout = TimeSpan.FromSeconds(45);
   private static readonly TimeSpan DefaultCancelAckTimeout = TimeSpan.FromSeconds(1);
 
   private readonly IAcpTransportFactory _transportFactory = transportFactory ?? new ProcessAcpTransportFactory();
@@ -311,11 +312,12 @@ public sealed class AcpProviderRuntime(
       _client.Start();
       RecordActivity();
 
-      using var startTimeoutCts = _inactivityTimeout > TimeSpan.Zero && _inactivityTimeout != Timeout.InfiniteTimeSpan
-        ? CancellationTokenSource.CreateLinkedTokenSource(ct)
-        : null;
-      startTimeoutCts?.CancelAfter(_inactivityTimeout);
-      var startToken = startTimeoutCts?.Token ?? ct;
+      var startTimeout = _inactivityTimeout > TimeSpan.Zero && _inactivityTimeout != Timeout.InfiniteTimeSpan
+        ? _inactivityTimeout
+        : DefaultStartTimeout;
+      using var startTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+      startTimeoutCts.CancelAfter(startTimeout);
+      var startToken = startTimeoutCts.Token;
 
       await _client.InitializeAsync(ct: startToken).ConfigureAwait(false);
       AcpSessionResult session;
