@@ -1,0 +1,110 @@
+export type WorkspaceWindowKind = "chat" | "html" | "app";
+
+export interface WorkspaceWindow {
+  id: string;
+  title: string;
+  kind: WorkspaceWindowKind;
+  content: string;
+  isPinned: boolean;
+  updatedAt: string;
+}
+
+export interface WorkspaceWindowPayload {
+  id: string;
+  title: string;
+  kind: WorkspaceWindowKind;
+  content: string;
+  isPinned?: boolean;
+  updatedAt?: string;
+}
+
+export interface WorkspaceState {
+  windows: WorkspaceWindow[];
+  activeWindowId: string;
+  splitView: boolean;
+  splitRatio: number;
+}
+
+export const CHAT_WINDOW_ID = "chat";
+
+export function createInitialWorkspaceState(): WorkspaceState {
+  return {
+    windows: [
+      {
+        id: CHAT_WINDOW_ID,
+        title: "Chat",
+        kind: "chat",
+        content: "",
+        isPinned: true,
+        updatedAt: new Date().toISOString(),
+      },
+    ],
+    activeWindowId: CHAT_WINDOW_ID,
+    splitView: false,
+    splitRatio: 0.48,
+  };
+}
+
+export function openOrUpdateWorkspaceWindow(
+  state: WorkspaceState,
+  payload: WorkspaceWindowPayload,
+): WorkspaceState {
+  const updatedAt = payload.updatedAt || new Date().toISOString();
+  const existingIdx = state.windows.findIndex((w) => w.id === payload.id);
+
+  if (existingIdx >= 0) {
+    const nextWindows = [...state.windows];
+    const prev = nextWindows[existingIdx];
+    nextWindows[existingIdx] = {
+      ...prev,
+      title: payload.title || prev.title,
+      kind: payload.kind || prev.kind,
+      content: payload.content,
+      isPinned: prev.isPinned || Boolean(payload.isPinned),
+      updatedAt,
+    };
+    return {
+      ...state,
+      windows: nextWindows,
+      activeWindowId: payload.id,
+    };
+  }
+
+  const nextWindow: WorkspaceWindow = {
+    id: payload.id,
+    title: payload.title || "Subwindow",
+    kind: payload.kind || "html",
+    content: payload.content,
+    isPinned: Boolean(payload.isPinned),
+    updatedAt,
+  };
+
+  return {
+    ...state,
+    windows: [...state.windows, nextWindow],
+    activeWindowId: nextWindow.id,
+  };
+}
+
+export function closeWorkspaceWindow(state: WorkspaceState, id: string): WorkspaceState {
+  const target = state.windows.find((w) => w.id === id);
+  if (!target || target.isPinned) return state;
+
+  const nextWindows = state.windows.filter((w) => w.id !== id);
+  const nextActive =
+    state.activeWindowId === id
+      ? nextWindows[nextWindows.length - 1]?.id ?? CHAT_WINDOW_ID
+      : state.activeWindowId;
+  const hasSubwindows = nextWindows.some((w) => w.id !== CHAT_WINDOW_ID);
+
+  return {
+    ...state,
+    windows: nextWindows,
+    activeWindowId: nextActive,
+    splitView: hasSubwindows ? state.splitView : false,
+  };
+}
+
+export function clampSplitRatio(ratio: number): number {
+  return Math.min(0.75, Math.max(0.25, ratio));
+}

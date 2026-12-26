@@ -1,10 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, Play, RotateCw, Square } from "lucide-react";
+import { Activity, ArrowUp, MessageSquare, Play, RotateCw, Square } from "lucide-react";
 import { ActivityStack, ThinkingIndicator } from "./ActivityStack";
 import { api } from "./api";
 import { ChatWindowCard } from "./ChatWindowCard";
 import { MarkdownContent } from "./MarkdownContent";
 import { SettingsMenu } from "./SettingsMenu";
+import { SidebarSection } from "./SidebarSection";
+import { SubwindowRunner } from "./SubwindowRunner";
+import { WorkspaceTabs } from "./WorkspaceTabs";
+import {
+  clampSplitRatio,
+  closeWorkspaceWindow,
+  createInitialWorkspaceState,
+  openOrUpdateWorkspaceWindow,
+} from "./workspaceState";
 import {
   applyChunk,
   applyModelChanged,
@@ -79,6 +88,8 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [modelBusy, setModelBusy] = useState(false);
   const [modelError, setModelError] = useState<string | null>(null);
+  const [workspace, setWorkspace] = useState(createInitialWorkspaceState);
+  const workspaceBodyRef = useRef<HTMLDivElement>(null);
   const [sseDisconnected, setSseDisconnected] = useState(false);
   const [theme, setTheme] = useState<Theme>(readInitialTheme);
   const listRef = useRef<HTMLDivElement>(null);
@@ -213,6 +224,14 @@ export default function App() {
       onModelChanged: (data) => {
         bump();
         setSession((current) => applyModelChanged(current, data));
+      },
+      onWindowOpen: (data) => {
+        bump();
+        setWorkspace((current) => openOrUpdateWorkspaceWindow(current, data));
+      },
+      onWindowUpdate: (data) => {
+        bump();
+        setWorkspace((current) => openOrUpdateWorkspaceWindow(current, data));
       },
     });
   }, [refreshSession]);
@@ -380,6 +399,46 @@ export default function App() {
   const showStandaloneThinking =
     session.state === "Working" && lastTranscriptItem?.kind !== "activity";
 
+  const activeWorkspaceWindow =
+    workspace.windows.find((w) => w.id === workspace.activeWindowId) ?? workspace.windows[0];
+  const splitSubwindow =
+    activeWorkspaceWindow.kind !== "chat"
+      ? activeWorkspaceWindow
+      : workspace.windows.find((w) => w.kind !== "chat") ?? null;
+
+  const handleSelectWorkspaceWindow = (id: string) => {
+    setWorkspace((current) => ({ ...current, activeWindowId: id }));
+  };
+
+  const handleCloseWorkspaceWindow = (id: string) => {
+    setWorkspace((current) => closeWorkspaceWindow(current, id));
+  };
+
+  const handleToggleSplitView = () => {
+    setWorkspace((current) => ({ ...current, splitView: !current.splitView }));
+  };
+
+  const handleSplitDividerPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const container = workspaceBodyRef.current;
+    if (!container) return;
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const ratio = clampSplitRatio((moveEvent.clientX - rect.left) / rect.width);
+      setWorkspace((current) => ({ ...current, splitRatio: ratio }));
+    };
+
+    const onPointerUp = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+    };
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+  };
+
   return (
     <div className="overlay-shell">
       <header className="topbar overlay-topbar">
@@ -475,12 +534,88 @@ export default function App() {
         </div>
       )}
 
-      <main
-        className="chat-thread"
-        data-testid="message-list"
-        ref={listRef}
-        onScroll={handleThreadScroll}
+      <WorkspaceTabs
+        windows={workspace.windows}
+        activeWindowId={workspace.activeWindowId}
+        splitView={workspace.splitView}
+        onSelectWindow={handleSelectWorkspaceWindow}
+        onCloseWindow={handleCloseWorkspaceWindow}
+        onToggleSplitView={handleToggleSplitView}
+      />
+
+      <div
+        ref={workspaceBodyRef}
+        className={`workspace-body ${workspace.splitView && splitSubwindow ? "is-split" : ""}`}
+        data-testid="workspace-body"
       >
+        <aside className="workspace-sidebar" data-testid="workspace-sidebar" aria-label="Workspace sidebar">
+          <SidebarSection
+            id="conversations"
+            title="Conversations"
+            icon={<MessageSquare size={13} />}
+            badge={workspace.windows.length}
+            defaultOpen
+          >
+            <div className="sidebar-list">
+              {workspace.windows.map((win) => (
+                <button
+                  key={win.id}
+                  type="button"
+                  className={`sidebar-item ${win.id === workspace.activeWindowId ? "is-active" : ""}`}
+                  onClick={() => handleSelectWorkspaceWindow(win.id)}
+                >
+                  <span className="sidebar-item-label">{win.title}</span>
+                  <span className="sidebar-item-meta">{win.kind}</span>
+                </button>
+              ))}
+            </div>
+          </SidebarSection>
+
+          <SidebarSection
+            id="status"
+            title="Status Tracker"
+            icon={<Activity size={13} />}
+            badge={STATE_LABELS[session.state]}
+            defaultOpen
+          >
+            <div className="sidebar-status-grid">
+              <div className="sidebar-status-row">
+                <span className="sidebar-status-key">State</span>
+                <span className="sidebar-status-val">{STATE_LABELS[session.state]}</span>
+              </div>
+              <div className="sidebar-status-row">
+                <span className="sidebar-status-key">Provider</span>
+                <span className="sidebar-status-val">
+                  {providers.find((p) => p.id === (session.providerId || providerId))?.displayName ||
+                    session.providerId ||
+                    providerId ||
+                    "None"}
+                </span>
+              </div>
+              <div className="sidebar-status-row">
+                <span className="sidebar-status-key">Subwindows</span>
+                <span className="sidebar-status-val">
+                  {workspace.windows.filter((w) => w.kind !== "chat").length}
+                </span>
+              </div>
+            </div>
+          </SidebarSection>
+        </aside>
+        {(workspace.splitView || activeWorkspaceWindow.kind === "chat") && (
+          <div
+            className="workspace-chat-pane"
+            style={
+              workspace.splitView && splitSubwindow
+                ? { width: `calc(${workspace.splitRatio * 100}% - 3px)` }
+                : undefined
+            }
+          >
+            <main
+              className="chat-thread"
+              data-testid="message-list"
+              ref={listRef}
+              onScroll={handleThreadScroll}
+            >
         {session.messages.length === 0 && !showStandaloneThinking && (
           <div className="empty">
             {session.state === "Ready"
@@ -619,6 +754,30 @@ export default function App() {
           </div>
         </div>
       </footer>
+          </div>
+        )}
+
+        {workspace.splitView && splitSubwindow && (
+          <div
+            className="workspace-split-divider"
+            data-testid="workspace-split-divider"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize split view"
+            onPointerDown={handleSplitDividerPointerDown}
+          />
+        )}
+
+        {((workspace.splitView && splitSubwindow) ||
+          (!workspace.splitView && activeWorkspaceWindow.kind !== "chat")) && (
+          <div className="workspace-subwindow-pane">
+            <SubwindowRunner
+              window={workspace.splitView && splitSubwindow ? splitSubwindow : activeWorkspaceWindow}
+              onClose={handleCloseWorkspaceWindow}
+            />
+          </div>
+        )}
+      </div>
 
       <SettingsMenu
         theme={theme}
