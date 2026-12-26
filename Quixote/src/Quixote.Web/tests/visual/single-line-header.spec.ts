@@ -20,7 +20,7 @@ test("header stays strictly single-line with zero overflow across wide, medium, 
     route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
-        state: "Ready",
+        state: "Working",
         reason: null,
         providerId: "copilot",
         cwd: "/Users/shchattrath/Quixote",
@@ -53,7 +53,9 @@ test("header stays strictly single-line with zero overflow across wide, medium, 
   );
 
   await page.goto("/");
-  await expect(page.getByTestId("session-stop")).toBeVisible();
+  await expect(page.getByTestId("connection-status")).toHaveAttribute("data-state", "Working");
+  await expect(page.getByTestId("session-start")).toHaveCount(0);
+  await expect(page.getByTestId("session-stop")).toHaveCount(0);
 
   const widths = [1280, 768, 420, 360];
   for (const width of widths) {
@@ -68,7 +70,6 @@ test("header stays strictly single-line with zero overflow across wide, medium, 
       page.getByTestId("connection-status"),
       page.getByTestId("provider-select"),
       page.getByTestId("cwd-input"),
-      page.getByTestId("session-stop"),
     ];
 
     const boxes = await Promise.all(locators.map((loc) => loc.boundingBox()));

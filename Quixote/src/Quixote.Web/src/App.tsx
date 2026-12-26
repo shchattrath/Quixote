@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, PanelLeft, Play, RotateCw, Square } from "lucide-react";
+import { ArrowUp, PanelLeft, Square } from "lucide-react";
 import { ActivityStack, ThinkingIndicator } from "./ActivityStack";
 import { api } from "./api";
 import { ChatWindowCard } from "./ChatWindowCard";
@@ -111,7 +111,6 @@ export default function App() {
   const stickToBottomRef = useRef(true);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const sidebarToggleRef = useRef<HTMLButtonElement>(null);
-  const resumeBtnRef = useRef<HTMLButtonElement>(null);
   const hadDisconnectRef = useRef(false);
   const sessionEpochRef = useRef(0);
   const openingStateEpoch = useRef(0);
@@ -358,87 +357,94 @@ export default function App() {
     }
   };
 
-  const handleStart = () =>
-    void runAction(async () => {
-      const next = await api.start({
-        providerId: providerId || providers[0]?.id || "",
-        cwd: cwd.trim() || ".",
-      });
-      sessionEpochRef.current += 1;
-      openingStateEpoch.current = 0;
-      setSession(next);
-    });
-
-  const handleStop = () =>
-    void runAction(async () => {
-      const next = await api.stop();
-      sessionEpochRef.current += 1;
-      openingStateEpoch.current = 0;
-      setSession(next);
-    });
-
-  const canCompose =
-    session.state === "Ready" ||
-    session.state === "Working" ||
-    session.state === "Stalled" ||
-    session.state === "WaitingPermission";
+  const canCompose = session.state !== "Starting";
 
   const handleSend = () => {
     const text = draft.trim();
-    if (!text || sessionBusy || !canCompose) return;
+    if (!text || sessionBusy || switchingThreadId !== null || !canCompose) return;
     const reqSeq = threadReqSeqRef.current;
+    const needsStart =
+      session.state === "Offline" ||
+      session.state === "Error" ||
+      session.state === "AuthRequired";
     sessionEpochRef.current += 1;
     openingStateEpoch.current = 0;
     const optimisticId = `user-${Date.now()}`;
+    const optimisticMessage: SessionMessage = {
+      id: optimisticId,
+      role: "user",
+      text,
+      timestamp: new Date().toISOString(),
+    };
     setDraft("");
     setError("");
     setSession((current) => ({
       ...current,
-      state: "Working",
-      reason: null,
+      state: needsStart ? "Starting" : "Working",
+      reason: needsStart ? null : current.reason,
       pendingPermissions: [],
-      messages: [
-        ...current.messages,
-        { id: optimisticId, role: "user", text, timestamp: new Date().toISOString() },
-      ],
+      messages: [...current.messages, optimisticMessage],
     }));
 
-    void api
-      .prompt(text)
-      .then((result) => {
-        if (threadReqSeqRef.current !== reqSeq) return;
-        if (result.error) {
-          setError(result.error);
-          setDraft((current) => current || text);
-          void api.session().then((snap) => {
-            if (threadReqSeqRef.current === reqSeq) setSession(snap);
-          }).catch(() => {
-            if (threadReqSeqRef.current === reqSeq) {
-              setSession((current) => ({
-                ...current,
-                state: "Ready",
-                messages: current.messages.filter((item) => item.id !== optimisticId),
-              }));
-            }
-          });
-        }
-      })
-      .catch((cause) => {
-        if (threadReqSeqRef.current !== reqSeq) return;
-        setError(cause instanceof Error ? cause.message : String(cause));
-        setDraft((current) => current || text);
-        void api.session().then((snap) => {
+    const restoreAfterFailure = (message: string, fallbackState: ConnectionState) => {
+      setError(message);
+      setDraft((current) => current || text);
+      void api
+        .session()
+        .then((snap) => {
           if (threadReqSeqRef.current === reqSeq) setSession(snap);
-        }).catch(() => {
-          if (threadReqSeqRef.current === reqSeq) {
-            setSession((current) => ({
-              ...current,
-              state: current.state === "Working" ? "Ready" : current.state,
-              messages: current.messages.filter((item) => item.id !== optimisticId),
-            }));
-          }
+        })
+        .catch(() => {
+          if (threadReqSeqRef.current !== reqSeq) return;
+          setSession((current) => ({
+            ...current,
+            state:
+              current.state === "Working" || current.state === "Starting"
+                ? fallbackState
+                : current.state,
+            messages: current.messages.filter((item) => item.id !== optimisticId),
+          }));
         });
-      });
+    };
+
+    void (async () => {
+      if (needsStart) {
+        try {
+          const next = await api.start({
+            providerId: providerId || session.providerId || providers[0]?.id || "",
+            cwd: cwd.trim() || session.cwd || ".",
+          });
+          if (threadReqSeqRef.current !== reqSeq) return;
+          sessionEpochRef.current += 1;
+          openingStateEpoch.current = 0;
+          setSession((current) => ({
+            ...next,
+            state: "Working",
+            pendingPermissions: [],
+            messages: [
+              ...next.messages,
+              ...current.messages.filter((item) => item.id === optimisticId),
+            ],
+          }));
+        } catch (cause) {
+          if (threadReqSeqRef.current !== reqSeq) return;
+          restoreAfterFailure(
+            cause instanceof Error ? cause.message : String(cause),
+            "Offline",
+          );
+          return;
+        }
+      }
+
+      try {
+        const result = await api.prompt(text);
+        if (threadReqSeqRef.current !== reqSeq) return;
+        if (result.error) restoreAfterFailure(result.error, "Ready");
+      } catch (cause) {
+        if (threadReqSeqRef.current !== reqSeq) return;
+        restoreAfterFailure(cause instanceof Error ? cause.message : String(cause), "Ready");
+      }
+    })();
   };
 
   const handleCancel = () =>
@@ -519,33 +525,19 @@ export default function App() {
     return () => document.removeEventListener("keydown", handleShortcut);
   }, [threadsSupported, isNarrow, toggleSidebar]);
 
-  const focusAfterThreadSwitch = useCallback(
-    (snapshot: SessionSnapshot, drawerClosed = false) => {
-      requestAnimationFrame(() => {
-        if (!drawerClosed) {
-          const sidebarEl = document.getElementById("thread-sidebar");
-          const active = document.activeElement;
-          const inSidebarEdit =
-            Boolean(sidebarEl && active && sidebarEl.contains(active)) &&
-            (active?.tagName === "INPUT" || Boolean(active?.closest(".thread-row.confirming")));
-          if (inSidebarEdit) return;
-        }
-        if (snapshot.state === "Offline" && snapshot.messages.length > 0) {
-          resumeBtnRef.current?.focus();
-        } else if (
-          snapshot.state === "Ready" ||
-          snapshot.state === "Working" ||
-          snapshot.state === "Stalled" ||
-          snapshot.state === "WaitingPermission"
-        ) {
-          inputRef.current?.focus();
-        } else if (isNarrow) {
-          sidebarToggleRef.current?.focus();
-        }
-      });
-    },
-    [isNarrow],
-  );
+  const focusAfterThreadSwitch = useCallback((drawerClosed = false) => {
+    requestAnimationFrame(() => {
+      if (!drawerClosed) {
+        const sidebarEl = document.getElementById("thread-sidebar");
+        const active = document.activeElement;
+        const inSidebarEdit =
+          Boolean(sidebarEl && active && sidebarEl.contains(active)) &&
+          (active?.tagName === "INPUT" || Boolean(active?.closest(".thread-row.confirming")));
+        if (inSidebarEdit) return;
+      }
+      inputRef.current?.focus();
+    });
+  }, []);
 
   const handleNewChat = () => {
     const seq = ++threadReqSeqRef.current;
@@ -566,7 +558,7 @@ export default function App() {
         applyThreadSwitch(res.snapshot, res.activeThreadId, res.thread);
         setDraft("");
         if (isNarrow) setSidebarOpen(false);
-        focusAfterThreadSwitch(res.snapshot, isNarrow);
+        focusAfterThreadSwitch(isNarrow);
       })
       .catch((cause) => {
         if (threadReqSeqRef.current === seq) {
@@ -597,7 +589,7 @@ export default function App() {
         applyThreadSwitch(res.snapshot, res.activeThreadId, thread);
         setDraft("");
         if (isNarrow) setSidebarOpen(false);
-        focusAfterThreadSwitch(res.snapshot, isNarrow);
+        focusAfterThreadSwitch(isNarrow);
       })
       .catch((cause) => {
         if (threadReqSeqRef.current === seq) {
@@ -639,7 +631,7 @@ export default function App() {
         const nextThread = threadsRef.current.find((item) => item.id === res.activeThreadId);
         applyThreadSwitch(res.snapshot, res.activeThreadId, nextThread);
         setDraft("");
-        focusAfterThreadSwitch(res.snapshot, false);
+        focusAfterThreadSwitch(false);
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -674,7 +666,7 @@ export default function App() {
   const showStandaloneThinking =
     session.state === "Working" && lastTranscriptItem?.kind !== "activity";
 
-  const showColdResume = session.state === "Offline" && session.messages.length > 0;
+  const showStatusPill = session.state !== "Offline" && session.state !== "Ready";
 
   return (
     <div
@@ -698,16 +690,18 @@ export default function App() {
             </button>
           )}
           <strong>Quixote</strong>
-          <span
-            className={`pill status-pill tone-${stateTone(session.state)}`}
-            data-testid="connection-status"
-            data-state={session.state}
-            role="status"
-            aria-live="polite"
-          >
-            <i className="dot" aria-hidden="true" />
-            {STATE_LABELS[session.state]}
-          </span>
+          {showStatusPill && (
+            <span
+              className={`pill status-pill tone-${stateTone(session.state)}`}
+              data-testid="connection-status"
+              data-state={session.state}
+              role="status"
+              aria-live="polite"
+            >
+              <i className="dot" aria-hidden="true" />
+              {STATE_LABELS[session.state]}
+            </span>
+          )}
         </div>
 
         <div className="overlay-controls">
@@ -738,28 +732,6 @@ export default function App() {
             onChange={(event) => setCwd(event.target.value)}
           />
 
-          {isRunning ? (
-            <button
-              type="button"
-              className="btn"
-              data-testid="session-stop"
-              disabled={sessionBusy}
-              onClick={handleStop}
-            >
-              <Square size={14} /> Stop
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="btn primary"
-              data-testid="session-start"
-              disabled={sessionBusy || (!providerId && providers.length === 0)}
-              onClick={handleStart}
-            >
-              {session.state === "Error" ? <RotateCw size={14} /> : <Play size={14} />}
-              {session.state === "Error" ? "Retry" : "Start"}
-            </button>
-          )}
         </div>
       </header>
 
@@ -793,11 +765,6 @@ export default function App() {
                     Cancel turn
                   </button>
                 )}
-                {!isRunning && (
-                  <button type="button" className="btn" disabled={sessionBusy} onClick={handleStart}>
-                    Retry
-                  </button>
-                )}
                 {error && (
                   <button type="button" className="btn" onClick={() => setError("")}>
                     Dismiss
@@ -814,11 +781,7 @@ export default function App() {
             onScroll={handleThreadScroll}
           >
         {session.messages.length === 0 && !showStandaloneThinking && (
-          <div className="empty">
-            {session.state === "Ready"
-              ? "Session ready. Send a prompt below."
-              : "Start a provider session above to begin."}
-          </div>
+          <div className="empty">Ask anything to get started.</div>
         )}
 
         {transcriptItems.map((item, idx) => {
@@ -914,25 +877,6 @@ export default function App() {
         ))}
           </main>
 
-          {showColdResume && (
-            <div className="cold-thread-wrap">
-              <div className="cold-thread-bar" data-testid="cold-thread-bar">
-                <span className="cold-thread-label" role="status">Saved conversation · Offline</span>
-                <button
-                  ref={resumeBtnRef}
-                  type="button"
-                  className="btn primary"
-                  data-testid="cold-thread-resume"
-                  disabled={sessionBusy || (!providerId && providers.length === 0)}
-                  onClick={handleStart}
-                >
-                  <Play size={14} aria-hidden="true" />
-                  Resume
-                </button>
-              </div>
-            </div>
-          )}
-
           <footer className="composer" data-testid="chat-composer">
         <div className="composer-card">
           <textarea
@@ -948,7 +892,7 @@ export default function App() {
                 ? "Switching thread…"
                 : canCompose
                   ? "Ask anything…"
-                  : `Session is ${STATE_LABELS[session.state].toLowerCase()}…`
+                  : "Starting…"
             }
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {

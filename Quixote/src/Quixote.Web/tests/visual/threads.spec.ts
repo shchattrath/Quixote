@@ -58,6 +58,7 @@ async function createThreadTestHost(page: Page, opts: HostOptions = {}) {
     patchCount: 0,
     deleteCount: 0,
     startPayloads: [] as Array<{ providerId: string; cwd: string }>,
+    promptTexts: [] as string[],
   };
   let threadsStatus = 200;
 
@@ -131,6 +132,7 @@ async function createThreadTestHost(page: Page, opts: HostOptions = {}) {
     const next: SnapshotData = {
       ...current,
       state: "Ready",
+      reason: null,
       providerId: body.providerId,
       cwd: body.cwd,
       sessionId: `sess-resumed-${Date.now()}`,
@@ -140,6 +142,8 @@ async function createThreadTestHost(page: Page, opts: HostOptions = {}) {
   });
 
   await page.route("**/api/session/prompt", async (route) => {
+    const body = route.request().postDataJSON() as { text?: string };
+    if (typeof body?.text === "string") requests.promptTexts.push(body.text);
     await route.fulfill({ contentType: "application/json", body: JSON.stringify({ stopReason: "end_turn" }) });
   });
 
@@ -178,11 +182,11 @@ async function createThreadTestHost(page: Page, opts: HostOptions = {}) {
         messageCount: 0,
       };
       const snap: SnapshotData = {
-        state: "Ready",
+        state: "Offline",
         reason: null,
         providerId: created.providerId,
         cwd: created.cwd,
-        sessionId: `sess-${newId}`,
+        sessionId: null,
         messages: [],
         pendingPermissions: [],
       };
@@ -330,7 +334,7 @@ test("empty state -> first prompt creates auto-titled thread, plus 404 graceful 
   expect(consoleErrors.every((msg) => msg.includes("404 (Not Found)"))).toBe(true);
 });
 
-test("+ New chat and thread switching preserve distinct messages, ChatWindows, and cold-thread Resume", async ({
+test("+ New chat and thread switching preserve distinct messages, ChatWindows, and auto-start a cold thread on send", async ({
   page,
 }) => {
   const { pageErrors, consoleErrors } = attachErrorGuards(page);
@@ -405,38 +409,127 @@ test("+ New chat and thread switching preserve distinct messages, ChatWindows, a
 
   await expect(page.getByTestId("chat-window:win-1")).toBeVisible();
   await expect(page.getByTestId("thread-item:t-live")).toHaveAttribute("aria-current", "true");
+  await expect(page.getByTestId("session-start")).toHaveCount(0);
+  await expect(page.getByTestId("session-stop")).toHaveCount(0);
 
-  // Switch to cold thread: verifies full transcript, header sync, Resume CTA + focus
+  // Switch to cold thread: full transcript, synced header, composer ready with no Resume CTA
   await page.getByTestId("thread-item:t-cold").click();
   await expect(page.getByText("Saved offline reply remains readable.")).toBeVisible();
   await expect(page.getByTestId("provider-select")).toHaveValue("claude");
   await expect(page.getByTestId("cwd-input")).toHaveValue("/Users/shchattrath/Quixote/backend");
-  await expect(page.getByTestId("cold-thread-bar")).toBeVisible();
-  await expect(page.getByTestId("cold-thread-resume")).toBeFocused();
-
-  // Resume cold thread sends synced providerId + cwd and enables composer
-  await page.getByTestId("cold-thread-resume").click();
   await expect(page.getByTestId("cold-thread-bar")).toHaveCount(0);
-  await expect(page.getByTestId("connection-status")).toContainText("Ready");
+  await expect(page.getByTestId("cold-thread-resume")).toHaveCount(0);
+  await expect(page.getByTestId("connection-status")).toHaveCount(0);
   await expect(page.getByLabel("Prompt")).toBeEnabled();
-  expect(host.requests.startPayloads).toEqual([
+  await expect(page.getByLabel("Prompt")).toBeFocused();
+
+  // Sending in the cold thread starts its session with the synced provider/cwd, then sends the prompt
+  await page.getByLabel("Prompt").fill("Continue the offline review");
+  await page.getByLabel("Prompt").press("Enter");
+  await expect.poll(() => host.requests.startPayloads).toEqual([
     { providerId: "claude", cwd: "/Users/shchattrath/Quixote/backend" },
   ]);
+  await expect.poll(() => host.requests.promptTexts).toEqual(["Continue the offline review"]);
+  await expect(page.getByTestId("message-list").getByText("Continue the offline review", { exact: true })).toBeVisible();
 
   // Switch back to live thread: ChatWindow is preserved and cold transcript is replaced
   await page.getByTestId("thread-item:t-live").click();
   await expect(page.getByTestId("chat-window:win-1")).toBeVisible();
   await expect(page.getByText("Saved offline reply remains readable.")).toHaveCount(0);
+  await expect(page.getByText("Continue the offline review")).toHaveCount(0);
   await expect(page.getByLabel("Prompt")).toBeFocused();
 
-  // + New chat creates a thread and focuses the composer
-  await page.getByRole("button", { name: "New chat" }).click();
+  // + New chat creates an empty offline thread, enables the composer, and focuses it
+  await page.getByTestId("new-chat-btn").click();
   await expect(page.getByTestId("thread-item:t-created-3")).toHaveAttribute("aria-current", "true");
   await expect(page.getByTestId("chat-window:win-1")).toHaveCount(0);
+  await expect(page.getByTestId("cold-thread-bar")).toHaveCount(0);
+  await expect(page.getByLabel("Prompt")).toBeEnabled();
   await expect(page.getByLabel("Prompt")).toBeFocused();
 
   expect(pageErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);
+});
+
+test("cold-start failure shows the error, restores the draft, and retries on the next Enter", async ({
+  page,
+}) => {
+  const { pageErrors, consoleErrors } = attachErrorGuards(page);
+  const now = new Date().toISOString();
+  const failure = "Provider failed to start: copilot executable not found.";
+
+  const host = await createThreadTestHost(page, {
+    activeThreadId: "t-cold",
+    threads: [
+      {
+        id: "t-cold",
+        title: "Cold offline saved thread",
+        providerId: "claude",
+        cwd: "/Users/shchattrath/Quixote/backend",
+        createdAt: now,
+        updatedAt: now,
+        messageCount: 1,
+      },
+    ],
+    snapshots: {
+      "t-cold": {
+        state: "Offline",
+        reason: null,
+        providerId: "claude",
+        cwd: "/Users/shchattrath/Quixote/backend",
+        sessionId: null,
+        messages: [
+          { id: "a-cold", role: "assistant", text: "Saved offline reply remains readable.", timestamp: now },
+        ],
+        pendingPermissions: [],
+      },
+    },
+  });
+
+  let attempts = 0;
+  await page.route("**/api/session/start", async (route) => {
+    attempts += 1;
+    if (attempts === 1) {
+      host.snapshots["t-cold"] = {
+        ...host.snapshots["t-cold"],
+        state: "Error",
+        reason: failure,
+      };
+      return route.fulfill({
+        status: 400,
+        contentType: "application/json",
+        body: JSON.stringify({ error: failure }),
+      });
+    }
+    return route.fallback();
+  });
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+
+  await expect(page.getByTestId("cold-thread-bar")).toHaveCount(0);
+  await expect(page.getByTestId("connection-status")).toHaveCount(0);
+  const composer = page.getByLabel("Prompt");
+  await composer.fill("Check the token flow");
+  await composer.press("Enter");
+
+  // Startup failure surfaces the normal error banner, removes the optimistic bubble, restores the draft
+  await expect(page.getByTestId("status-banner")).toContainText(failure);
+  await expect(page.getByTestId("connection-status")).toHaveAttribute("data-state", "Error");
+  await expect(page.getByTestId("message-list").getByText("Check the token flow", { exact: true })).toHaveCount(0);
+  await expect(composer).toHaveValue("Check the token flow");
+  expect(host.requests.promptTexts).toEqual([]);
+  expect(attempts).toBe(1);
+
+  // Pressing Enter again retries startup and sends once it succeeds
+  await composer.press("Enter");
+  await expect.poll(() => attempts).toBe(2);
+  await expect.poll(() => host.requests.promptTexts).toEqual(["Check the token flow"]);
+  await expect(page.getByTestId("status-banner")).toHaveCount(0);
+  await expect(page.getByTestId("message-list").getByText("Check the token flow", { exact: true })).toBeVisible();
+
+  expect(pageErrors).toEqual([]);
+  expect(consoleErrors.every((msg) => msg.includes("400 (Bad Request)"))).toBe(true);
 });
 
 test("search filtering, empty search state, and Cmd/Ctrl+B & Cmd/Ctrl+K shortcuts", async ({
@@ -692,7 +785,8 @@ test("420px narrow drawer, Escape ordering, strict single-line topbar, Settings 
   // Desktop Light & Dark layout + Settings gear clearance
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/");
-  await expect(page.getByTestId("cold-thread-bar")).toBeVisible();
+  await expect(page.getByTestId("cold-thread-bar")).toHaveCount(0);
+  await expect(page.getByLabel("Prompt")).toBeEnabled();
 
   for (const theme of ["light", "dark"] as const) {
     if (theme === "dark") {
@@ -743,10 +837,8 @@ test("420px narrow drawer, Escape ordering, strict single-line topbar, Settings 
     const controls = [
       header.querySelector("[data-testid='sidebar-toggle']")!,
       header.querySelector("strong")!,
-      header.querySelector("[data-testid='connection-status']")!,
       header.querySelector("[data-testid='provider-select']")!,
       header.querySelector("[data-testid='cwd-input']")!,
-      header.querySelector("[data-testid='session-start']")!,
     ];
     const boxes = controls.map((el) => el.getBoundingClientRect());
     const centers = boxes.map((b) => b.top + b.height / 2);
@@ -762,12 +854,10 @@ test("420px narrow drawer, Escape ordering, strict single-line topbar, Settings 
   expect(headerCheck.maxSpread).toBeLessThan(4);
   expect(headerCheck.maxRight).toBeLessThanOrEqual(420.5);
 
-  // Settings gear clears both composer-card and cold-thread-bar when collapsed at 420px
+  // Settings gear clears the composer-card when collapsed at 420px
   const gearNarrow = await page.getByTestId("settings-button").boundingBox();
   const composerNarrow = await page.locator(".composer-card").boundingBox();
-  const coldBarNarrow = await page.getByTestId("cold-thread-bar").boundingBox();
   expect(gearNarrow!.x + gearNarrow!.width).toBeLessThanOrEqual(composerNarrow!.x + 0.5);
-  expect(gearNarrow!.x + gearNarrow!.width).toBeLessThanOrEqual(coldBarNarrow!.x + 0.5);
 
   // Open narrow drawer: modal dialog + focus trap + Escape ordering
   await page.getByTestId("sidebar-toggle").click();
