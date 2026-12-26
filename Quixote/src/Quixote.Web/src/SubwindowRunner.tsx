@@ -1,13 +1,15 @@
 import { Check, Copy, RotateCw, X } from "lucide-react";
 import { useState } from "react";
+import { SandboxedHtmlFrame } from "./SandboxedHtmlFrame";
 import type { WorkspaceWindow } from "./workspaceState";
 
 interface SubwindowRunnerProps {
   window: WorkspaceWindow;
+  theme?: "light" | "dark";
   onClose?: (id: string) => void;
 }
 
-export function SubwindowRunner({ window: win, onClose }: SubwindowRunnerProps) {
+export function SubwindowRunner({ window: win, theme = "light", onClose }: SubwindowRunnerProps) {
   const [reloadKey, setReloadKey] = useState(0);
   const [copied, setCopied] = useState(false);
 
@@ -69,13 +71,13 @@ export function SubwindowRunner({ window: win, onClose }: SubwindowRunnerProps) 
         </div>
       </div>
 
-      <iframe
-        key={`${win.id}-${reloadKey}`}
-        className="subwindow-iframe"
-        data-testid={`subwindow-iframe-${win.id}`}
+      <SandboxedHtmlFrame
         title={win.title}
-        sandbox="allow-scripts"
-        srcDoc={win.content}
+        html={win.content}
+        theme={theme}
+        className="subwindow-iframe"
+        testId={`subwindow-iframe-${win.id}`}
+        reloadKey={reloadKey}
       />
     </section>
   );

@@ -586,21 +586,23 @@ export default function App() {
             id="conversations"
             title="Conversations"
             icon={<MessageSquare size={13} />}
-            badge={workspace.windows.length}
+            badge={workspace.windows.filter((w) => w.kind === "chat").length}
             defaultOpen
           >
             <div className="sidebar-list">
-              {workspace.windows.map((win) => (
-                <button
-                  key={win.id}
-                  type="button"
-                  className={`sidebar-item ${win.id === workspace.activeWindowId ? "is-active" : ""}`}
-                  onClick={() => handleSelectWorkspaceWindow(win.id)}
-                >
-                  <span className="sidebar-item-label">{win.title}</span>
-                  <span className="sidebar-item-meta">{win.kind}</span>
-                </button>
-              ))}
+              {workspace.windows
+                .filter((w) => w.kind === "chat")
+                .map((win) => (
+                  <button
+                    key={win.id}
+                    type="button"
+                    className={`sidebar-item ${win.id === workspace.activeWindowId ? "is-active" : ""}`}
+                    onClick={() => handleSelectWorkspaceWindow(win.id)}
+                  >
+                    <span className="sidebar-item-label">{win.title}</span>
+                    <span className="sidebar-item-meta">{win.kind}</span>
+                  </button>
+                ))}
             </div>
           </SidebarSection>
 
@@ -808,6 +810,7 @@ export default function App() {
           <div className="workspace-subwindow-pane">
             <SubwindowRunner
               window={workspace.splitView && splitSubwindow ? splitSubwindow : activeWorkspaceWindow}
+              theme={theme}
               onClose={handleCloseWorkspaceWindow}
             />
           </div>
