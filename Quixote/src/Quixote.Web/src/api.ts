@@ -69,6 +69,8 @@ export interface SessionEventHandlers {
   onWindowPatched: (data: ChatWindow) => void;
   onWindowClosed: (data: WindowClosedEvent) => void;
   onModelChanged?: (data: ModelChangedEvent) => void;
+  onWindowOpen?: (data: import("./workspaceState").WorkspaceWindowPayload) => void;
+  onWindowUpdate?: (data: import("./workspaceState").WorkspaceWindowPayload) => void;
 }
 
 const enc = encodeURIComponent;
@@ -116,6 +118,12 @@ export const api = {
     listen<WindowClosedEvent>("window_closed", handlers.onWindowClosed);
     if (handlers.onModelChanged) {
       listen<ModelChangedEvent>("model_changed", handlers.onModelChanged);
+    }
+    if (handlers.onWindowOpen) {
+      listen<import("./workspaceState").WorkspaceWindowPayload>("window.open", handlers.onWindowOpen);
+    }
+    if (handlers.onWindowUpdate) {
+      listen<import("./workspaceState").WorkspaceWindowPayload>("window.update", handlers.onWindowUpdate);
     }
 
     return () => source.close();
