@@ -5,6 +5,7 @@ export interface WorkspaceWindow {
   title: string;
   kind: WorkspaceWindowKind;
   content: string;
+  frameUrl?: string;
   isPinned: boolean;
   updatedAt: string;
 }
@@ -14,6 +15,7 @@ export interface WorkspaceWindowPayload {
   title: string;
   kind: WorkspaceWindowKind;
   content: string;
+  frameUrl?: string;
   displayMode?: "inline" | "inline+tab";
   isPinned?: boolean;
   updatedAt?: string;
@@ -63,6 +65,7 @@ export function openOrUpdateWorkspaceWindow(
       title: payload.title || prev.title,
       kind: payload.kind || prev.kind,
       content: payload.content,
+      frameUrl: payload.frameUrl ?? prev.frameUrl,
       isPinned: prev.isPinned || Boolean(payload.isPinned),
       updatedAt,
     };
@@ -78,6 +81,7 @@ export function openOrUpdateWorkspaceWindow(
     title: payload.title || "Subwindow",
     kind: payload.kind || "html",
     content: payload.content,
+    frameUrl: payload.frameUrl,
     isPinned: Boolean(payload.isPinned),
     updatedAt,
   };
