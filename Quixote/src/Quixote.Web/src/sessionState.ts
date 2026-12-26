@@ -259,9 +259,15 @@ export function groupThreadsByRecency(
   };
 
   const sorted = [...threads].sort((a, b) => {
-    const ta = Date.parse(a.updatedAt);
-    const tb = Date.parse(b.updatedAt);
-    return (Number.isNaN(tb) ? 0 : tb) - (Number.isNaN(ta) ? 0 : ta);
+    const ca = Date.parse(a.createdAt);
+    const cb = Date.parse(b.createdAt);
+    const aTime = Number.isNaN(ca) ? Date.parse(a.updatedAt) : ca;
+    const bTime = Number.isNaN(cb) ? Date.parse(b.updatedAt) : cb;
+    const diff = (Number.isNaN(bTime) ? 0 : bTime) - (Number.isNaN(aTime) ? 0 : aTime);
+    if (diff !== 0) return diff;
+    const ua = Date.parse(a.updatedAt);
+    const ub = Date.parse(b.updatedAt);
+    return (Number.isNaN(ub) ? 0 : ub) - (Number.isNaN(ua) ? 0 : ua);
   });
 
   for (const thread of sorted) {
