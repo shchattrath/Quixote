@@ -10,6 +10,7 @@ export type ConnectionState =
 
 export type ChatWindowStatus = "streaming" | "ready" | "error" | "closed";
 export type ChatWindowPlacement = "inline" | "dock" | "float";
+export type WindowDisplayMode = "inline" | "inline+tab";
 
 export interface ChatWindow {
   id: string;
@@ -21,6 +22,7 @@ export interface ChatWindow {
   updatedAt: string;
   error?: string | null;
   placement?: ChatWindowPlacement | null;
+  displayMode?: WindowDisplayMode | null;
   frameToken?: string | null;
 }
 

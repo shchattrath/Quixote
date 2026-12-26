@@ -1,5 +1,5 @@
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronRight, Code2, Copy, Maximize2, X } from "lucide-react";
+import { AppWindow, Check, ChevronDown, ChevronRight, Code2, Copy, Maximize2, X } from "lucide-react";
 import { CodeBlock } from "./CodeBlock";
 import type { ChatWindow } from "./types";
 import {
@@ -35,7 +35,15 @@ class WindowErrorBoundary extends Component<
   }
 }
 
-export function ChatWindowCard({ window: win, theme }: { window: ChatWindow; theme: UiTheme }) {
+export function ChatWindowCard({
+  window: win,
+  theme,
+  onOpenAsTab,
+}: {
+  window: ChatWindow;
+  theme: UiTheme;
+  onOpenAsTab?: (win: ChatWindow) => void;
+}) {
   const Renderer = resolveWindowRenderer(win.type);
   const windowSource = getWindowSource(win);
 
@@ -135,6 +143,18 @@ export function ChatWindowCard({ window: win, theme }: { window: ChatWindow; the
             <span className={`pill status-pill window-status-${win.status}`}>{win.status}</span>
             {!isClosed && (
               <div className="chat-window-actions">
+                {!activeFullscreen && onOpenAsTab && (
+                  <button
+                    type="button"
+                    className="chat-window-action-btn"
+                    data-testid="window-open-as-tab"
+                    aria-label={`Open ${win.title} as tab`}
+                    title="Open as tab"
+                    onClick={() => onOpenAsTab(win)}
+                  >
+                    <AppWindow size={13} />
+                  </button>
+                )}
                 {!activeFullscreen && windowSource !== null && (
                   <button
                     type="button"

@@ -14,6 +14,7 @@ export interface WorkspaceWindowPayload {
   title: string;
   kind: WorkspaceWindowKind;
   content: string;
+  displayMode?: "inline" | "inline+tab";
   isPinned?: boolean;
   updatedAt?: string;
 }
@@ -48,7 +49,9 @@ export function createInitialWorkspaceState(): WorkspaceState {
 export function openOrUpdateWorkspaceWindow(
   state: WorkspaceState,
   payload: WorkspaceWindowPayload,
+  options?: { activate?: boolean },
 ): WorkspaceState {
+  const activate = options?.activate ?? true;
   const updatedAt = payload.updatedAt || new Date().toISOString();
   const existingIdx = state.windows.findIndex((w) => w.id === payload.id);
 
@@ -66,7 +69,7 @@ export function openOrUpdateWorkspaceWindow(
     return {
       ...state,
       windows: nextWindows,
-      activeWindowId: payload.id,
+      activeWindowId: activate ? payload.id : state.activeWindowId,
     };
   }
 
@@ -82,7 +85,7 @@ export function openOrUpdateWorkspaceWindow(
   return {
     ...state,
     windows: [...state.windows, nextWindow],
-    activeWindowId: nextWindow.id,
+    activeWindowId: activate ? nextWindow.id : state.activeWindowId,
   };
 }
 

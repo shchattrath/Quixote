@@ -227,11 +227,21 @@ export default function App() {
       },
       onWindowOpen: (data) => {
         bump();
-        setWorkspace((current) => openOrUpdateWorkspaceWindow(current, data));
+        if (data.displayMode === "inline") return;
+        setWorkspace((current) =>
+          openOrUpdateWorkspaceWindow(current, data, {
+            activate: data.displayMode !== "inline+tab",
+          }),
+        );
       },
       onWindowUpdate: (data) => {
         bump();
-        setWorkspace((current) => openOrUpdateWorkspaceWindow(current, data));
+        if (data.displayMode === "inline") return;
+        setWorkspace((current) =>
+          openOrUpdateWorkspaceWindow(current, data, {
+            activate: data.displayMode !== "inline+tab",
+          }),
+        );
       },
     });
   }, [refreshSession]);
@@ -418,6 +428,28 @@ export default function App() {
     setWorkspace((current) => ({ ...current, splitView: !current.splitView }));
   };
 
+  const handleOpenChatWindowAsTab = (win: ChatWindow) => {
+    const htmlContent =
+      typeof win.payload?.html === "string"
+        ? win.payload.html
+        : typeof win.payload?.code === "string"
+          ? `<pre style="padding:16px;font-family:monospace;white-space:pre-wrap;">${win.payload.code.replace(/</g, "&lt;")}</pre>`
+          : `<pre style="padding:16px;font-family:monospace;white-space:pre-wrap;">${JSON.stringify(win.payload, null, 2).replace(/</g, "&lt;")}</pre>`;
+    setWorkspace((current) =>
+      openOrUpdateWorkspaceWindow(
+        current,
+        {
+          id: win.id,
+          title: win.title,
+          kind: win.type === "html" ? "html" : "app",
+          content: htmlContent,
+          updatedAt: win.updatedAt,
+        },
+        { activate: true },
+      ),
+    );
+  };
+
   const handleSplitDividerPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     const container = workspaceBodyRef.current;
@@ -548,7 +580,8 @@ export default function App() {
         className={`workspace-body ${workspace.splitView && splitSubwindow ? "is-split" : ""}`}
         data-testid="workspace-body"
       >
-        <aside className="workspace-sidebar" data-testid="workspace-sidebar" aria-label="Workspace sidebar">
+        {(workspace.splitView || activeWorkspaceWindow.kind === "chat") && (
+          <aside className="workspace-sidebar" data-testid="workspace-sidebar" aria-label="Workspace sidebar">
           <SidebarSection
             id="conversations"
             title="Conversations"
@@ -601,6 +634,7 @@ export default function App() {
             </div>
           </SidebarSection>
         </aside>
+        )}
         {(workspace.splitView || activeWorkspaceWindow.kind === "chat") && (
           <div
             className="workspace-chat-pane"
@@ -655,6 +689,7 @@ export default function App() {
               windows={session.windows}
               theme={theme}
               isSystemNote={item.isSystemNote}
+              onOpenAsTab={handleOpenChatWindowAsTab}
             />
           );
         })}
@@ -837,11 +872,13 @@ function MessageItem({
   windows,
   theme,
   isSystemNote = false,
+  onOpenAsTab,
 }: {
   message: SessionMessage;
   windows?: Record<string, ChatWindow>;
   theme: Theme;
   isSystemNote?: boolean;
+  onOpenAsTab?: (win: ChatWindow) => void;
 }) {
   const time = new Date(message.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -857,7 +894,7 @@ function MessageItem({
   if (message.role === "window") {
     const win = message.windowId ? windows?.[message.windowId] : undefined;
     if (!win) return null;
-    return <ChatWindowCard window={win} theme={theme} />;
+    return <ChatWindowCard window={win} theme={theme} onOpenAsTab={onOpenAsTab} />;
   }
 
   if (isSystemNote) {
