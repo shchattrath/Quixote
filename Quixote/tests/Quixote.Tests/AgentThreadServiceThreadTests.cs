@@ -83,49 +83,93 @@ public sealed class AgentThreadServiceThreadTests : IDisposable
   }
 
   [Fact]
-  public async Task SwitchDuringActiveTurn_StopsOldRuntimeAndIsolatesLateEvents()
+  public async Task MultipleRunningSessions_SwitchingDoesNotStopAndBothContinueIndependently()
   {
     var store = new ThreadStore(_tempDir);
-    var runtime = new FakeThreadRuntime(holdTurnUntilCancelled: true);
-    await using var svc = new AgentThreadService(runtime, null, store);
+    var pool = new FakeRuntimePool(new FakeThreadRuntime(holdTurnUntilCancelled: true), new FakeThreadRuntime(holdTurnUntilCancelled: true));
+    await using var svc = new AgentThreadService(pool.Create, null, store);
 
-    var (t1, _) = await svc.CreateNewThreadAsync(title: "Thread 1");
-    await svc.StartAsync("/tmp", null, new RuntimeStartOptions("copilot"));
-    var promptTask = svc.SendPromptAsync([new PromptBlock("text", "Long running prompt")]);
-    await runtime.WaitForTurnStartedAsync();
+    var (t1, _) = await svc.CreateNewThreadAsync(title: "Thread A");
+    await svc.StartAsync(t1.Id, "/tmp", null, new RuntimeStartOptions("copilot"));
+    var runtimeA = pool.Created[0];
+    var promptA = svc.SendPromptAsync(t1.Id, [new PromptBlock("text", "Long running prompt")]);
+    await runtimeA.WaitForTurnStartedAsync();
+    runtimeA.EmitText("partial A");
 
-    runtime.EmitText("partial reply");
-    var (t2, _) = await svc.CreateNewThreadAsync(title: "Thread 2");
-    await promptTask.WaitAsync(TimeSpan.FromSeconds(5));
-
-    // Late out-of-band text emitted after switch must be ignored
-    runtime.EmitText("late stale chunk");
-
+    // Creating and starting another conversation must not stop A's running session.
+    var (t2, _) = await svc.CreateNewThreadAsync(title: "Thread B");
     Assert.Equal(t2.Id, svc.GetSnapshot().ActiveThreadId);
-    Assert.Empty(svc.GetSnapshot().Messages);
-    Assert.Equal(RuntimeConnectionState.Offline, svc.GetSnapshot().State);
-    Assert.Equal(1, runtime.StopCount);
+    Assert.Equal(0, runtimeA.StopCount);
+    Assert.Equal(RuntimeConnectionState.Working, svc.GetSnapshot(t1.Id).State);
 
-    var persistedT1 = store.Load(t1.Id)!;
-    Assert.Equal(2, persistedT1.Messages.Count);
-    Assert.Equal("partial reply", persistedT1.Messages[1].Text);
+    await svc.StartAsync(t2.Id, "/tmp", null, new RuntimeStartOptions("gemini"));
+    Assert.Equal(2, pool.Created.Count);
+    var runtimeB = pool.Created[1];
+    Assert.NotSame(runtimeA, runtimeB);
+    Assert.Equal(RuntimeConnectionState.Working, svc.GetSnapshot(t1.Id).State);
+    Assert.Equal(RuntimeConnectionState.Ready, svc.GetSnapshot(t2.Id).State);
+
+    var promptB = svc.SendPromptAsync(t2.Id, [new PromptBlock("text", "Quick question B")]);
+    await runtimeB.WaitForTurnStartedAsync();
+    runtimeB.EmitText("reply B");
+    runtimeB.CompleteHeldTurn(new TurnResult("end_turn"));
+    var resultB = await promptB.WaitAsync(TimeSpan.FromSeconds(5));
+    Assert.Equal("end_turn", resultB.StopReason);
+
+    // A kept streaming into its own thread while B ran and finished.
+    runtimeA.EmitText(" and more A");
+    Assert.Equal(0, runtimeA.StopCount);
+    Assert.Equal(RuntimeConnectionState.Working, svc.GetSnapshot(t1.Id).State);
+    var snapshotB = svc.GetSnapshot(t2.Id);
+    Assert.Equal(RuntimeConnectionState.Ready, snapshotB.State);
+    Assert.Equal(2, snapshotB.Messages.Count);
+    Assert.Equal("Quick question B", snapshotB.Messages[0].Text);
+    Assert.Equal("reply B", snapshotB.Messages[1].Text);
+    Assert.DoesNotContain(snapshotB.Messages, m => m.Text.Contains("partial A", StringComparison.Ordinal));
+
+    // Switching back shows A still running with its partial transcript intact.
+    var backA = await svc.SelectThreadAsync(t1.Id);
+    Assert.Equal(t1.Id, backA.ActiveThreadId);
+    Assert.Equal(RuntimeConnectionState.Working, backA.State);
+    Assert.Equal("copilot", backA.ProviderId);
+    Assert.Equal(2, backA.Messages.Count);
+    Assert.Equal("Long running prompt", backA.Messages[0].Text);
+    Assert.Equal("partial A and more A", backA.Messages[1].Text);
+    Assert.Equal(0, runtimeA.StopCount);
+    Assert.Equal(0, runtimeB.StopCount);
+
+    // Sending again in A interrupts only A's old turn, then runs the new prompt on A's runtime.
+    var followUp = svc.SendPromptAsync(t1.Id, [new PromptBlock("text", "Follow up A")]);
+    await runtimeA.WaitForTurnStartedAsync(2);
+    var cancelledResult = await promptA.WaitAsync(TimeSpan.FromSeconds(5));
+    Assert.Equal("cancelled", cancelledResult.StopReason);
+    runtimeA.CompleteHeldTurn(new TurnResult("end_turn"));
+    await followUp.WaitAsync(TimeSpan.FromSeconds(5));
+
+    Assert.Equal(2, runtimeA.SentPrompts.Count);
+    Assert.Equal("Follow up A", runtimeA.SentPrompts[1].Single().Text);
+    Assert.Single(runtimeB.SentPrompts);
+    Assert.Equal(0, runtimeB.StopCount);
+    Assert.Equal(RuntimeConnectionState.Ready, runtimeB.State);
   }
 
   [Fact]
   public async Task SelectThread_InactiveRename_SetModelAndDeleteFallback_WorkCleanly()
   {
     var store = new ThreadStore(_tempDir);
-    var runtime = new FakeThreadRuntime();
-    await using var svc = new AgentThreadService(runtime, null, store);
+    var pool = new FakeRuntimePool();
+    await using var svc = new AgentThreadService(pool.Create, null, store);
 
     var (t1, _) = await svc.CreateNewThreadAsync(title: "One");
-    await svc.StartAsync("/tmp", null, new RuntimeStartOptions("copilot", Model: "gpt-5"));
-    await svc.SendPromptAsync([new PromptBlock("text", "Hello one")]);
-    await svc.SetModelAsync("claude-sonnet-5.5");
+    await svc.StartAsync(t1.Id, "/tmp", null, new RuntimeStartOptions("copilot", Model: "gpt-5"));
+    await svc.SendPromptAsync(t1.Id, [new PromptBlock("text", "Hello one")]);
+    await svc.SetModelAsync(t1.Id, "claude-sonnet-5.5");
+    var runtimeT1 = pool.Created[0];
 
     var (t2, _) = await svc.CreateNewThreadAsync(title: "Two");
-    await svc.StartAsync("/tmp", null, new RuntimeStartOptions("gemini"));
-    await svc.SendPromptAsync([new PromptBlock("text", "Hello two")]);
+    await svc.StartAsync(t2.Id, "/tmp", null, new RuntimeStartOptions("gemini"));
+    await svc.SendPromptAsync(t2.Id, [new PromptBlock("text", "Hello two")]);
+    var runtimeT2 = pool.Created[1];
 
     // Selecting already-active thread is a no-op (does not stop live runtime)
     var noopSnap = await svc.SelectThreadAsync(t2.Id);
@@ -135,56 +179,88 @@ public sealed class AgentThreadServiceThreadTests : IDisposable
     // Rename inactive thread t1 without stopping t2
     var renamedT1 = svc.RenameThread(t1.Id, "One Renamed");
     Assert.Equal("One Renamed", renamedT1.Title);
+    Assert.Equal(RuntimeConnectionState.Ready, runtimeT2.State);
 
-    // Switch to t1: stops t2, hydrates t1 messages + saved modelId
+    // Switching to t1 keeps both runtimes alive; t1 shows its own live transcript and saved modelId
     var t1Snap = await svc.SelectThreadAsync(t1.Id);
     Assert.Equal(t1.Id, t1Snap.ActiveThreadId);
-    Assert.Equal(RuntimeConnectionState.Offline, t1Snap.State);
+    Assert.Equal(RuntimeConnectionState.Ready, t1Snap.State);
     Assert.Equal("copilot", t1Snap.ProviderId);
     Assert.Equal("claude-sonnet-5.5", t1Snap.CurrentModelId);
-    Assert.Single(t1Snap.Messages);
-    Assert.Equal("Hello one", t1Snap.Messages[0].Text);
+    Assert.Equal("Hello one", Assert.Single(t1Snap.Messages).Text);
+    Assert.Equal(RuntimeConnectionState.Ready, runtimeT2.State);
+    Assert.Equal(0, runtimeT1.StopCount);
+    Assert.Equal(0, runtimeT2.StopCount);
 
-    // Starting a different provider on t1 clears old modelId from copilot
-    var switchedProviderSnap = await svc.StartAsync("/tmp", null, new RuntimeStartOptions("gemini"));
+    // Starting a different provider on t1 clears old modelId from copilot (restarting stops only t1's runtime)
+    var switchedProviderSnap = await svc.StartAsync(t1.Id, "/tmp", null, new RuntimeStartOptions("gemini"));
     Assert.Null(switchedProviderSnap.CurrentModelId);
+    Assert.Equal(1, runtimeT1.StopCount);
+    Assert.Equal(0, runtimeT2.StopCount);
+    var t1StopsBeforeDelete = runtimeT1.StopCount;
 
     // Unknown thread ID throws KeyNotFoundException
     await Assert.ThrowsAsync<KeyNotFoundException>(() => svc.SelectThreadAsync("thr_does_not_exist"));
 
-    // Deleting active t1 falls back to hydrating t2
+    // Deleting active t1 stops only t1's runtime and falls back to still-live t2
     var (deletedId, fallbackSnap) = await svc.DeleteThreadAsync(t1.Id);
     Assert.Equal(t1.Id, deletedId);
     Assert.Equal(t2.Id, fallbackSnap.ActiveThreadId);
-    Assert.Single(fallbackSnap.Messages);
-    Assert.Equal("Hello two", fallbackSnap.Messages[0].Text);
+    Assert.Equal(RuntimeConnectionState.Ready, fallbackSnap.State);
+    Assert.Equal("Hello two", Assert.Single(fallbackSnap.Messages).Text);
+    Assert.Equal(t1StopsBeforeDelete + 1, runtimeT1.StopCount);
+    Assert.Equal(0, runtimeT2.StopCount);
   }
 
   [Fact]
   public async Task DeleteActiveAndInactiveThreads_BehavesCleanly()
   {
     var store = new ThreadStore(_tempDir);
-    var runtime = new FakeThreadRuntime();
-    await using var svc = new AgentThreadService(runtime, null, store);
+    var pool = new FakeRuntimePool();
+    await using var svc = new AgentThreadService(pool.Create, null, store);
 
     var (t1, _) = await svc.CreateNewThreadAsync(title: "First");
     await Task.Delay(15);
     var (t2, _) = await svc.CreateNewThreadAsync(title: "Second");
-    await svc.StartAsync("/tmp", null, new RuntimeStartOptions("copilot"));
+    await svc.StartAsync(t2.Id, "/tmp", null, new RuntimeStartOptions("copilot"));
+    var runtimeT2 = pool.Created[0];
 
     // Deleting inactive t1 leaves active t2 and running runtime untouched
     var (_, afterInactiveDelete) = await svc.DeleteThreadAsync(t1.Id);
     Assert.Equal(t2.Id, afterInactiveDelete.ActiveThreadId);
     Assert.Equal(RuntimeConnectionState.Ready, afterInactiveDelete.State);
-    Assert.Equal(0, runtime.StopCount);
+    Assert.Equal(0, runtimeT2.StopCount);
 
-    // Deleting active t2 stops runtime and resets to empty Offline state
+    // Deleting active t2 stops its runtime and resets to empty Offline state
     var (_, afterActiveDelete) = await svc.DeleteThreadAsync(t2.Id);
     Assert.Null(afterActiveDelete.ActiveThreadId);
     Assert.Empty(afterActiveDelete.Messages);
     Assert.Equal(RuntimeConnectionState.Offline, afterActiveDelete.State);
-    Assert.Equal(1, runtime.StopCount);
+    Assert.Equal(1, runtimeT2.StopCount);
     Assert.Empty(svc.ListThreads());
+  }
+
+  [Fact]
+  public async Task StartOnInactiveThread_DoesNotChangeActiveThreadOrStopItsRuntime()
+  {
+    var store = new ThreadStore(_tempDir);
+    var pool = new FakeRuntimePool();
+    await using var svc = new AgentThreadService(pool.Create, null, store);
+
+    var (t1, _) = await svc.CreateNewThreadAsync(title: "One");
+    await svc.StartAsync(t1.Id, "/tmp", null, new RuntimeStartOptions("copilot"));
+    var (t2, _) = await svc.CreateNewThreadAsync(title: "Two");
+    await svc.StartAsync(t2.Id, "/tmp", null, new RuntimeStartOptions("gemini"));
+    var runtimeT1 = pool.Created[0];
+    var runtimeT2 = pool.Created[1];
+
+    runtimeT1.EmitText("one");
+    var snapshot = await svc.StartAsync(t1.Id, "/tmp", null, new RuntimeStartOptions("copilot"));
+    Assert.Equal(t1.Id, snapshot.ActiveThreadId);
+    Assert.Equal("copilot", snapshot.ProviderId);
+    Assert.Equal(RuntimeConnectionState.Ready, runtimeT2.State);
+    Assert.Equal(0, runtimeT2.StopCount);
+    Assert.Equal(t2.Id, svc.GetSnapshot().ActiveThreadId);
   }
 
   [Fact]
@@ -255,8 +331,10 @@ public sealed class AgentThreadServiceThreadTests : IDisposable
     await svc.StartAsync(_tempDir, null, new RuntimeStartOptions("copilot"));
     Assert.Equal("acp-old", runtime.LastStartOptions?.ResumeSessionId);
 
-    // 2. First prompt fails -> context must NOT be consumed
+    // 2. First prompt fails -> context must NOT be consumed and failed turn is rolled back
     await svc.SendPromptAsync([new PromptBlock("text", "Retryable question")]);
+    Assert.Equal(4, svc.GetSnapshot().Messages.Count);
+    Assert.DoesNotContain(svc.GetSnapshot().Messages, m => m.Text == "Retryable question");
     Assert.Equal(3, runtime.SentPrompts[0].Count);
     Assert.Equal("FRAMING", runtime.SentPrompts[0][0].Text);
     Assert.Contains("<prior_conversation_context>", runtime.SentPrompts[0][1].Text);
@@ -349,9 +427,31 @@ public sealed class AgentThreadServiceThreadTests : IDisposable
     Assert.Contains("User: " + new string('a', 99), single);
   }
 
+  private sealed class FakeRuntimePool
+  {
+    private readonly Queue<FakeThreadRuntime> _pending = new();
+
+    public FakeRuntimePool(params FakeThreadRuntime[] initial)
+    {
+      foreach (var runtime in initial)
+      {
+        _pending.Enqueue(runtime);
+      }
+    }
+
+    public List<FakeThreadRuntime> Created { get; } = [];
+
+    public IProviderRuntime Create()
+    {
+      var runtime = _pending.Count > 0 ? _pending.Dequeue() : new FakeThreadRuntime();
+      Created.Add(runtime);
+      return runtime;
+    }
+  }
+
   private sealed class FakeThreadRuntime(bool holdTurnUntilCancelled = false) : IProviderRuntime
   {
-    private readonly TaskCompletionSource _turnStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly object _sync = new();
     private TaskCompletionSource<TurnResult>? _heldTurn;
 
     public List<IReadOnlyList<PromptBlock>> SentPrompts { get; } = [];
@@ -377,8 +477,34 @@ public sealed class AgentThreadServiceThreadTests : IDisposable
 #pragma warning restore CS0067
     public event Action<TurnResult>? OnTurnCompleted;
 
-    public Task WaitForTurnStartedAsync() => _turnStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    public async Task WaitForTurnStartedAsync(int count = 1)
+    {
+      var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+      while (DateTime.UtcNow < deadline)
+      {
+        lock (_sync)
+        {
+          if (SentPrompts.Count >= count && State == RuntimeConnectionState.Working && _heldTurn is not null)
+          {
+            return;
+          }
+        }
+        await Task.Delay(10);
+      }
+      throw new TimeoutException($"Timed out waiting for prompt #{count} to start (sent={SentPrompts.Count}, state={State}).");
+    }
+
     public void EmitText(string text) => OnTextChunk?.Invoke(text);
+
+    public void CompleteHeldTurn(TurnResult result)
+    {
+      TaskCompletionSource<TurnResult>? held;
+      lock (_sync)
+      {
+        held = _heldTurn;
+      }
+      held?.TrySetResult(result);
+    }
 
     public Task<string> StartAsync(string cwd, IReadOnlyList<McpServerConfig>? mcpServers, RuntimeStartOptions options, CancellationToken ct = default)
     {
@@ -394,11 +520,19 @@ public sealed class AgentThreadServiceThreadTests : IDisposable
 
     public async Task<TurnResult> SendPromptAsync(IReadOnlyList<PromptBlock> blocks, CancellationToken ct = default)
     {
-      SentPrompts.Add(blocks);
+      TaskCompletionSource<TurnResult>? tcs = null;
+      lock (_sync)
+      {
+        SentPrompts.Add(blocks);
+        if (holdTurnUntilCancelled)
+        {
+          tcs = new TaskCompletionSource<TurnResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+          _heldTurn = tcs;
+        }
+      }
       SetState(RuntimeConnectionState.Working);
-      _turnStarted.TrySetResult();
 
-      if (!holdTurnUntilCancelled)
+      if (tcs is null)
       {
         var done = NextPromptResult ?? new TurnResult("end_turn");
         SetState(RuntimeConnectionState.Ready);
@@ -406,16 +540,25 @@ public sealed class AgentThreadServiceThreadTests : IDisposable
         return done;
       }
 
-      _heldTurn = new TaskCompletionSource<TurnResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-      var result = await _heldTurn.Task.ConfigureAwait(false);
-      SetState(RuntimeConnectionState.Offline);
+      var result = await tcs.Task.ConfigureAwait(false);
+      lock (_sync)
+      {
+        if (ReferenceEquals(_heldTurn, tcs))
+        {
+          _heldTurn = null;
+        }
+      }
+      if (State != RuntimeConnectionState.Offline)
+      {
+        SetState(RuntimeConnectionState.Ready);
+      }
       OnTurnCompleted?.Invoke(result);
       return result;
     }
 
     public Task CancelTurnAsync(CancellationToken ct = default)
     {
-      _heldTurn?.TrySetResult(new TurnResult("cancelled"));
+      CompleteHeldTurn(new TurnResult("cancelled"));
       return Task.CompletedTask;
     }
 
@@ -430,7 +573,7 @@ public sealed class AgentThreadServiceThreadTests : IDisposable
     public Task StopAsync(CancellationToken ct = default)
     {
       StopCount++;
-      _heldTurn?.TrySetResult(new TurnResult("cancelled"));
+      CompleteHeldTurn(new TurnResult("cancelled"));
       SessionId = null;
       SetState(RuntimeConnectionState.Offline);
       return Task.CompletedTask;

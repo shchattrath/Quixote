@@ -1,6 +1,8 @@
 import type {
   ChatWindow,
   ChunkEvent,
+  ConnectionState,
+  MessageRemovedEvent,
   ModelChangedEvent,
   PermissionOption,
   PermissionRequest,
@@ -13,6 +15,69 @@ import type {
   WindowClosedEvent,
   WindowCreatedEvent,
 } from "./types";
+
+export interface OptimisticPrompt {
+  optimistic: SessionMessage;
+  text: string;
+  priorUserTextCount: number;
+}
+
+export function createEmptySession(threadId?: string | null): SessionSnapshot {
+  return {
+    state: "Offline",
+    reason: null,
+    providerId: null,
+    cwd: null,
+    sessionId: null,
+    messages: [],
+    pendingPermissions: [],
+    activeThreadId: threadId ?? null,
+    eventSeq: 0,
+  };
+}
+
+/** States where sending should start or resume the thread's runtime first. */
+export function needsStartForSend(state: ConnectionState): boolean {
+  return state === "Offline" || state === "Error" || state === "AuthRequired";
+}
+
+/** States where the thread has a live runtime session (running, idle-ready or in progress). */
+export function isRunningState(state: ConnectionState): boolean {
+  return (
+    state === "Starting" ||
+    state === "Ready" ||
+    state === "Working" ||
+    state === "WaitingPermission" ||
+    state === "Stalled"
+  );
+}
+
+export function canCancelState(state: ConnectionState): boolean {
+  return state === "Working" || state === "Stalled" || state === "WaitingPermission";
+}
+
+/** Runtime error-like states whose reason belongs in the error banner. */
+export function isErrorLikeState(state: ConnectionState): boolean {
+  return state === "Error" || state === "AuthRequired" || state === "Stalled";
+}
+
+export function withOptimisticPrompt(
+  snapshot: SessionSnapshot,
+  optimistic: OptimisticPrompt | null,
+): SessionSnapshot {
+  if (!optimistic) return snapshot;
+  if (snapshot.messages.some((message) => message.id === optimistic.optimistic.id)) {
+    return snapshot;
+  }
+  const serverCount = snapshot.messages.filter(
+    (message) => message.role === "user" && message.text === optimistic.text,
+  ).length;
+  if (serverCount > optimistic.priorUserTextCount) {
+    // The server transcript already contains this prompt (snapshot caught up to the send).
+    return snapshot;
+  }
+  return { ...snapshot, messages: [...snapshot.messages, optimistic.optimistic] };
+}
 
 export function applyStateEvent(current: SessionSnapshot, data: StateEvent): SessionSnapshot {
   return {
@@ -147,6 +212,17 @@ export function applyModelChanged(
   data: ModelChangedEvent,
 ): SessionSnapshot {
   return { ...current, currentModelId: data.modelId };
+}
+
+export function applyMessageRemoved(
+  current: SessionSnapshot,
+  data: MessageRemovedEvent,
+): SessionSnapshot {
+  if (!current.messages.some((message) => message.id === data.messageId)) return current;
+  return {
+    ...current,
+    messages: current.messages.filter((message) => message.id !== data.messageId),
+  };
 }
 
 export type ThreadRecencyBucket = "Today" | "Yesterday" | "Previous 7 days" | "Older";

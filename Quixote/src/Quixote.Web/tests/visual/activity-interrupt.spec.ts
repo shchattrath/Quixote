@@ -214,7 +214,8 @@ test("Composer stays enabled and interrupts via POST /api/session/prompt while W
   page,
 }) => {
   const sentPrompts: string[] = [];
-  let currentState: "Working" | "Stalled" | "Offline" = "Working";
+  const startPayloads: Array<{ providerId: string; cwd: string }> = [];
+  let currentState: "Working" | "Stalled" | "Offline" | "Ready" = "Working";
 
   await page.route("**/api/health", (route) =>
     route.fulfill({
@@ -247,6 +248,31 @@ test("Composer stays enabled and interrupts via POST /api/session/prompt while W
       }),
     }),
   );
+
+  await page.route("**/api/session/start", async (route) => {
+    const body = route.request().postDataJSON() as { providerId: string; cwd: string };
+    startPayloads.push(body);
+    currentState = "Ready";
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        state: "Ready",
+        reason: null,
+        providerId: body.providerId,
+        cwd: body.cwd,
+        sessionId: "sess-interrupt",
+        messages: [
+          {
+            id: "u1",
+            role: "user",
+            text: "First long task",
+            timestamp: "2026-12-25T11:47:00.000Z",
+          },
+        ],
+        pendingPermissions: [],
+      }),
+    });
+  });
 
   await page.route("**/api/session/prompt", async (route) => {
     const body = route.request().postDataJSON() as { text: string };
@@ -298,13 +324,25 @@ test("Composer stays enabled and interrupts via POST /api/session/prompt while W
     "Interrupt while stalled",
   ]);
 
-  // Disabled when Offline and morphed back to Send arrow
+  // Offline cold thread: composer stays enabled, no session controls, send auto-starts then prompts
   currentState = "Offline";
   await page.reload();
-  await expect(input).toBeDisabled();
+  await expect(input).toBeEnabled();
+  await expect(page.getByTestId("session-start")).toHaveCount(0);
+  await expect(page.getByTestId("session-stop")).toHaveCount(0);
+  await expect(page.getByTestId("connection-status")).toHaveCount(0);
   await expect(sendBtn).toHaveAttribute("data-mode", "send");
   await expect(sendBtn).toHaveAttribute("aria-label", "Send");
   await expect(sendBtn).toBeDisabled();
+  await input.fill("Start from offline");
+  await expect(sendBtn).toBeEnabled();
+  await input.press("Enter");
+  await expect.poll(() => startPayloads).toEqual([{ providerId: "copilot", cwd: "." }]);
+  await expect.poll(() => sentPrompts).toEqual([
+    "Interrupt while working",
+    "Interrupt while stalled",
+    "Start from offline",
+  ]);
 });
 
 test("restore a pending permission and interrupt without losing the replacement turn", async ({ page }) => {
@@ -406,7 +444,8 @@ test("restore a pending permission and interrupt without losing the replacement 
   await emit("turn_completed", { stopReason: "end_turn" });
   await replacement.fulfill({ json: { stopReason: "end_turn" } });
   await expect(page.getByTestId("message:assistant:a2")).toContainText(answer.text);
-  await expect(status).toHaveAttribute("data-state", "Ready");
+  await expect(status).toHaveCount(0);
+  await expect(page.getByTestId("chat-send")).toHaveAttribute("data-mode", "send");
   await expect(page.getByRole("article")).toHaveCount(4);
   await expect(page.getByRole("article")).toContainText([first.text, draft.text, second.text, answer.text]);
   if (PROOF_DIR) await page.screenshot({ path: path.join(PROOF_DIR, "interrupt-3-reply.png") });

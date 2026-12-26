@@ -44,7 +44,9 @@ test("starts a session, sends a prompt, and allows cancel while prompt is in fli
     });
   });
 
+  const startPayloads: Array<{ providerId: string; cwd: string }> = [];
   await page.route("**/api/session/start", async (route) => {
+    startPayloads.push(route.request().postDataJSON() as { providerId: string; cwd: string });
     started = true;
     await route.fulfill({
       status: 200,
@@ -90,23 +92,29 @@ test("starts a session, sends a prompt, and allows cancel while prompt is in fli
   });
 
   await page.goto("/");
-  await expect(page.getByTestId("connection-status")).toHaveAttribute("data-state", "Offline");
+  await expect(page.getByTestId("connection-status")).toHaveCount(0);
+  await expect(page.getByTestId("session-start")).toHaveCount(0);
+  await expect(page.getByTestId("session-stop")).toHaveCount(0);
+  await expect(page.getByTestId("cold-thread-bar")).toHaveCount(0);
+  await expect(page.getByTestId("chat-input")).toBeEnabled();
+  await expect(page.getByTestId("chat-input")).toHaveAttribute("placeholder", "Ask anything…");
 
-  await page.getByTestId("session-start").click();
-  await expect(page.getByTestId("connection-status")).toHaveAttribute("data-state", "Ready");
+  const sendBoxIdle = await page.getByTestId("chat-send").boundingBox();
+  expect(sendBoxIdle).toMatchObject({ width: 34, height: 34 });
+
+  // Sending from an offline conversation starts the session first, then submits the prompt.
+  await page.getByTestId("chat-input").fill("Run tests");
+  await page.getByTestId("chat-send").click();
+  await expect.poll(() => startPayloads).toEqual([{ providerId: "copilot", cwd: "." }]);
+  await expect.poll(() => promptBody?.text).toBe("Run tests");
+
   const activityStack = page.getByTestId("activity-stack:m1");
   await expect(activityStack).toBeVisible();
   await activityStack.locator("button.activity-stack-toggle").click();
   await expect(page.getByTestId("message:thought:m1")).toBeVisible();
   await expect(page.getByTestId("message:tool:t1")).toContainText("git status");
   await expect(page.getByTestId("message:assistant:m3")).toContainText("Everything is clean.");
-
-  const sendBoxIdle = await page.getByTestId("chat-send").boundingBox();
-  expect(sendBoxIdle).toMatchObject({ width: 34, height: 34 });
-
-  await page.getByTestId("chat-input").fill("Run tests");
-  await page.getByTestId("chat-send").click();
-  await expect.poll(() => promptBody?.text).toBe("Run tests");
+  await expect(page.getByTestId("message-list").getByText("Run tests", { exact: true })).toBeVisible();
 
   // Icon-only Stop button must stay enabled while api.prompt() is still in flight (no busy deadlock).
   await expect(page.getByTestId("chat-send")).toHaveAttribute("data-mode", "stop");
@@ -114,7 +122,6 @@ test("starts a session, sends a prompt, and allows cancel while prompt is in fli
   const sendBoxStop = await page.getByTestId("chat-send").boundingBox();
   expect(sendBoxStop).toMatchObject({ width: 34, height: 34 });
   await expect(page.getByTestId("chat-send")).toBeEnabled();
-  await expect(page.getByTestId("session-stop")).toBeEnabled();
   await page.getByTestId("chat-send").click();
   await expect.poll(() => cancelled).toBe(true);
   resolvePrompt();
@@ -197,11 +204,12 @@ test("resolves permissions, allows cancel in WaitingPermission, and restores dra
 
   // Reload in Ready state and verify prompt failure restores draft and reverts state.
   await page.reload();
-  await expect(page.getByTestId("connection-status")).toHaveAttribute("data-state", "Ready");
+  await expect(page.getByTestId("connection-status")).toHaveCount(0);
   await page.getByTestId("chat-input").fill("Keep my draft");
   await page.getByTestId("chat-send").click();
 
   await expect(page.getByTestId("status-banner")).toContainText("Provider disconnected");
-  await expect(page.getByTestId("connection-status")).toHaveAttribute("data-state", "Ready");
+  await expect(page.getByTestId("connection-status")).toHaveCount(0);
   await expect(page.getByTestId("chat-input")).toHaveValue("Keep my draft");
+  await expect(page.getByTestId("chat-send")).toHaveAttribute("data-mode", "send");
 });
