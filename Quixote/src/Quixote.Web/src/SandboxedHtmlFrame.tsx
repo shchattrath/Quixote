@@ -11,11 +11,13 @@ export interface SandboxedHtmlFrameProps {
 
 function withThemeBase(html: string, theme: "light" | "dark"): string {
   const isDark = theme === "dark";
+  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none';">`;
   const styleTag = `<style data-qx-theme>html,body{color-scheme:${theme};background:${isDark ? "#1c1714" : "#f3efe6"};color:${isDark ? "#eee6dc" : "#2d2a25"};}</style>`;
-  if (/<head[^>]*>/i.test(html)) {
-    return html.replace(/<head[^>]*>/i, (m) => `${m}\n${styleTag}`);
+  const headInject = `${cspMeta}\n${styleTag}`;
+  if (/<head\b[^>]*>/i.test(html)) {
+    return html.replace(/<head\b[^>]*>/i, (m) => `${m}\n${headInject}`);
   }
-  return `${styleTag}\n${html}`;
+  return `${headInject}\n${html}`;
 }
 
 export function SandboxedHtmlFrame({

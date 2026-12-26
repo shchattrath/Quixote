@@ -809,6 +809,7 @@ export default function App() {
           (!workspace.splitView && activeWorkspaceWindow.kind !== "chat")) && (
           <div className="workspace-subwindow-pane">
             <SubwindowRunner
+              key={(workspace.splitView && splitSubwindow ? splitSubwindow : activeWorkspaceWindow).id}
               window={workspace.splitView && splitSubwindow ? splitSubwindow : activeWorkspaceWindow}
               theme={theme}
               onClose={handleCloseWorkspaceWindow}
