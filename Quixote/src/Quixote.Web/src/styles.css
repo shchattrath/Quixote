@@ -754,11 +754,6 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
   color: var(--muted);
 }
 
-.composer-input:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
 .composer-bar {
   display: flex;
   align-items: center;

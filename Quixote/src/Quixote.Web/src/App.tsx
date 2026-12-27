@@ -321,6 +321,7 @@ export default function App() {
     session.state === "Stalled" ||
     session.state === "WaitingPermission" ||
     ((session.state === "Offline" || session.state === "Error") && hasProvider);
+  const canSend = canCompose && !sseDisconnected;
 
   // A send from Offline or Error creates a session, and state events do not carry its id.
   const startingRef = useRef(false);
@@ -403,9 +404,9 @@ export default function App() {
       setDraft("");
       return;
     }
-    if (busy) return;
+    if (busy || !canSend) return;
     setDraft("");
-    sendPrompt(text, () => setDraft((current) => current || text));
+    sendPrompt(text, () => setDraft((current) => (current ? `${text}\n${current}` : text)));
   };
 
   const handleCancel = () =>
@@ -471,10 +472,8 @@ export default function App() {
     if (!closed) return;
     if (workspace.windows.length > 1) {
       document.querySelector<HTMLElement>(".workspace-tab.is-active button")?.focus();
-    } else if (inputRef.current && !inputRef.current.disabled) {
-      inputRef.current.focus();
     } else {
-      listRef.current?.focus();
+      inputRef.current?.focus();
     }
   }, [workspace.windows.length]);
 
@@ -661,7 +660,6 @@ export default function App() {
               className="chat-thread"
               data-testid="message-list"
               ref={listRef}
-              tabIndex={-1}
               onScroll={handleThreadScroll}
             >
         {session.messages.length === 0 && !showStandaloneThinking && (
@@ -799,12 +797,7 @@ export default function App() {
             aria-label="Prompt"
             rows={1}
             value={draft}
-            disabled={!canCompose}
-            placeholder={
-              canCompose
-                ? "Ask anything…"
-                : `Session is ${STATE_LABELS[session.state].toLowerCase()}…`
-            }
+            placeholder={canSend ? "Ask anything…" : "Draft now, send once connected"}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -824,7 +817,7 @@ export default function App() {
                 disabled={
                   canCancel && !draft.trim()
                     ? busy
-                    : !canCompose || !draft.trim() || (busy && !willQueue)
+                    : !draft.trim() || (willQueue ? !canCompose : busy || !canSend)
                 }
                 onSend={handleSend}
                 onStop={handleCancel}
