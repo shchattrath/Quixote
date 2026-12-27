@@ -1,6 +1,8 @@
+import { keepStreamOpen } from "./open-stream";
 import { expect, test } from "@playwright/test";
 
 test("starts a session, sends a prompt, and allows cancel while prompt is in flight", async ({ page }) => {
+  await keepStreamOpen(page);
   let started = false;
 
   await page.route("**/api/events", async (route) => {
@@ -121,6 +123,7 @@ test("starts a session, sends a prompt, and allows cancel while prompt is in fli
 });
 
 test("resolves permissions, allows cancel in WaitingPermission, and restores draft on prompt error", async ({ page }) => {
+  await keepStreamOpen(page);
   let state = "WaitingPermission";
 
   await page.route("**/api/events", async (route) => {

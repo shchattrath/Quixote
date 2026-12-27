@@ -73,11 +73,11 @@ test("tabs appear with another window and plain chat returns after the last one 
   await expect(page.getByTestId("chat-input")).toBeFocused();
 });
 
-test("focus is not lost when the composer is unavailable after the last tab closes", async ({ page }) => {
+test("focus is not lost when the session cannot send yet after the last tab closes", async ({ page }) => {
   const openWindow = await openChat(page, "Starting");
   await openWindow("a");
   await page.getByRole("button", { name: "Close Report a" }).first().click();
-  await expect(page.getByTestId("message-list")).toBeFocused();
+  await expect(page.getByTestId("chat-input")).toBeFocused();
 });
 
 test("the provider picker keeps the picked provider while a send starts the session", async ({ page }) => {

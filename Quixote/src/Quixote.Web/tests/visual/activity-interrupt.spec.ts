@@ -1,3 +1,4 @@
+import { keepStreamOpen } from "./open-stream";
 import path from "node:path";
 import { expect, test, type Route } from "@playwright/test";
 
@@ -213,6 +214,7 @@ test("Activity Stack collapses/expands and shows live Thinking timer while Worki
 test("Composer stays enabled and queues follow-ups while Working or Stalled", async ({
   page,
 }) => {
+  await keepStreamOpen(page);
   const sentPrompts: string[] = [];
   let currentState: "Working" | "Stalled" | "Offline" = "Working";
 

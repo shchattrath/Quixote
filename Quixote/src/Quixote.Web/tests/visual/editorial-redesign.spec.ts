@@ -1,3 +1,4 @@
+import { keepStreamOpen } from "./open-stream";
 import { expect, test } from "@playwright/test";
 
 const BASE_MESSAGES = [
@@ -10,6 +11,7 @@ const BASE_MESSAGES = [
 ];
 
 async function mountSession(page: import("@playwright/test").Page) {
+  await keepStreamOpen(page);
   await page.route("**/api/health", (route) =>
     route.fulfill({
       status: 200,
