@@ -1,0 +1,28 @@
+<input id="message" aria-label="Message" placeholder="Type a message">
+<button id="send">Send</button>
+<span id="status" role="status"></span>
+<script>
+const message = document.getElementById('message');
+const send = document.getElementById('send');
+const feedback = document.getElementById('status');
+send.onclick = async () => {
+  const text = message.value.trim();
+  if (!text) { feedback.textContent = 'Enter a message'; return; }
+  send.disabled = message.disabled = true;
+  feedback.textContent = 'Sending…';
+  try {
+    await quixote.send({action: 'chat', input: {text}});
+    message.value = '';
+    feedback.textContent = 'Sent';
+  } catch {
+    feedback.textContent = 'Send failed. Try again.';
+  } finally {
+    send.disabled = message.disabled = false;
+    message.focus();
+  }
+};
+message.oninput = () => { feedback.textContent = ''; };
+message.onkeydown = e => {
+  if (e.key === 'Enter' && !e.isComposing) send.click();
+};
+</script>

@@ -8,6 +8,8 @@ Whenever you make a change, it should follow this 3 stage protocol:
 - ** Reviewing ** : Was the approach the right one? are there better, more straightforward, or more thoughtout alternatives?
 - ** Proving ** : How should this change be presented to reviewers? Can it be merged in without human sign off?
 
+For changes to user or agent behavior, follow [Agent simulation](Quixote/docs/testing/agent-simulation.md) before opening a PR.
+
 ## Pull Requests
 
 - Every change goes through a Pull Request from a feature branch. Never push directly to `main`, and never merge a PR without explicit user approval.

@@ -298,10 +298,10 @@ test("Composer stays enabled and interrupts via POST /api/session/prompt while W
     "Interrupt while stalled",
   ]);
 
-  // Disabled when Offline and morphed back to Send arrow
+  // Configured providers allow offline drafting. An empty draft cannot send.
   currentState = "Offline";
   await page.reload();
-  await expect(input).toBeDisabled();
+  await expect(input).toBeEnabled();
   await expect(sendBtn).toHaveAttribute("data-mode", "send");
   await expect(sendBtn).toHaveAttribute("aria-label", "Send");
   await expect(sendBtn).toBeDisabled();
@@ -369,7 +369,7 @@ test("restore a pending permission and interrupt without losing the replacement 
   await page.getByTestId("chat-input").fill(second.text);
   await page.getByTestId("chat-send").click();
   const replacement = await prompt.promise;
-  expect(replacement.request().postDataJSON()).toEqual({ text: second.text });
+  expect(replacement.request().postDataJSON()).toEqual({ text: second.text, cwd: "." });
 
   // Release the cancelled edit’s snapshot only after the read permission appears.
   const stale = Promise.withResolvers<Route>();
