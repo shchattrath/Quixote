@@ -226,6 +226,33 @@ public sealed class QuixoteHostSession : IAsyncDisposable
           : string.IsNullOrWhiteSpace(body.Text)
             ? throw new ArgumentException("Prompt text or blocks is required.")
             : [new PromptBlock("text", body.Text)];
+
+        var currentState = _thread.GetSnapshot().State;
+        if (currentState is RuntimeConnectionState.Offline or RuntimeConnectionState.Error)
+        {
+          var providerId = !string.IsNullOrWhiteSpace(body.ProviderId)
+            ? body.ProviderId
+            : ProviderCatalog.BuiltIn.Values.FirstOrDefault()?.Id
+              ?? throw new InvalidOperationException("No provider is configured to auto-start the session.");
+          var cwd = string.IsNullOrWhiteSpace(body.Cwd) ? Directory.GetCurrentDirectory() : body.Cwd;
+          var env = new Dictionary<string, string>(StringComparer.Ordinal)
+          {
+            ["QUIXOTE_HOST_URL"] = WebUiUrl,
+            ["QUIXOTE_SESSION_TOKEN"] = SessionToken
+          };
+          await _thread.StartAsync(
+            cwd,
+            mcpServers: null,
+            new RuntimeStartOptions(
+              providerId,
+              body.Model,
+              body.ReasoningEffort,
+              body.AllowAllActions,
+              Environment: env,
+              PrependPathDirectory: _scriptsDirectory),
+            _stop.Token).ConfigureAwait(false);
+        }
+
         var result = await _thread.SendPromptAsync(blocks, _stop.Token).ConfigureAwait(false);
         await WriteJsonAsync(res, 200, result).ConfigureAwait(false);
         return;
@@ -1023,7 +1050,12 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
   private sealed record PromptRequest(
     string? Text = null,
-    IReadOnlyList<PromptBlock>? Blocks = null);
+    IReadOnlyList<PromptBlock>? Blocks = null,
+    string? ProviderId = null,
+    string? Cwd = null,
+    string? Model = null,
+    string? ReasoningEffort = null,
+    bool AllowAllActions = false);
 
   private sealed record ConfigOptionRequest(string Key, string Value);
   private sealed record SetModelRequest(string ModelId);
