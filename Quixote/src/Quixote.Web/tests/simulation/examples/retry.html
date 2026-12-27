@@ -1,0 +1,23 @@
+<input id="draft" aria-label="Message">
+<button id="send">Send</button>
+<span id="status" role="status"></span>
+<script>
+const draft = document.querySelector('#draft');
+const send = document.querySelector('#send');
+const message = document.querySelector('#status');
+send.onclick = async () => {
+  const text = draft.value;
+  if (!text.trim()) return;
+  send.disabled = draft.disabled = true;
+  message.textContent = '';
+  try {
+    await quixote.send({action:'chat', input:{text}});
+    draft.value = '';
+    message.textContent = 'Sent';
+  } catch { message.textContent = 'Retry'; }
+  finally {
+    send.disabled = draft.disabled = false;
+    draft.focus();
+  }
+};
+</script>

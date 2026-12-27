@@ -1,0 +1,9 @@
+<div id="root"></div>
+<script type="module">
+  import React from "react";
+  import { createRoot } from "react-dom/client";
+  import { SandboxedHtmlFrame } from "/src/SandboxedHtmlFrame";
+  createRoot(document.getElementById("root")).render(React.createElement(SandboxedHtmlFrame, {
+    title: "Chat", html: "", src: "/test-frame", windowId: "chat-test", frameToken: "test-token"
+  }));
+</script>

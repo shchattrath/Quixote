@@ -1,0 +1,22 @@
+<textarea id="chat" aria-label="Message"></textarea>
+<div id="status" role="status"></div>
+<script>
+const chat = document.getElementById('chat');
+const status = document.getElementById('status');
+chat.oninput = () => status.textContent = '';
+chat.onkeydown = async e => {
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+  e.preventDefault();
+  const text = chat.value;
+  if (chat.readOnly || !text.trim()) return;
+  chat.readOnly = true;
+  status.textContent = 'Sending…';
+  try {
+    await quixote.send({action: 'chat', input: {text}});
+    chat.value = '';
+    status.textContent = 'Sent';
+  } catch {
+    status.textContent = 'Send failed. Press Enter to retry.';
+  } finally { chat.readOnly = false; }
+};
+</script>
