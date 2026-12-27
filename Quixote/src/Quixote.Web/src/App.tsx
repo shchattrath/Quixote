@@ -305,11 +305,13 @@ export default function App() {
       setSession(next);
     });
 
+  const hasProvider = Boolean(providerId || providers[0]?.id);
   const canCompose =
     session.state === "Ready" ||
     session.state === "Working" ||
     session.state === "Stalled" ||
-    session.state === "WaitingPermission";
+    session.state === "WaitingPermission" ||
+    ((session.state === "Offline" || session.state === "Error") && hasProvider);
 
   const handleSend = () => {
     const text = draft.trim();
@@ -331,7 +333,10 @@ export default function App() {
     }));
 
     void api
-      .prompt(text)
+      .prompt(text, {
+        providerId: providerId || providers[0]?.id || undefined,
+        cwd: cwd.trim() || ".",
+      })
       .then((result) => {
         if (result.error) {
           setError(result.error);
@@ -660,7 +665,7 @@ export default function App() {
           <div className="empty">
             {session.state === "Ready"
               ? "Session ready. Send a prompt below."
-              : "Start a provider session above to begin."}
+              : "Send a prompt below to begin."}
           </div>
         )}
 
