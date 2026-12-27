@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, ArrowUp, MessageSquare, Play, RotateCw, Square } from "lucide-react";
 import { ActivityStack, ThinkingIndicator } from "./ActivityStack";
 import { api } from "./api";
+import { FollowUpQueue } from "./FollowUpQueue";
+import { useFollowUpQueue } from "./useFollowUpQueue";
 import { ChatWindowCard } from "./ChatWindowCard";
 import { MarkdownContent } from "./MarkdownContent";
 import { SettingsMenu } from "./SettingsMenu";
@@ -98,6 +100,7 @@ export default function App() {
   const hadDisconnectRef = useRef(false);
   const sessionEpochRef = useRef(0);
   const openingStateEpoch = useRef(0);
+  const turnCompletedRef = useRef<(stopReason?: string, error?: string | null) => void>(() => {});
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -207,6 +210,7 @@ export default function App() {
       },
       onTurnCompleted: (data) => {
         if (data.error) setError(data.error);
+        turnCompletedRef.current(data.stopReason, data.error);
         void refreshSession("turn").catch(() => {});
       },
       onWindowCreated: (win) => {
@@ -292,6 +296,7 @@ export default function App() {
 
   const handleStart = () =>
     void runAction(async () => {
+      queue.pause("session restarted");
       const next = await api.start({
         providerId: providerId || providers[0]?.id || "",
         cwd: cwd.trim() || ".",
@@ -301,6 +306,7 @@ export default function App() {
 
   const handleStop = () =>
     void runAction(async () => {
+      queue.pause("session stopped");
       const next = await api.stop();
       setSession(next);
     });
@@ -313,13 +319,10 @@ export default function App() {
     session.state === "WaitingPermission" ||
     ((session.state === "Offline" || session.state === "Error") && hasProvider);
 
-  const handleSend = () => {
-    const text = draft.trim();
-    if (!text || busy || !canCompose) return;
+  const sendPrompt = (text: string, onFail: () => void) => {
     sessionEpochRef.current += 1;
     openingStateEpoch.current = 0;
     const optimisticId = `user-${Date.now()}`;
-    setDraft("");
     setError("");
     setSession((current) => ({
       ...current,
@@ -332,39 +335,54 @@ export default function App() {
       ],
     }));
 
+    const fail = (message: string) => {
+      setError(message);
+      onFail();
+      void refreshSession("turn").catch(() => {
+        setSession((current) => ({
+          ...current,
+          state: current.state === "Working" ? "Ready" : current.state,
+          messages: current.messages.filter((item) => item.id !== optimisticId),
+        }));
+      });
+    };
     void api
       .prompt(text, {
         providerId: providerId || providers[0]?.id || undefined,
         cwd: cwd.trim() || ".",
       })
       .then((result) => {
-        if (result.error) {
-          setError(result.error);
-          setDraft((current) => current || text);
-          void api.session().then(setSession).catch(() => {
-            setSession((current) => ({
-              ...current,
-              state: "Ready",
-              messages: current.messages.filter((item) => item.id !== optimisticId),
-            }));
-          });
-        }
+        if (result.error) fail(result.error);
       })
-      .catch((cause) => {
-        setError(cause instanceof Error ? cause.message : String(cause));
-        setDraft((current) => current || text);
-        void api.session().then(setSession).catch(() => {
-          setSession((current) => ({
-            ...current,
-            state: current.state === "Working" ? "Ready" : current.state,
-            messages: current.messages.filter((item) => item.id !== optimisticId),
-          }));
-        });
-      });
+      .catch((cause) => fail(cause instanceof Error ? cause.message : String(cause)));
+  };
+
+  const readSession = useCallback(() => refreshSession("turn"), [refreshSession]);
+  const queue = useFollowUpQueue({ session, disconnected: sseDisconnected, readSession, send: sendPrompt });
+  turnCompletedRef.current = queue.turnCompleted;
+
+  const turnActive =
+    session.state === "Working" ||
+    session.state === "Stalled" ||
+    session.state === "WaitingPermission";
+  const willQueue = turnActive || queue.hasPending;
+
+  const handleSend = () => {
+    const text = draft.trim();
+    if (!text || !canCompose) return;
+    if (willQueue) {
+      queue.add(text);
+      setDraft("");
+      return;
+    }
+    if (busy) return;
+    setDraft("");
+    sendPrompt(text, () => setDraft((current) => current || text));
   };
 
   const handleCancel = () =>
     void runAction(async () => {
+      queue.pause("turn cancelled");
       await api.cancel();
       setSession((current) => ({ ...current, pendingPermissions: [] }));
     });
@@ -397,10 +415,7 @@ export default function App() {
     session.state === "WaitingPermission" ||
     session.state === "Starting" ||
     session.state === "Stalled";
-  const canCancel =
-    session.state === "Working" ||
-    session.state === "Stalled" ||
-    session.state === "WaitingPermission";
+  const canCancel = turnActive;
 
   const bannerText =
     error ||
@@ -764,6 +779,30 @@ export default function App() {
       </main>
 
       <footer className="composer" data-testid="chat-composer">
+        <FollowUpQueue
+          items={queue.items}
+          paused={queue.paused}
+          sessionId={session.sessionId}
+          state={session.state}
+          canEdit={canCompose && !draft.trim()}
+          onSend={(id) => {
+            queue.sendNow(id);
+            inputRef.current?.focus();
+          }}
+          onRemove={(id) => {
+            queue.remove(id);
+            inputRef.current?.focus();
+          }}
+          onEdit={(item) => {
+            queue.remove(item.id);
+            setDraft(item.text);
+            inputRef.current?.focus();
+          }}
+          onResume={() => {
+            queue.resume();
+            inputRef.current?.focus();
+          }}
+        />
         <div className="composer-card">
           <textarea
             ref={inputRef}
@@ -780,19 +819,25 @@ export default function App() {
             }
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey) {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 handleSend();
               }
             }}
           />
           <div className="composer-bar">
-            <span className="composer-hint">Enter to send · Shift+Enter for newline</span>
+            <span className="composer-hint">
+              {willQueue ? "Enter to queue" : "Enter to send"} · Shift+Enter for newline
+            </span>
             <div className="composer-actions">
               <ComposerSendButton
                 mode={canCancel && !draft.trim() ? "stop" : "send"}
-                canCancel={canCancel}
-                disabled={busy || (!canCancel && (!canCompose || !draft.trim()))}
+                sendLabel={queue.paused ? "Add to queue" : willQueue ? "Queue follow-up" : "Send"}
+                disabled={
+                  canCancel && !draft.trim()
+                    ? busy
+                    : !canCompose || !draft.trim() || (busy && !willQueue)
+                }
                 onSend={handleSend}
                 onStop={handleCancel}
               />
@@ -843,20 +888,20 @@ type ComposerSendMode = "send" | "stop";
 
 function ComposerSendButton({
   mode,
-  canCancel,
+  sendLabel,
   disabled,
   onSend,
   onStop,
 }: {
   mode: ComposerSendMode;
-  canCancel: boolean;
+  sendLabel: string;
   disabled: boolean;
   onSend: () => void;
   onStop: () => void;
 }) {
   const isStop = mode === "stop";
-  const label = isStop ? "Cancel turn" : canCancel ? "Cancel and send" : "Send";
-  const title = isStop ? "Cancel current turn" : canCancel ? "Cancel current turn and send" : "Send message";
+  const label = isStop ? "Cancel turn" : sendLabel;
+  const title = isStop ? "Cancel current turn" : sendLabel;
 
   return (
     <button
