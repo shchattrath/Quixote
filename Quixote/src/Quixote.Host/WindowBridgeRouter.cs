@@ -311,13 +311,8 @@ internal sealed class WindowBridgeRouter : IDisposable
     return commitResult;
   }
 
-  public void CheckSendAllowed(string windowId, bool turnInFlight)
+  public bool CheckSendAllowed(string windowId, bool turnInFlight)
   {
-    if (turnInFlight)
-    {
-      throw new WindowBridgeException("FORBIDDEN", "A turn is already in progress on this thread.", 409);
-    }
-
     lock (_gate)
     {
       ThrowIfDisposed();
@@ -329,6 +324,8 @@ internal sealed class WindowBridgeRouter : IDisposable
       }
       entry.LastSendAt = now;
     }
+
+    return turnInFlight;
   }
 
   public void OnWindowClosed(string windowId)

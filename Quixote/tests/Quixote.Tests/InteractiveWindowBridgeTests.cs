@@ -241,12 +241,9 @@ public sealed class InteractiveWindowBridgeTests
     Assert.Equal(HttpStatusCode.BadRequest, badTypeRes.StatusCode);
     Assert.Contains("INVALID_ARGS", await badTypeRes.Content.ReadAsStringAsync());
 
-    // Router turn-in-flight (409) and cooldown (429) guards
+    // Router queues when a turn is in flight and enforces cooldown (429)
     using var router = new WindowBridgeRouter();
-    var inFlight = Assert.Throws<WindowBridgeException>(() => router.CheckSendAllowed("win_send", turnInFlight: true));
-    Assert.Equal(409, inFlight.HttpStatus);
-
-    router.CheckSendAllowed("win_send", turnInFlight: false);
+    Assert.True(router.CheckSendAllowed("win_send", turnInFlight: true));
     var rateLimited = Assert.Throws<WindowBridgeException>(() => router.CheckSendAllowed("win_send", turnInFlight: false));
     Assert.Equal(429, rateLimited.HttpStatus);
   }

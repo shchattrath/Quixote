@@ -779,7 +779,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         {
           throw new WindowBridgeException("INVALID_ARGS", "Field 'action' (non-empty string) is required.", 400);
         }
-        _thread.CheckWindowSendAllowed(id);
+        var queued = _thread.CheckWindowSendAllowed(id);
 
         var snap = _thread.GetWindowState(id);
         var inputJson = body.TryGetPropertyValue("input", out var inputNode) && inputNode is not null
@@ -807,7 +807,8 @@ public sealed class QuixoteHostSession : IAsyncDisposable
           ok = true,
           windowId = id,
           action,
-          revision = snap.Revision
+          revision = snap.Revision,
+          queued
         }).ConfigureAwait(false);
         return true;
       }
