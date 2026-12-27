@@ -20,6 +20,10 @@ if (!gotSingleInstanceLock) {
   process.exit(0);
 }
 
+// Automated smoke runs keep the window off the user's screen.
+const hidden = process.env.QUIXOTE_SMOKE_HIDDEN === "1";
+if (hidden) app.dock?.hide();
+
 let mainWindow = null;
 let supervisor = null;
 let allowedOrigin = null;
@@ -147,6 +151,7 @@ function createMainWindow() {
   const win = new BrowserWindow({
     width: 1280,
     height: 840,
+    show: !hidden,
     minWidth: 680,
     minHeight: 520,
     title: "Quixote",
@@ -158,6 +163,7 @@ function createMainWindow() {
       webSecurity: true,
       allowRunningInsecureContent: false,
       devTools: !app.isPackaged,
+      backgroundThrottling: !hidden,
     },
   });
 
@@ -198,7 +204,7 @@ function createMainWindow() {
 }
 
 app.on("second-instance", () => {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (hidden || !mainWindow || mainWindow.isDestroyed()) return;
   if (mainWindow.isMinimized()) {
     mainWindow.restore();
   }

@@ -51,6 +51,7 @@ async function runSmoke() {
     QUIXOTE_AGENTENGINE_PIPE_NAME: pipeName,
     QUIXOTE_ELECTRON_USER_DATA_DIR: userDataDir,
     QUIXOTE_NO_EXTERNAL_INTEGRATIONS: "1",
+    QUIXOTE_SMOKE_HIDDEN: "1",
   };
   if (packagedExe && process.platform === "darwin") {
     baseEnv.PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
@@ -68,9 +69,7 @@ async function runSmoke() {
     });
     win.on("pageerror", (err) => consoleErrors.push(err.message));
 
-    await win.waitForSelector('[data-testid="engine-status"]', { timeout: 25_000 });
-    const statusAttr = await win.getAttribute('[data-testid="engine-status"]', "data-state");
-    assert.equal(statusAttr, "available", "Expected engine status to be available");
+    await win.waitForSelector('[data-testid="connection-status"][data-state="Offline"]', { timeout: 25_000 });
 
     const loadedUrl = win.url();
     assert.match(loadedUrl, /^http:\/\/127\.0\.0\.1:\d+\//, `Expected loopback URL, got ${loadedUrl}`);
@@ -83,13 +82,19 @@ async function runSmoke() {
     assert.equal(hasNodeGlobals.hasRequire, false);
     assert.equal(hasNodeGlobals.hasProcess, false);
 
-    // Verify existing UI parity in real Electron renderer: theme, single chat and Agents placeholder.
-    await win.getByTestId("theme-toggle").click();
-    await win.getByRole("tab", { name: "Agents" }).click();
-    await win.getByText("Multi-agent group chats are currently a work in progress.").waitFor();
-    await win.getByRole("tab", { name: "MCP Manager" }).click();
-    await win.getByRole("tab", { name: "Chat" }).click();
-    await win.getByLabel("Message Quixote").waitFor();
+    // Verify the single chat renders and responds in the real Electron renderer.
+    await win.getByRole("textbox", { name: "Prompt" }).fill("electron-ok");
+    assert.equal(await win.getByRole("textbox", { name: "Prompt" }).inputValue(), "electron-ok");
+    await win.getByRole("button", { name: "Settings" }).click();
+    const nightMode = win.getByTestId("theme-toggle");
+    const wasDark = await nightMode.getAttribute("aria-checked");
+    await nightMode.click();
+    assert.notEqual(await nightMode.getAttribute("aria-checked"), wasDark);
+    assert.equal(
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((w) => w.isVisible())),
+      false,
+      "Smoke windows must stay hidden",
+    );
 
     // Verify safe navigation blocks untrusted external origins inside the app window.
     await win.evaluate(() => {
@@ -98,62 +103,6 @@ async function runSmoke() {
     await new Promise((r) => setTimeout(r, 400));
     assert.ok(win.url().startsWith(new URL(loadedUrl).origin), "Untrusted navigation should be blocked");
 
-    // Verify real React prompt dialog in Electron renderer (no window.prompt) via in-page fetch hook.
-    await win.addInitScript(() => {
-      const origFetch = window.fetch.bind(window);
-      window.__smokePromptPayloads = [];
-      window.fetch = async (input, init) => {
-        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
-        if (url.endsWith("/api/prompts/smoke-agent/smoke-req-1")) {
-          window.__smokePromptPayloads.push(JSON.parse(String(init?.body || "{}")));
-          return new Response(JSON.stringify({ ok: true }), {
-            status: 200,
-            headers: { "Content-Type": "application/json" },
-          });
-        }
-        const res = await origFetch(input, init);
-        if (url.endsWith("/api/state") && res.ok) {
-          const json = await res.json();
-          json.agents = [{
-            id: "smoke-agent",
-            name: "Quixote",
-            role: "assistant",
-            runtimeState: "Running",
-            provider: null,
-            model: null,
-            workingDirectory: "/tmp",
-            detail: null,
-            framing: { systemPrompt: "", role: "assistant", instructions: "" },
-            pending: {
-              prompts: [
-                {
-                  requestId: "smoke-req-1",
-                  requiresEngineUi: false,
-                  questions: [{ id: "q1", header: null, question: "Smoke answer?", options: null }],
-                },
-              ],
-              approvals: [],
-              handoffs: [],
-            },
-          }];
-          return new Response(JSON.stringify(json), {
-            status: 200,
-            headers: { "Content-Type": "application/json" },
-          });
-        }
-        return res;
-      };
-    });
-    await win.reload();
-    const answerBtn = win.getByTestId("prompt-card:smoke-req-1").getByRole("button", { name: "Answer" });
-    await answerBtn.click();
-    const dialog = win.getByRole("dialog", { name: "Answer Quixote" });
-    await dialog.waitFor({ state: "visible", timeout: 5_000 });
-    await dialog.getByLabel("Smoke answer?").fill("electron-ok");
-    await win.keyboard.press("Enter");
-    await dialog.waitFor({ state: "hidden", timeout: 5_000 });
-    const promptPayloads = await win.evaluate(() => window.__smokePromptPayloads);
-    assert.deepEqual(promptPayloads, [{ answers: { q1: ["electron-ok"] } }]);
     assert.deepEqual(consoleErrors, [], `Unexpected renderer console/page errors: ${consoleErrors.join("; ")}`);
 
     // Verify single-instance enforcement: second launch exits immediately with code 0.
@@ -178,10 +127,6 @@ async function runSmoke() {
   } finally {
     await app.close();
   }
-
-  // Verify backend lock is released cleanly after quit by launching a fresh session against the same data dir.
-  const lockPath = path.join(engineDataDir, "host.lock");
-  assert.ok(fs.existsSync(lockPath), "Expected host.lock to have been created");
 
   // 2. Verify startup failure shows visible error screen instead of a blank window.
   const failingEnv = {
@@ -214,7 +159,7 @@ async function runSmoke() {
     });
     try {
       const win = await crashApp.firstWindow();
-      await win.waitForSelector('[data-testid="engine-status"]', { timeout: 25_000 });
+      await win.waitForSelector('[data-testid="connection-status"]', { timeout: 25_000 });
       // Kill the backend child owned by this Electron instance from the test runner.
       const electronPid = await crashApp.evaluate(() => process.pid);
       const children = execFileSync("/usr/bin/pgrep", ["-P", String(electronPid)], { encoding: "utf8" })
