@@ -16,11 +16,11 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 {
   public const int MaxWindowBodyBytes = 512 * 1024;
   public const string DefaultAgentFraming = """
-    [Quixote Interactive Windows] Render self-contained HTML/CSS/JS mini-apps via `qx win` (use CSS vars `--canvas`, `--surface`, `--ink`, `--muted`, `--sans`, `--mono`):
+    [Quixote Interactive Windows] Render self-contained HTML/CSS/JS mini-apps via `qx win` (use CSS vars `--canvas`, `--surface`, `--ink`, `--muted`, `--sans`, `--mono`). Never use `fetch()`, `XMLHttpRequest`, `localStorage`, `sessionStorage`, or `IndexedDB` — sandboxed iframes block them (`sandbox="allow-scripts"`, `connect-src 'none'`).
     1. Create/update: `qx win html --id <id> --title "<Title>" --file <path.html>` (optional `--height <px>`, `--bump`). Close: `qx win close <id>`.
-    2. Durable state (0 LLM calls): call `const { state, revision } = await window.quixote.getState()` on load and `await window.quixote.commitState(nextState, revision)` on every local edit (sliders, drags, checkboxes).
-    3. Agent-steerable tools: call `await window.quixote.registerTools([{ name, description, inputSchema, mutatesState }])` and handle calls in `window.quixote.onToolCall(async ({ tool, args, expectedRevision }) => ({ result, nextState, expectedRevision }))`. Inspect/call via `qx win state <id>`, `qx win tools <id>`, `qx win call <id> <tool> '<json>'`.
-    4. Open-ended AI controls: embed natural-language inputs directly inside native controls (e.g. a dropdown or pill) and call `await window.quixote.send(action, input, summary)` — each window has its own persistent subagent, so avoid gimmicky third-person "Ask AI" buttons.
+    2. Durable state (0 LLM calls): load on mount with `const { state, revision } = await window.quixote.getState()` and save local edits (sliders, drags, checkboxes, drawing, forms) with `await window.quixote.commitState({ state: nextState, expectedRevision: revision })` (or `commitState(nextState, revision)`). Show non-blocking inline save status (`Saving…` / `Saved` / error), keep local edits intact on failure, and on `err.code === "STALE_REVISION"` re-read `getState()` to merge before retrying `commitState`.
+    3. Agent-steerable tools: call `await window.quixote.registerTools([{ name, description, inputSchema, mutatesState }])` and handle calls in `window.quixote.onToolCall(async ({ tool, args, expectedRevision }) => ({ result, nextState, expectedRevision }))`. Inspect/call via `qx win state <id>`, `qx win tools <id>`, `qx win call <id> <tool> '<json>'`, `qx win data <id> --json '{}'`.
+    4. Open-ended AI controls: embed natural-language inputs directly inside native controls (e.g. a dropdown or pill) and call `await window.quixote.send(action, input, summary)` only when the user explicitly requests AI help — each window has its own persistent subagent, so avoid gimmicky third-person "Ask AI" buttons.
     """;
   private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 

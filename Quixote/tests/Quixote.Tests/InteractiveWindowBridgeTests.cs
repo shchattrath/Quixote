@@ -247,4 +247,17 @@ public sealed class InteractiveWindowBridgeTests
     var rateLimited = Assert.Throws<WindowBridgeException>(() => router.CheckSendAllowed("win_send", turnInFlight: false));
     Assert.Equal(429, rateLimited.HttpStatus);
   }
+
+  [Fact]
+  public void DefaultAgentFraming_DocumentsWindowQuixoteStateBridgeAndForbidsFetch()
+  {
+    var framing = QuixoteHostSession.DefaultAgentFraming;
+    Assert.Contains("window.quixote.getState()", framing);
+    Assert.Contains("window.quixote.commitState(", framing);
+    Assert.Contains("expectedRevision", framing);
+    Assert.Contains("STALE_REVISION", framing);
+    Assert.Contains("window.quixote.send(", framing);
+    Assert.Contains("fetch()", framing);
+    Assert.Contains("localStorage", framing);
+  }
 }
