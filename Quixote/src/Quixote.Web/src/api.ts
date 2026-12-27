@@ -81,8 +81,8 @@ export const api = {
   start: (request: StartSessionRequest) =>
     call<SessionSnapshot>("POST", "/api/session/start", request),
   stop: () => call<SessionSnapshot>("POST", "/api/session/stop"),
-  prompt: (text: string) =>
-    call<PromptResponse>("POST", "/api/session/prompt", { text }),
+  prompt: (text: string, options?: { providerId?: string; cwd?: string }) =>
+    call<PromptResponse>("POST", "/api/session/prompt", { text, ...options }),
   cancel: () => call<{ cancelled: boolean }>("POST", "/api/session/cancel"),
   setConfig: (key: string, value: string) =>
     call<{ updated: boolean }>("POST", "/api/session/config", { key, value }),

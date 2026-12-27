@@ -158,10 +158,10 @@ public static partial class HtmlWindowFrameRenderer
         onData:function(fn){if(typeof fn==="function"){dCbs.push(fn);fn(data)}},
         onTheme:function(fn){if(typeof fn==="function"){tCbs.push(fn);fn(theme)}},
         getState:function(){return rpc("getState")},
-        commitState:function(opts){return rpc("commitState",opts)},
-        registerTools:function(tools){return rpc("registerTools",{tools:Array.isArray(tools)?tools:[]}).then(function(r){if(r&&typeof r.generation==="number")gen=r.generation;return r})},
+        commitState:function(a,b){var opts=(b!==undefined||!a||typeof a!=="object"||!Object.prototype.hasOwnProperty.call(a,"expectedRevision"))?{state:a,expectedRevision:b}:a;return rpc("commitState",opts)},
+        registerTools:function(tools){return rpc("registerTools",{tools:Array.isArray(tools)?tools:[]}).then(function(r){var g=r&&(typeof r.registrationGeneration==="number"?r.registrationGeneration:r.generation);if(typeof g==="number")gen=g;return r})},
         onToolCall:function(fn){toolHandler=typeof fn==="function"?fn:null},
-        send:function(opts){return rpc("send",opts)}
+        send:function(a,b,c){var opts=(typeof a==="string")?{action:a,input:b,summary:c}:(a||{});return rpc("send",opts)}
       };
       window.addEventListener("message",function(e){
         var m=e&&e.data;if(!m||typeof m!=="object")return;
@@ -177,7 +177,7 @@ public static partial class HtmlWindowFrameRenderer
         }
         else if(m.type==="qx:tool_call"&&m.requestId){
           if(!toolHandler){sendToHost({type:"qx:tool_result",id:id,requestId:m.requestId,generation:gen,ok:false,errorCode:"WINDOW_NOT_READY",errorMessage:"No tool handler registered."});return}
-          Promise.resolve().then(function(){return toolHandler({requestId:m.requestId,name:m.tool,args:m.args||{},expectedRevision:m.expectedRevision})}).then(function(out){
+          Promise.resolve().then(function(){return toolHandler({requestId:m.requestId,name:m.tool,tool:m.tool,args:m.args||{},expectedRevision:m.expectedRevision})}).then(function(out){
             var hasNext=out&&typeof out==="object"&&Object.prototype.hasOwnProperty.call(out,"nextState");
             sendToHost({type:"qx:tool_result",id:id,requestId:m.requestId,generation:gen,ok:true,result:hasNext?out.result:out,nextState:hasNext?out.nextState:undefined,expectedRevision:m.expectedRevision});
           },function(err){

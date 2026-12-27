@@ -16,16 +16,17 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 {
   public const int MaxWindowBodyBytes = 512 * 1024;
   public const string DefaultAgentFraming = """
-    [Quixote UI Windows] You can render interactive HTML/CSS/JS windows directly in chat using `qx win`:
-    1. Write a self-contained HTML file (inline CSS/JS; use CSS vars `--canvas`, `--surface`, `--ink`, `--muted`, `--sans`, `--mono`).
-    2. Render or update it: `qx win html --id <short-id> --title "<Title>" --file <path.html>` (optional: `--height <px>`, `--bump` to move an updated window to the bottom).
-    3. Push live data without reloading HTML: `qx win data <short-id> --json '{"key":"value"}'` (optional: `--bump`; consumed via `window.quixote.onData(fn)`).
-    4. Close when done: `qx win close <short-id>`.
+    [Quixote Interactive Windows] Render self-contained HTML/CSS/JS mini-apps via `qx win` (use CSS vars `--canvas`, `--surface`, `--ink`, `--muted`, `--sans`, `--mono`):
+    1. Create/update: `qx win html --id <id> --title "<Title>" --file <path.html>` (optional `--height <px>`, `--bump`). Close: `qx win close <id>`.
+    2. Durable state (0 LLM calls): call `const { state, revision } = await window.quixote.getState()` on load and `await window.quixote.commitState(nextState, revision)` on every local edit (sliders, drags, checkboxes).
+    3. Agent-steerable tools: call `await window.quixote.registerTools([{ name, description, inputSchema, mutatesState }])` and handle calls in `window.quixote.onToolCall(async ({ tool, args, expectedRevision }) => ({ result, nextState, expectedRevision }))`. Inspect/call via `qx win state <id>`, `qx win tools <id>`, `qx win call <id> <tool> '<json>'`.
+    4. Open-ended AI controls: embed natural-language inputs directly inside native controls (e.g. a dropdown or pill) and call `await window.quixote.send(action, input, summary)` — each window has its own persistent subagent, so avoid gimmicky third-person "Ask AI" buttons.
     """;
   private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
   private readonly HttpListener _listener;
   private readonly AgentThreadService _thread;
+  private readonly WindowAgentPool _windowAgents;
   private readonly string? _wwwRoot;
   private readonly string? _scriptsDirectory;
   private readonly byte[] _sessionTokenBytes;
@@ -37,6 +38,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     HttpListener listener,
     string baseUrl,
     AgentThreadService thread,
+    WindowAgentPool windowAgents,
     string? wwwRoot,
     string? scriptsDirectory,
     string sessionToken)
@@ -44,6 +46,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     _listener = listener;
     WebUiUrl = baseUrl;
     _thread = thread;
+    _windowAgents = windowAgents;
     _wwwRoot = wwwRoot;
     _scriptsDirectory = scriptsDirectory;
     SessionToken = sessionToken;
@@ -73,16 +76,17 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     listener.Prefixes.Add(baseUrl);
     listener.Start();
 
-    var runtime = options.RuntimeFactory is not null
-      ? options.RuntimeFactory()
-      : new AcpProviderRuntime(
+    Func<IProviderRuntime> runtimeFactory = options.RuntimeFactory is not null
+      ? options.RuntimeFactory
+      : () => new AcpProviderRuntime(
           defaultInactivityTimeout: options.InactivityTimeout,
           autoApprovePermission: QxWinPermissionPolicy.TryAutoApprove);
-    var thread = new AgentThreadService(runtime, options.SessionFraming);
+    var thread = new AgentThreadService(runtimeFactory(), options.SessionFraming);
+    var windowAgents = new WindowAgentPool(runtimeFactory);
     var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
     var scriptsDir = ResolveScriptsDirectory();
 
-    return Task.FromResult(new QuixoteHostSession(listener, baseUrl.TrimEnd('/'), thread, wwwRoot, scriptsDir, token));
+    return Task.FromResult(new QuixoteHostSession(listener, baseUrl.TrimEnd('/'), thread, windowAgents, wwwRoot, scriptsDir, token));
   }
 
   public async Task<QuixoteTeardownResult> StopAsync()
@@ -110,6 +114,15 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     }
     catch (Exception)
     {
+    }
+
+    try
+    {
+      await _windowAgents.DisposeAsync().ConfigureAwait(false);
+    }
+    catch (Exception error)
+    {
+      errors.Add(error.Message);
     }
 
     try
@@ -226,6 +239,33 @@ public sealed class QuixoteHostSession : IAsyncDisposable
           : string.IsNullOrWhiteSpace(body.Text)
             ? throw new ArgumentException("Prompt text or blocks is required.")
             : [new PromptBlock("text", body.Text)];
+
+        var currentState = _thread.GetSnapshot().State;
+        if (currentState is RuntimeConnectionState.Offline or RuntimeConnectionState.Error)
+        {
+          var providerId = !string.IsNullOrWhiteSpace(body.ProviderId)
+            ? body.ProviderId
+            : ProviderCatalog.BuiltIn.Values.FirstOrDefault()?.Id
+              ?? throw new InvalidOperationException("No provider is configured to auto-start the session.");
+          var cwd = string.IsNullOrWhiteSpace(body.Cwd) ? Directory.GetCurrentDirectory() : body.Cwd;
+          var env = new Dictionary<string, string>(StringComparer.Ordinal)
+          {
+            ["QUIXOTE_HOST_URL"] = WebUiUrl,
+            ["QUIXOTE_SESSION_TOKEN"] = SessionToken
+          };
+          await _thread.StartAsync(
+            cwd,
+            mcpServers: null,
+            new RuntimeStartOptions(
+              providerId,
+              body.Model,
+              body.ReasoningEffort,
+              body.AllowAllActions,
+              Environment: env,
+              PrependPathDirectory: _scriptsDirectory),
+            _stop.Token).ConfigureAwait(false);
+        }
+
         var result = await _thread.SendPromptAsync(blocks, _stop.Token).ConfigureAwait(false);
         await WriteJsonAsync(res, 200, result).ConfigureAwait(false);
         return;
@@ -497,6 +537,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         if (req.HttpMethod == "DELETE")
         {
           var closed = _thread.CloseWindow(id);
+          _ = _windowAgents.CloseWindowAsync(id);
           await WriteJsonAsync(res, 200, closed).ConfigureAwait(false);
           return;
         }
@@ -752,7 +793,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         {
           throw new WindowBridgeException("INVALID_ARGS", "Field 'action' (non-empty string) is required.", 400);
         }
-        _thread.CheckWindowSendAllowed(id);
+        var queued = _thread.CheckWindowSendAllowed(id);
 
         var snap = _thread.GetWindowState(id);
         var inputJson = body.TryGetPropertyValue("input", out var inputNode) && inputNode is not null
@@ -763,15 +804,51 @@ public sealed class QuixoteHostSession : IAsyncDisposable
           ? $"[Window Action: windowId={id}, action={action}, revision={snap.Revision}]\n{inputJson}"
           : $"[Window Action: windowId={id}, action={action}, revision={snap.Revision}] {summary}\n{inputJson}";
 
+        var mainSnap = _thread.GetSnapshot();
+        var providerId = !string.IsNullOrWhiteSpace(mainSnap.ProviderId)
+          ? mainSnap.ProviderId
+          : ProviderCatalog.BuiltIn.Values.FirstOrDefault()?.Id ?? "copilot";
+        var cwd = !string.IsNullOrWhiteSpace(mainSnap.Cwd)
+          ? mainSnap.Cwd
+          : Directory.GetCurrentDirectory();
+        var env = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+          ["QUIXOTE_HOST_URL"] = WebUiUrl,
+          ["QUIXOTE_SESSION_TOKEN"] = SessionToken
+        };
+        var startOptions = new RuntimeStartOptions(
+          providerId,
+          mainSnap.CurrentModelId,
+          ReasoningEffort: null,
+          AllowAllActions: false,
+          Environment: env,
+          PrependPathDirectory: _scriptsDirectory);
+        var windowFraming =
+          $"You are a dedicated subagent for Quixote interactive window '{id}'. " +
+          $"Inspect state with `qx win state {id}`, list tools with `qx win tools {id}`, and mutate via `qx win call {id} <tool> '<json>'`.";
+
         _ = Task.Run(async () =>
         {
           try
           {
-            await _thread.SendPromptAsync([new PromptBlock("text", promptText)], _stop.Token).ConfigureAwait(false);
+            await _windowAgents.SendActionAsync(
+              id,
+              promptText,
+              cwd,
+              startOptions,
+              windowFraming,
+              _stop.Token).ConfigureAwait(false);
           }
-          catch
+          catch (Exception ex) when (ex is not OperationCanceledException)
           {
-            // Prompt errors are broadcast via SSE by AgentThreadService.
+            try
+            {
+              _thread.PatchWindow(id, new JsonObject { ["error"] = $"Window agent error: {ex.Message}" });
+            }
+            catch
+            {
+              // Window may have been closed concurrently.
+            }
           }
         });
 
@@ -780,7 +857,8 @@ public sealed class QuixoteHostSession : IAsyncDisposable
           ok = true,
           windowId = id,
           action,
-          revision = snap.Revision
+          revision = snap.Revision,
+          queued
         }).ConfigureAwait(false);
         return true;
       }
@@ -1023,7 +1101,12 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
   private sealed record PromptRequest(
     string? Text = null,
-    IReadOnlyList<PromptBlock>? Blocks = null);
+    IReadOnlyList<PromptBlock>? Blocks = null,
+    string? ProviderId = null,
+    string? Cwd = null,
+    string? Model = null,
+    string? ReasoningEffort = null,
+    bool AllowAllActions = false);
 
   private sealed record ConfigOptionRequest(string Key, string Value);
   private sealed record SetModelRequest(string ModelId);
