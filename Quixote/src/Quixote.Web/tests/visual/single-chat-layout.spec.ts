@@ -73,7 +73,7 @@ test("tabs appear with another window and plain chat returns after the last one 
 });
 
 test("focus is not lost when the composer is unavailable after the last tab closes", async ({ page }) => {
-  const openWindow = await openChat(page, "Offline");
+  const openWindow = await openChat(page, "Starting");
   await openWindow("a");
   await page.getByRole("button", { name: "Close Report a" }).first().click();
   await expect(page.getByTestId("message-list")).toBeFocused();
