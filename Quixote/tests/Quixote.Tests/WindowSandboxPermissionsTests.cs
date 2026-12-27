@@ -68,12 +68,36 @@ public sealed class WindowSandboxPermissionsTests
     nullOriginApprove.Headers.Add("Origin", "null");
     Assert.Equal(HttpStatusCode.Forbidden, (await client.SendAsync(nullOriginApprove)).StatusCode);
 
-    // 4. App UI approves internet access.
+    // 3b. Forged-Origin request from a local process/agent (no UI approval token, wrong token, or session token) is refused.
+    using var forgedOriginNoToken = new HttpRequestMessage(HttpMethod.Post, "/api/windows/w_net/internet")
+    {
+      Content = new StringContent("{\"approved\":true}", Encoding.UTF8, "application/json")
+    };
+    forgedOriginNoToken.Headers.Add("Origin", host.WebUiUrl.TrimEnd('/'));
+    Assert.Equal(HttpStatusCode.Forbidden, (await client.SendAsync(forgedOriginNoToken)).StatusCode);
+
+    using var forgedOriginSessionToken = new HttpRequestMessage(HttpMethod.Post, "/api/windows/w_net/internet")
+    {
+      Content = new StringContent("{\"approved\":true}", Encoding.UTF8, "application/json")
+    };
+    forgedOriginSessionToken.Headers.Add("Origin", host.WebUiUrl.TrimEnd('/'));
+    forgedOriginSessionToken.Headers.Add("X-Quixote-Ui-Token", token);
+    Assert.Equal(HttpStatusCode.Forbidden, (await client.SendAsync(forgedOriginSessionToken)).StatusCode);
+
+    // 3c. Verify UI approval token is never exposed in host endpoints or frame HTML.
+    var healthText = await client.GetStringAsync("/api/health");
+    var sessionText = await client.GetStringAsync("/api/session");
+    Assert.DoesNotContain(host.UiApprovalToken, healthText);
+    Assert.DoesNotContain(host.UiApprovalToken, sessionText);
+    Assert.DoesNotContain(host.UiApprovalToken, bodyBefore);
+
+    // 4. App UI approves internet access with same-origin + UI-only approval token.
     using var uiApprove = new HttpRequestMessage(HttpMethod.Post, "/api/windows/w_net/internet")
     {
       Content = new StringContent("{\"approved\":true}", Encoding.UTF8, "application/json")
     };
     uiApprove.Headers.Add("Origin", host.WebUiUrl.TrimEnd('/'));
+    uiApprove.Headers.Add("X-Quixote-Ui-Token", host.UiApprovalToken);
     using var uiApproveRes = await client.SendAsync(uiApprove);
     Assert.Equal(HttpStatusCode.OK, uiApproveRes.StatusCode);
 

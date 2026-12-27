@@ -1,4 +1,5 @@
 const { app, BrowserWindow, Menu, session, shell } = require("electron");
+const crypto = require("node:crypto");
 const path = require("node:path");
 const {
   RunnerSupervisor,
@@ -23,6 +24,7 @@ if (!gotSingleInstanceLock) {
 let mainWindow = null;
 let supervisor = null;
 let allowedOrigin = null;
+const uiApprovalToken = crypto.randomBytes(32).toString("hex");
 let isQuitting = false;
 let shutdownComplete = false;
 
@@ -126,6 +128,33 @@ function configureSecurityPolicies() {
     callback(false);
   });
 
+  session.defaultSession.webRequest.onBeforeSendHeaders((details, callback) => {
+    if (
+      allowedOrigin &&
+      mainWindow &&
+      !mainWindow.isDestroyed() &&
+      details.webContentsId === mainWindow.webContents.id &&
+      details.frame?.parent === null &&
+      details.method === "POST"
+    ) {
+      try {
+        const parsed = new URL(details.url);
+        if (parsed.origin === allowedOrigin && /^\/api\/windows\/[^/]+\/internet$/.test(parsed.pathname)) {
+          callback({
+            requestHeaders: {
+              ...details.requestHeaders,
+              "X-Quixote-Ui-Token": uiApprovalToken,
+            },
+          });
+          return;
+        }
+      } catch {
+        // Fall through without attaching token.
+      }
+    }
+    callback({ requestHeaders: details.requestHeaders });
+  });
+
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     const existingHeaders = details.responseHeaders ?? {};
     const hasExistingCsp = Object.keys(existingHeaders).some(
@@ -153,6 +182,7 @@ function createMainWindow() {
     height: 840,
     minWidth: 680,
     minHeight: 520,
+    show: process.env.QUIXOTE_ELECTRON_HIDDEN !== "1",
     title: "Quixote",
     backgroundColor: "#f3efe6",
     webPreferences: {
@@ -256,6 +286,7 @@ async function boot() {
   try {
     const readyUrl = await supervisor.start();
     allowedOrigin = new URL(readyUrl).origin;
+    supervisor.sendUiToken(uiApprovalToken);
     if (mainWindow && !mainWindow.isDestroyed()) {
       await mainWindow.loadURL(readyUrl);
     }

@@ -67,7 +67,7 @@ var readyPayload = JsonSerializer.Serialize(new
 await Console.Out.WriteLineAsync(readyPayload).ConfigureAwait(false);
 await Console.Out.FlushAsync().ConfigureAwait(false);
 
-var stdinTask = Task.Run(() => WatchStdinForShutdown(RequestShutdown), CancellationToken.None);
+var stdinTask = Task.Run(() => WatchStdinForControlMessages(session, RequestShutdown), CancellationToken.None);
 
 try
 {
@@ -93,7 +93,7 @@ if (!teardown.Succeeded)
 
 return 0;
 
-static void WatchStdinForShutdown(Action requestShutdown)
+static void WatchStdinForControlMessages(QuixoteHostSession session, Action requestShutdown)
 {
   try
   {
@@ -107,6 +107,12 @@ static void WatchStdinForShutdown(Action requestShutdown)
         return;
       }
 
+      if (TryReadUiTokenCommand(line, out var uiToken))
+      {
+        session.SetUiApprovalToken(uiToken);
+        continue;
+      }
+
       if (IsShutdownCommand(line))
       {
         requestShutdown();
@@ -118,6 +124,39 @@ static void WatchStdinForShutdown(Action requestShutdown)
   {
     requestShutdown();
   }
+}
+
+static bool TryReadUiTokenCommand(string line, out string token)
+{
+  token = string.Empty;
+  var trimmed = line.Trim();
+  if (!trimmed.StartsWith('{'))
+  {
+    return false;
+  }
+
+  try
+  {
+    using var doc = JsonDocument.Parse(trimmed);
+    if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+        doc.RootElement.TryGetProperty("type", out var typeProp) &&
+        string.Equals(typeProp.GetString(), "ui_token", StringComparison.OrdinalIgnoreCase) &&
+        doc.RootElement.TryGetProperty("token", out var tokenProp) &&
+        tokenProp.ValueKind == JsonValueKind.String)
+    {
+      var value = tokenProp.GetString();
+      if (!string.IsNullOrWhiteSpace(value))
+      {
+        token = value.Trim();
+        return true;
+      }
+    }
+  }
+  catch (JsonException)
+  {
+  }
+
+  return false;
 }
 
 static bool IsShutdownCommand(string line)

@@ -232,6 +232,19 @@ class RunnerSupervisor {
     });
   }
 
+  sendUiToken(token) {
+    const child = this.child;
+    if (!child || child.exitCode !== null || !child.stdin || child.stdin.destroyed) {
+      return false;
+    }
+    try {
+      child.stdin.write(`${JSON.stringify({ type: "ui_token", token })}\n`);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   stop() {
     if (this.stopPromise) {
       return this.stopPromise;

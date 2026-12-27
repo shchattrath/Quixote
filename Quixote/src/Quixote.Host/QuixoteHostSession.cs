@@ -37,6 +37,9 @@ public sealed class QuixoteHostSession : IAsyncDisposable
   private readonly Task _acceptLoop;
   private int _stopped;
 
+  private readonly object _uiTokenGate = new();
+  private byte[] _uiApprovalTokenBytes;
+
   private QuixoteHostSession(
     HttpListener listener,
     string baseUrl,
@@ -44,7 +47,8 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     WindowAgentPool windowAgents,
     string? wwwRoot,
     string? scriptsDirectory,
-    string sessionToken)
+    string sessionToken,
+    string uiApprovalToken)
   {
     _listener = listener;
     WebUiUrl = baseUrl;
@@ -54,11 +58,48 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     _scriptsDirectory = scriptsDirectory;
     SessionToken = sessionToken;
     _sessionTokenBytes = Encoding.UTF8.GetBytes(sessionToken);
+    UiApprovalToken = uiApprovalToken;
+    _uiApprovalTokenBytes = Encoding.UTF8.GetBytes(uiApprovalToken);
     _acceptLoop = Task.Run(AcceptLoopAsync);
   }
 
   public string WebUiUrl { get; }
   internal string SessionToken { get; }
+  internal string UiApprovalToken { get; private set; }
+
+  public void SetUiApprovalToken(string token)
+  {
+    if (string.IsNullOrWhiteSpace(token))
+    {
+      return;
+    }
+
+    var bytes = Encoding.UTF8.GetBytes(token.Trim());
+    lock (_uiTokenGate)
+    {
+      UiApprovalToken = token.Trim();
+      _uiApprovalTokenBytes = bytes;
+    }
+  }
+
+  private bool HasValidUiApprovalToken(HttpListenerRequest req)
+  {
+    var provided = req.Headers["X-Quixote-Ui-Token"];
+    if (string.IsNullOrEmpty(provided))
+    {
+      return false;
+    }
+
+    var providedBytes = Encoding.UTF8.GetBytes(provided);
+    byte[] expectedBytes;
+    lock (_uiTokenGate)
+    {
+      expectedBytes = _uiApprovalTokenBytes;
+    }
+
+    return providedBytes.Length == expectedBytes.Length &&
+           CryptographicOperations.FixedTimeEquals(providedBytes, expectedBytes);
+  }
 
   public static Task<QuixoteHostSession> StartAsync(
     QuixoteHostOptions options,
@@ -87,9 +128,10 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     var thread = new AgentThreadService(runtimeFactory(), options.SessionFraming);
     var windowAgents = new WindowAgentPool(runtimeFactory);
     var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+    var uiApprovalToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
     var scriptsDir = ResolveScriptsDirectory();
 
-    return Task.FromResult(new QuixoteHostSession(listener, baseUrl.TrimEnd('/'), thread, windowAgents, wwwRoot, scriptsDir, token));
+    return Task.FromResult(new QuixoteHostSession(listener, baseUrl.TrimEnd('/'), thread, windowAgents, wwwRoot, scriptsDir, token, uiApprovalToken));
   }
 
   public async Task<QuixoteTeardownResult> StopAsync()
@@ -479,6 +521,12 @@ public sealed class QuixoteHostSession : IAsyncDisposable
             !string.Equals(origin.TrimEnd('/'), WebUiUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
         {
           await WriteJsonAsync(res, 403, new { error = "Internet approval requires a same-origin app UI request." }).ConfigureAwait(false);
+          return;
+        }
+
+        if (!HasValidUiApprovalToken(req))
+        {
+          await WriteJsonAsync(res, 403, new { error = "Internet approval requires a valid app UI approval token." }).ConfigureAwait(false);
           return;
         }
 
