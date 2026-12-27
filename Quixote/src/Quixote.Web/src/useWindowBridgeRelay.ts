@@ -27,7 +27,7 @@ export function useWindowBridgeRelay({ iframeRef, windowId, frameToken }: Bridge
       const msg = event.data;
       if (!msg || typeof msg !== "object") return;
 
-      const replyRpc = (rid: string | undefined, ok: boolean, result?: unknown, error?: unknown) => {
+      const reply = (rid: string | undefined, ok: boolean, result?: unknown, error?: unknown) => {
         if (!rid) return;
         iframeWin.postMessage(
           { type: "qx:rpc_res", rid, ok, ...(ok ? { result } : { error }) },
@@ -41,54 +41,71 @@ export function useWindowBridgeRelay({ iframeRef, windowId, frameToken }: Bridge
       };
       const encId = encodeURIComponent(windowId);
 
+      const forwardRpc = async (
+        rid: string | undefined,
+        url: string,
+        init?: RequestInit,
+        mapResult?: (json: Record<string, unknown>) => unknown,
+      ) => {
+        const res = await fetch(url, { ...init, headers });
+        let json: Record<string, unknown> = {};
+        try {
+          json = (await res.json()) as Record<string, unknown>;
+        } catch {
+          // Non-JSON error body; fall back to HTTP status below.
+        }
+        const ok = res.ok && json.ok !== false;
+        if (ok) {
+          reply(rid, true, mapResult ? mapResult(json) : json);
+          return;
+        }
+        const errObj = (json.error && typeof json.error === "object"
+          ? { ...(json.error as Record<string, unknown>), status: res.status }
+          : { code: "HTTP_ERROR", message: res.statusText || `HTTP ${res.status}`, status: res.status });
+        reply(rid, false, undefined, errObj);
+      };
+
       try {
-        if (msg.type === "qx:rpc" && typeof msg.op === "string") {
+        if (msg.type === "qx:rpc") {
+          const rid = typeof msg.rid === "string" ? msg.rid : undefined;
           const payload = (msg.payload && typeof msg.payload === "object" ? msg.payload : {}) as Record<string, unknown>;
+
           if (msg.op === "getState") {
-            const res = await fetch(`/api/windows/${encId}/state`, { headers });
-            const json = await res.json();
-            replyRpc(msg.rid, res.ok && json.ok !== false, json, json.error ?? { code: "HTTP_ERROR", message: res.statusText });
+            await forwardRpc(rid, `/api/windows/${encId}/state`);
             return;
           }
           if (msg.op === "commitState") {
-            const res = await fetch(`/api/windows/${encId}/state`, {
+            await forwardRpc(rid, `/api/windows/${encId}/state`, {
               method: "PUT",
-              headers,
               body: JSON.stringify({
                 state: payload.state,
                 expectedRevision: payload.expectedRevision,
                 stateSchemaVersion: payload.stateSchemaVersion,
               }),
             });
-            const json = await res.json();
-            replyRpc(msg.rid, res.ok && json.ok !== false, json, json.error ?? { code: "HTTP_ERROR", message: res.statusText });
             return;
           }
           if (msg.op === "registerTools") {
-            const res = await fetch(`/api/windows/${encId}/tools`, {
-              method: "POST",
-              headers,
-              body: JSON.stringify({ tools: payload.tools ?? [] }),
-            });
-            const json = await res.json();
-            replyRpc(msg.rid, res.ok && json.ok !== false, json, json.error ?? { code: "HTTP_ERROR", message: res.statusText });
+            await forwardRpc(
+              rid,
+              `/api/windows/${encId}/tools`,
+              { method: "POST", body: JSON.stringify({ tools: payload.tools ?? [] }) },
+              (json) => ({ ...json, generation: json.generation ?? json.registrationGeneration }),
+            );
             return;
           }
           if (msg.op === "send") {
-            const res = await fetch(`/api/windows/${encId}/send`, {
+            await forwardRpc(rid, `/api/windows/${encId}/send`, {
               method: "POST",
-              headers,
               body: JSON.stringify({
                 action: payload.action,
                 input: payload.input,
                 summary: payload.summary,
               }),
             });
-            const json = await res.json();
-            replyRpc(msg.rid, res.ok && json.ok !== false, json, json.error ?? { code: "HTTP_ERROR", message: res.statusText });
             return;
           }
-          replyRpc(msg.rid, false, undefined, { code: "UNKNOWN_OP", message: `Unknown bridge op '${msg.op}'.` });
+          reply(rid, false, undefined, { code: "UNKNOWN_OP", message: `Unsupported bridge op '${String(msg.op)}'.` });
           return;
         }
 
@@ -107,7 +124,7 @@ export function useWindowBridgeRelay({ iframeRef, windowId, frameToken }: Bridge
           });
         }
       } catch (err) {
-        replyRpc(msg.rid, false, undefined, {
+        reply(typeof msg.rid === "string" ? msg.rid : undefined, false, undefined, {
           code: "BRIDGE_ERROR",
           message: err instanceof Error ? err.message : String(err),
         });
