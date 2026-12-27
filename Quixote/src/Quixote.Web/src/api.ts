@@ -131,4 +131,12 @@ export const api = {
 
     return () => source.close();
   },
+
+  setWindowInternetApproved(windowId: string, approved: boolean) {
+    return call<{ ok: boolean; internetApproved: boolean }>(
+      "POST",
+      `/api/windows/${encodeURIComponent(windowId)}/internet`,
+      { approved },
+    );
+  },
 };

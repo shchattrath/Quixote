@@ -15,6 +15,14 @@ public static partial class HtmlWindowFrameRenderer
     "img-src data: blob:; font-src data:; connect-src 'none'; object-src 'none'; " +
     "base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
 
+  public const string InternetApprovedContentSecurityPolicy =
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+    "img-src https: data: blob:; media-src https: data: blob:; font-src https: data:; " +
+    "connect-src https:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+
+  public static string GetContentSecurityPolicy(ChatWindow window) =>
+    window.InternetApproved ? InternetApprovedContentSecurityPolicy : ContentSecurityPolicy;
+
   private const string ThemeStyles = """
     <style data-quixote-tokens>
     :root, :root[data-theme="light"] {
@@ -75,7 +83,7 @@ public static partial class HtmlWindowFrameRenderer
     var idJson = JsonSerializer.Serialize(window.Id);
     var themeJson = JsonSerializer.Serialize(theme);
 
-    var headInject = $"{ThemeStyles}\n{BuildBridgeScript(idJson, themeJson, initialDataJson)}";
+    var headInject = $"{ThemeStyles}\n{BuildBridgeScript(idJson, themeJson, initialDataJson, window.InternetApproved)}";
 
     // If the agent authored a full HTML document, inject tokens + bridge into <head>
     // and stamp data-theme on <html> so we never produce nested <html> documents.
@@ -139,10 +147,10 @@ public static partial class HtmlWindowFrameRenderer
     return "{}";
   }
 
-  private static string BuildBridgeScript(string idJson, string themeJson, string initialDataJson) => $$$"""
+  private static string BuildBridgeScript(string idJson, string themeJson, string initialDataJson, bool internetApproved) => $$$"""
     <script data-quixote-bridge>
     (function(){
-      var id={{{idJson}}},theme={{{themeJson}}},data={{{initialDataJson}}},dCbs=[],tCbs=[],toolHandler=null,rpcSeq=0,pending={},gen=0;
+      var id={{{idJson}}},theme={{{themeJson}}},data={{{initialDataJson}}},hasInternet={{{(internetApproved ? "true" : "false")}}},dCbs=[],tCbs=[],iCbs=[],toolHandler=null,rpcSeq=0,pending={},gen=0;
       var sendToHost=function(m){try{parent.postMessage(m,"*")}catch(_){}};
       var rpc=function(op,payload){
         return new Promise(function(resolve,reject){
@@ -155,8 +163,16 @@ public static partial class HtmlWindowFrameRenderer
         id:id,
         get data(){return data},
         get theme(){return theme},
+        get hasInternet(){return hasInternet},
         onData:function(fn){if(typeof fn==="function"){dCbs.push(fn);fn(data)}},
         onTheme:function(fn){if(typeof fn==="function"){tCbs.push(fn);fn(theme)}},
+        requestInternet:function(reason){
+          if(hasInternet)return Promise.resolve(true);
+          return new Promise(function(resolve){
+            iCbs.push(resolve);
+            sendToHost({type:"qx:request_internet",id:id,reason:typeof reason==="string"?reason.slice(0,240):""});
+          });
+        },
         getState:function(){return rpc("getState")},
         commitState:function(a,b){var opts=(b!==undefined||!a||typeof a!=="object"||!Object.prototype.hasOwnProperty.call(a,"expectedRevision"))?{state:a,expectedRevision:b}:a;return rpc("commitState",opts)},
         registerTools:function(tools){return rpc("registerTools",{tools:Array.isArray(tools)?tools:[]}).then(function(r){var g=r&&(typeof r.registrationGeneration==="number"?r.registrationGeneration:r.generation);if(typeof g==="number")gen=g;return r})},
@@ -166,6 +182,10 @@ public static partial class HtmlWindowFrameRenderer
       window.addEventListener("message",function(e){
         var m=e&&e.data;if(!m||typeof m!=="object")return;
         if(m.type==="qx:data"){data=m.data;dCbs.forEach(function(fn){fn(data)})}
+        else if(m.type==="qx:internet_result"){
+          var approved=Boolean(m.approved);if(approved)hasInternet=true;
+          var list=iCbs.splice(0,iCbs.length);list.forEach(function(fn){fn(approved)});
+        }
         else if(m.type==="qx:theme"){
           if(m.theme==="dark"||m.theme==="light"){theme=m.theme;document.documentElement.dataset.theme=theme}
           if(m.tokens&&typeof m.tokens==="object"){Object.keys(m.tokens).forEach(function(k){if(k.indexOf("--")===0)document.documentElement.style.setProperty(k,m.tokens[k])})}

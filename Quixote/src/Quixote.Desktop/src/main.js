@@ -127,14 +127,18 @@ function configureSecurityPolicies() {
   });
 
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
-    const csp = buildCspForRequest(details.url, allowedOrigin, details.resourceType);
+    const existingHeaders = details.responseHeaders ?? {};
+    const hasExistingCsp = Object.keys(existingHeaders).some(
+      (key) => key.toLowerCase() === "content-security-policy",
+    );
+    const csp = buildCspForRequest(details.url, allowedOrigin, details.resourceType, hasExistingCsp);
     if (!csp) {
       callback({ cancel: false });
       return;
     }
 
     const headers = Object.fromEntries(
-      Object.entries(details.responseHeaders ?? {}).filter(
+      Object.entries(existingHeaders).filter(
         ([key]) => key.toLowerCase() !== "content-security-policy",
       ),
     );

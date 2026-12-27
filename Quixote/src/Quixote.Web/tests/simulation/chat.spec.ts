@@ -30,7 +30,7 @@ for (const scenario of ["click", "enter", "retry"]) {
     }));
     await page.goto("/tests/simulation/frame.html");
     const frame = page.frameLocator("iframe");
-    await expect(page.locator("iframe")).toHaveAttribute("sandbox", "allow-scripts");
+    await expect(page.locator("iframe")).toHaveAttribute("sandbox", "allow-scripts allow-forms allow-downloads allow-modals");
     const input = frame.getByRole("textbox");
     const send = frame.getByRole("button", { name: "Send" });
     const status = frame.getByRole("status");

@@ -319,7 +319,7 @@ const SANDBOX_SUBFRAME_CSP = [
   "frame-ancestors 'self'",
 ].join("; ");
 
-function buildCspForRequest(url, allowedOrigin, resourceType) {
+function buildCspForRequest(url, allowedOrigin, resourceType, hasExistingCsp = false) {
   if (!allowedOrigin || typeof url !== "string") {
     return null;
   }
@@ -337,7 +337,7 @@ function buildCspForRequest(url, allowedOrigin, resourceType) {
   }
   if (resourceType === "subFrame") {
     if (/^\/api\/windows\/[^/]+\/frame$/.test(parsed.pathname)) {
-      return SANDBOX_SUBFRAME_CSP;
+      return hasExistingCsp ? null : SANDBOX_SUBFRAME_CSP;
     }
     return MAIN_FRAME_CSP;
   }

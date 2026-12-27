@@ -1,5 +1,6 @@
-import { Check, Copy, RotateCw, X } from "lucide-react";
-import { useState } from "react";
+import { Check, Copy, Globe, RotateCw, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "./api";
 import { SandboxedHtmlFrame } from "./SandboxedHtmlFrame";
 import type { WorkspaceWindow } from "./workspaceState";
 
@@ -12,6 +13,61 @@ interface SubwindowRunnerProps {
 export function SubwindowRunner({ window: win, theme = "light", onClose }: SubwindowRunnerProps) {
   const [reloadKey, setReloadKey] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [internetApproved, setInternetApproved] = useState(false);
+  const [internetPrompt, setInternetPrompt] = useState<{ reason: string } | null>(null);
+  const [internetBusy, setInternetBusy] = useState(false);
+  const [internetDecision, setInternetDecision] = useState<{ seq: number; approved: boolean } | null>(null);
+  const deniedContentRef = useRef<string | null>(null);
+  const prevContentRef = useRef<string>(win.content);
+
+  useEffect(() => {
+    if (prevContentRef.current !== win.content) {
+      prevContentRef.current = win.content;
+      deniedContentRef.current = null;
+      setInternetApproved(false);
+      setInternetPrompt(null);
+    }
+  }, [win.content]);
+
+  const handleRequestInternet = useCallback((reason: string) => {
+    if (internetApproved) {
+      setInternetDecision((d) => ({ seq: (d?.seq ?? 0) + 1, approved: true }));
+      return;
+    }
+    if (deniedContentRef.current === win.content) {
+      setInternetDecision((d) => ({ seq: (d?.seq ?? 0) + 1, approved: false }));
+      return;
+    }
+    setInternetPrompt({ reason });
+  }, [internetApproved, win.content]);
+
+  const applyInternetApproval = useCallback(async (approved: boolean) => {
+    if (!win.frameUrl) {
+      setInternetPrompt(null);
+      setInternetDecision((d) => ({ seq: (d?.seq ?? 0) + 1, approved: false }));
+      return;
+    }
+    setInternetBusy(true);
+    try {
+      await api.setWindowInternetApproved(win.id, approved);
+      setInternetApproved(approved);
+      setInternetPrompt(null);
+      if (!approved) {
+        deniedContentRef.current = win.content;
+      } else {
+        deniedContentRef.current = null;
+      }
+      setReloadKey((k) => k + 1);
+    } finally {
+      setInternetBusy(false);
+    }
+  }, [win.id, win.frameUrl, win.content]);
+
+  const handleDenyPrompt = useCallback(() => {
+    deniedContentRef.current = win.content;
+    setInternetPrompt(null);
+    setInternetDecision((d) => ({ seq: (d?.seq ?? 0) + 1, approved: false }));
+  }, [win.content]);
 
   const handleCopy = async () => {
     try {
@@ -37,6 +93,18 @@ export function SubwindowRunner({ window: win, theme = "light", onClose }: Subwi
           </span>
         </div>
         <div className="subwindow-toolbar-actions">
+          {win.frameUrl && (
+            <button
+              type="button"
+              className="btn compact-btn"
+              data-testid="subwindow-internet-toggle"
+              title={internetApproved ? "Revoke HTTPS internet access" : "Allow HTTPS internet access"}
+              disabled={internetBusy}
+              onClick={() => void applyInternetApproval(!internetApproved)}
+            >
+              <Globe size={13} /> {internetApproved ? "HTTPS On" : "Offline"}
+            </button>
+          )}
           <button
             type="button"
             className="btn compact-btn"
@@ -71,15 +139,60 @@ export function SubwindowRunner({ window: win, theme = "light", onClose }: Subwi
         </div>
       </div>
 
+      {internetPrompt && (
+        <div
+          className="window-internet-banner"
+          role="region"
+          aria-label="Internet access request"
+          data-testid={`internet-banner:${win.id}`}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "8px",
+            padding: "8px 12px",
+            fontSize: "12px",
+            borderBottom: "1px solid var(--line, #ddd6c8)",
+            background: "var(--surface, #f8f5ee)",
+          }}
+        >
+          <span>
+            Allow HTTPS internet access for this window?{internetPrompt.reason ? ` (${internetPrompt.reason})` : ""} Approving reloads the window.
+          </span>
+          <span style={{ display: "flex", gap: "6px", flexShrink: 0 }}>
+            <button
+              type="button"
+              className="btn compact-btn"
+              data-testid={`internet-allow:${win.id}`}
+              disabled={internetBusy}
+              onClick={() => void applyInternetApproval(true)}
+            >
+              Allow
+            </button>
+            <button
+              type="button"
+              className="btn compact-btn"
+              data-testid={`internet-deny:${win.id}`}
+              disabled={internetBusy}
+              onClick={handleDenyPrompt}
+            >
+              Deny
+            </button>
+          </span>
+        </div>
+      )}
+
       <SandboxedHtmlFrame
         title={win.title}
         html={win.content}
-        src={win.frameUrl ? `${win.frameUrl}${win.frameUrl.includes("?") ? "&" : "?"}theme=${theme}` : undefined}
+        src={win.frameUrl ? `${win.frameUrl}${win.frameUrl.includes("?") ? "&" : "?"}v=${reloadKey}&theme=${theme}` : undefined}
         windowId={win.id}
         theme={theme}
         className="subwindow-iframe"
         testId={`subwindow-iframe-${win.id}`}
         reloadKey={reloadKey}
+        onRequestInternet={handleRequestInternet}
+        internetDecision={internetDecision}
       />
     </section>
   );

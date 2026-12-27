@@ -20,7 +20,8 @@ public sealed record ChatWindow(
   [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FrameToken = null,
   [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JsonElement? State = null,
   int Revision = 0,
-  int StateSchemaVersion = 1);
+  int StateSchemaVersion = 1,
+  bool InternetApproved = false);
 
 public sealed record CreateWindowResult(ChatWindow Window, bool Created);
 
@@ -209,6 +210,7 @@ public sealed partial class ChatWindowStore
                          !string.Equals(status, "closed", StringComparison.Ordinal)
           ? (existing.FrameToken ?? GenerateFrameToken())
           : null;
+        var htmlChanged = !string.Equals(ExtractHtml(existing.Payload), ExtractHtml(payload), StringComparison.Ordinal);
         var updated = existing with
         {
           Type = type,
@@ -219,7 +221,8 @@ public sealed partial class ChatWindowStore
           UpdatedAt = DateTimeOffset.UtcNow,
           Error = error,
           Placement = placement,
-          FrameToken = frameToken
+          FrameToken = frameToken,
+          InternetApproved = htmlChanged ? false : existing.InternetApproved
         };
         _windows[id] = updated;
         return new CreateWindowResult(updated, Created: false);
@@ -397,6 +400,7 @@ public sealed partial class ChatWindowStore
         payload = ToJsonElement(merged);
       }
 
+      var htmlChanged = !string.Equals(ExtractHtml(existing.Payload), ExtractHtml(payload), StringComparison.Ordinal);
       var updated = existing with
       {
         Title = title,
@@ -405,12 +409,45 @@ public sealed partial class ChatWindowStore
         Version = existing.Version + 1,
         UpdatedAt = DateTimeOffset.UtcNow,
         Error = error,
-        Placement = placement
+        Placement = placement,
+        InternetApproved = htmlChanged ? false : existing.InternetApproved
       };
       _windows[id] = updated;
       return updated;
     }
   }
+
+  public ChatWindow SetInternetApproved(string id, bool approved)
+  {
+    ValidateId(id);
+    lock (_gate)
+    {
+      if (!_windows.TryGetValue(id, out var existing))
+      {
+        throw new KeyNotFoundException($"Window '{id}' not found.");
+      }
+
+      if (string.Equals(existing.Status, "closed", StringComparison.Ordinal))
+      {
+        throw new InvalidOperationException($"Window '{id}' is closed.");
+      }
+
+      var updated = existing with
+      {
+        InternetApproved = approved,
+        UpdatedAt = DateTimeOffset.UtcNow
+      };
+      _windows[id] = updated;
+      return updated;
+    }
+  }
+
+  private static string? ExtractHtml(JsonElement payload) =>
+    payload.ValueKind == JsonValueKind.Object &&
+    payload.TryGetProperty("html", out var htmlProp) &&
+    htmlProp.ValueKind == JsonValueKind.String
+      ? htmlProp.GetString()
+      : null;
 
   public ChatWindow Close(string id)
   {

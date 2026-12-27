@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "./api";
+import { WINDOW_SANDBOX } from "./SandboxedHtmlFrame";
 import { useWindowBridgeRelay } from "./useWindowBridgeRelay";
 import type { UiTheme, WindowRendererProps } from "./windowRegistry";
 
@@ -78,6 +80,9 @@ export function HtmlWindowRenderer({
   const prevRequestedHeightRef = useRef<number | null>(requestedHeight);
   const [codeVersion, setCodeVersion] = useState(1);
   const [height, setHeight] = useState(requestedHeight ?? DEFAULT_INLINE_HEIGHT);
+  const [internetPrompt, setInternetPrompt] = useState<{ reason: string } | null>(null);
+  const [internetBusy, setInternetBusy] = useState(false);
+  const deniedVersionRef = useRef<number | null>(null);
 
   // Apply explicit payload.height changes without clobbering measured height on data patches.
   useEffect(() => {
@@ -93,6 +98,8 @@ export function HtmlWindowRenderer({
   useEffect(() => {
     if (prevHtmlRef.current !== html) {
       prevHtmlRef.current = html;
+      deniedVersionRef.current = null;
+      setInternetPrompt(null);
       setCodeVersion((v) => v + 1);
       onRuntimeError?.(null);
     }
@@ -137,26 +144,97 @@ export function HtmlWindowRenderer({
         });
       } else if (msg.type === "qx:escape") {
         onEscape?.();
+      } else if (msg.type === "qx:request_internet") {
+        if (deniedVersionRef.current === codeVersion) {
+          postToFrame({ type: "qx:internet_result", approved: false });
+          return;
+        }
+        const reason = typeof msg.reason === "string" ? msg.reason.slice(0, 240) : "";
+        setInternetPrompt({ reason });
       }
     };
 
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [onRuntimeError, onEscape]);
+  }, [onRuntimeError, onEscape, codeVersion, postToFrame]);
+
+  const handleInternetDecision = useCallback(async (approved: boolean) => {
+    setInternetBusy(true);
+    try {
+      if (approved) {
+        await api.setWindowInternetApproved(win.id, true);
+        setInternetPrompt(null);
+        setCodeVersion((v) => v + 1);
+      } else {
+        deniedVersionRef.current = codeVersion;
+        setInternetPrompt(null);
+        postToFrame({ type: "qx:internet_result", approved: false });
+      }
+    } finally {
+      setInternetBusy(false);
+    }
+  }, [win.id, codeVersion, postToFrame]);
 
   const tokenQuery = win.frameToken ? `&token=${encodeURIComponent(win.frameToken)}` : "";
   const src = `/api/windows/${encodeURIComponent(win.id)}/frame?v=${codeVersion}&theme=${encodeURIComponent(initialThemeRef.current)}${tokenQuery}`;
 
   return (
-    <iframe
-      ref={iframeRef}
-      className={`html-window-frame${isFullscreen ? " is-fullscreen" : ""}`}
-      data-testid={`html-frame:${win.id}`}
-      sandbox="allow-scripts"
-      title={win.title || "HTML window"}
-      src={src}
-      style={isFullscreen ? undefined : { height: `${height}px` }}
-      onLoad={handleLoad}
-    />
+    <div
+      className="html-window-shell"
+      style={isFullscreen ? { height: "100%", display: "flex", flexDirection: "column" } : undefined}
+    >
+      {internetPrompt && (
+        <div
+          className="window-internet-banner"
+          role="region"
+          aria-label="Internet access request"
+          data-testid={`internet-banner:${win.id}`}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "8px",
+            padding: "8px 12px",
+            fontSize: "12px",
+            borderBottom: "1px solid var(--line, #ddd6c8)",
+            background: "var(--surface, #f8f5ee)",
+          }}
+        >
+          <span>
+            Allow HTTPS internet access for this window?{internetPrompt.reason ? ` (${internetPrompt.reason})` : ""} Approving reloads the window.
+          </span>
+          <span style={{ display: "flex", gap: "6px", flexShrink: 0 }}>
+            <button
+              type="button"
+              className="btn compact-btn"
+              data-testid={`internet-allow:${win.id}`}
+              disabled={internetBusy}
+              onClick={() => void handleInternetDecision(true)}
+            >
+              Allow
+            </button>
+            <button
+              type="button"
+              className="btn compact-btn"
+              data-testid={`internet-deny:${win.id}`}
+              disabled={internetBusy}
+              onClick={() => void handleInternetDecision(false)}
+            >
+              Deny
+            </button>
+          </span>
+        </div>
+      )}
+      <iframe
+        ref={iframeRef}
+        className={`html-window-frame${isFullscreen ? " is-fullscreen" : ""}`}
+        data-testid={`html-frame:${win.id}`}
+        sandbox={WINDOW_SANDBOX}
+        title={win.title || "HTML window"}
+        src={src}
+        style={isFullscreen ? undefined : { height: `${height}px` }}
+        onLoad={handleLoad}
+      />
+    </div>
   );
 }
