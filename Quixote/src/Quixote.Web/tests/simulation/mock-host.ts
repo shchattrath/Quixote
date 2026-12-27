@@ -21,7 +21,7 @@ export async function mockHost(page: Page, state: string) {
   await page.route("**/api/**", (route: Route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
-    if (path === "/api/health") return route.fulfill({ json: { providers: [{ id: "claude", displayName: "Claude" }] } });
+    if (path === "/api/health") return route.fulfill({ json: { providers: [{ id: "claude", displayName: "Claude" }, { id: "other", displayName: "Other" }] } });
     if (path === "/api/session") return route.fulfill({ json: world.session });
     if (request.method() === "POST") world.posts.push({ path, body: request.postDataJSON() });
     if (path === "/api/session/prompt" && world.failNextPrompt) {
