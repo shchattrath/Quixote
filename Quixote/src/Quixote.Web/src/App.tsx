@@ -353,6 +353,11 @@ export default function App() {
       state: "Working",
       reason: null,
       pendingPermissions: [],
+      // A send from Offline or Error starts a session with the picked provider.
+      providerId:
+        current.state === "Offline" || current.state === "Error"
+          ? providerId || providers[0]?.id || null
+          : current.providerId,
       messages: [
         ...current.messages,
         { id: optimisticId, role: "user", text, timestamp: new Date().toISOString() },

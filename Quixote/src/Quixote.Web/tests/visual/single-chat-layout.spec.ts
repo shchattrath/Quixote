@@ -1,5 +1,6 @@
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { mockHost } from "../simulation/mock-host";
 
 const PROOF_DIR = process.env.QUIXOTE_PROOF_DIR || "";
 if (PROOF_DIR) test.use({ video: "on" });
@@ -77,4 +78,17 @@ test("focus is not lost when the composer is unavailable after the last tab clos
   await openWindow("a");
   await page.getByRole("button", { name: "Close Report a" }).first().click();
   await expect(page.getByTestId("message-list")).toBeFocused();
+});
+
+test("the provider picker keeps the picked provider while a send starts the session", async ({ page }) => {
+  const host = await mockHost(page, "Offline");
+  Object.assign(host.world.session, { providerId: "other" });
+  host.world.holdPrompt = true;
+  await page.reload();
+  await page.getByTestId("connection-status").and(page.locator('[data-state="Offline"]')).waitFor();
+  await page.getByTestId("provider-select").selectOption("claude");
+  await page.getByTestId("chat-input").fill("hi");
+  await page.getByTestId("chat-input").press("Enter");
+  await expect.poll(host.prompts).toEqual(["hi"]);
+  await expect(page.getByTestId("provider-select")).toHaveValue("claude");
 });
