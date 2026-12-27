@@ -417,6 +417,11 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         await WriteHtmlAsync(res, 200, html, HtmlWindowFrameRenderer.ContentSecurityPolicy).ConfigureAwait(false);
         return;
       }
+
+      if (await TryHandleWindowBridgeRouteAsync(req, res, segments).ConfigureAwait(false))
+      {
+        return;
+      }
     }
 
     if (!IsAuthorized(req))
@@ -499,6 +504,334 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     }
 
     await WriteJsonAsync(res, 404, new { error = "Not found." }).ConfigureAwait(false);
+  }
+
+  private async Task<bool> TryHandleWindowBridgeRouteAsync(
+    HttpListenerRequest req,
+    HttpListenerResponse res,
+    string[] segments)
+  {
+    if (segments.Length < 2)
+    {
+      return false;
+    }
+
+    var id = Uri.UnescapeDataString(segments[0]);
+    var sub = segments[1];
+    var isResultRoute = segments.Length == 4 &&
+      string.Equals(sub, "call", StringComparison.Ordinal) &&
+      string.Equals(segments[3], "result", StringComparison.Ordinal);
+
+    if (segments.Length != 2 && !isResultRoute)
+    {
+      return false;
+    }
+
+    if (sub is not ("state" or "tools" or "call" or "send"))
+    {
+      return false;
+    }
+
+    try
+    {
+      var isSessionAuth = IsAuthorized(req);
+      var frameTokenHeader = req.Headers["X-Quixote-Frame-Token"];
+      var hasFrameToken = !string.IsNullOrEmpty(frameTokenHeader);
+
+      if (string.Equals(sub, "state", StringComparison.Ordinal))
+      {
+        if (req.HttpMethod == "GET")
+        {
+          if (!isSessionAuth && !IsValidWindowFrameToken(id, frameTokenHeader))
+          {
+            await WriteJsonAsync(res, 401, new { ok = false, error = new { code = "UNAUTHORIZED", message = "Unauthorized." } }).ConfigureAwait(false);
+            return true;
+          }
+          var snap = _thread.GetWindowState(id);
+          await WriteJsonAsync(res, 200, new
+          {
+            ok = true,
+            windowId = id,
+            state = snap.State,
+            revision = snap.Revision,
+            stateSchemaVersion = snap.StateSchemaVersion
+          }).ConfigureAwait(false);
+          return true;
+        }
+
+        if (req.HttpMethod == "PUT")
+        {
+          if (!isSessionAuth && !IsValidWindowFrameToken(id, frameTokenHeader))
+          {
+            await WriteJsonAsync(res, 401, new { ok = false, error = new { code = "UNAUTHORIZED", message = "Unauthorized." } }).ConfigureAwait(false);
+            return true;
+          }
+          var body = await ReadJsonObjectAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
+          if (!body.TryGetPropertyValue("state", out var stateNode) || stateNode is null)
+          {
+            throw new WindowBridgeException("INVALID_ARGS", "Field 'state' is required.", 400);
+          }
+          if (!body.TryGetPropertyValue("expectedRevision", out var revNode) || revNode is null || !revNode.GetValue<int>().Equals(revNode.GetValue<int>()))
+          {
+            throw new WindowBridgeException("INVALID_ARGS", "Field 'expectedRevision' (integer) is required.", 400);
+          }
+          int expectedRevision;
+          try { expectedRevision = revNode.GetValue<int>(); }
+          catch { throw new WindowBridgeException("INVALID_ARGS", "Field 'expectedRevision' must be an integer.", 400); }
+
+          int? schemaVersion = null;
+          if (body.TryGetPropertyValue("stateSchemaVersion", out var svNode) && svNode is not null)
+          {
+            try { schemaVersion = svNode.GetValue<int>(); }
+            catch { throw new WindowBridgeException("INVALID_ARGS", "Field 'stateSchemaVersion' must be an integer.", 400); }
+          }
+
+          using var doc = JsonDocument.Parse(stateNode.ToJsonString());
+          var commit = _thread.CommitWindowState(id, doc.RootElement.Clone(), expectedRevision, schemaVersion);
+          await WriteJsonAsync(res, 200, new
+          {
+            ok = true,
+            windowId = id,
+            revision = commit.Revision,
+            stateSchemaVersion = commit.Window?.StateSchemaVersion ?? 1
+          }).ConfigureAwait(false);
+          return true;
+        }
+      }
+
+      if (string.Equals(sub, "tools", StringComparison.Ordinal))
+      {
+        if (req.HttpMethod == "GET")
+        {
+          if (!isSessionAuth && !IsValidWindowFrameToken(id, frameTokenHeader))
+          {
+            await WriteJsonAsync(res, 401, new { ok = false, error = new { code = "UNAUTHORIZED", message = "Unauthorized." } }).ConfigureAwait(false);
+            return true;
+          }
+          var snap = _thread.ListWindowTools(id);
+          await WriteJsonAsync(res, 200, new
+          {
+            ok = true,
+            windowId = id,
+            registrationGeneration = snap.Generation,
+            tools = snap.Tools
+          }).ConfigureAwait(false);
+          return true;
+        }
+
+        if (req.HttpMethod == "POST")
+        {
+          if (!IsValidWindowFrameToken(id, frameTokenHeader) && !(isSessionAuth && !hasFrameToken))
+          {
+            await WriteJsonAsync(res, 401, new { ok = false, error = new { code = "UNAUTHORIZED", message = "Unauthorized." } }).ConfigureAwait(false);
+            return true;
+          }
+          var body = await ReadJsonObjectAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
+          var tools = ParseWindowTools(body);
+          var snap = _thread.RegisterWindowTools(id, tools);
+          await WriteJsonAsync(res, 200, new
+          {
+            ok = true,
+            windowId = id,
+            registrationGeneration = snap.Generation,
+            tools = snap.Tools
+          }).ConfigureAwait(false);
+          return true;
+        }
+      }
+
+      if (string.Equals(sub, "call", StringComparison.Ordinal) && segments.Length == 2 && req.HttpMethod == "POST")
+      {
+        if (!isSessionAuth)
+        {
+          await WriteJsonAsync(res, 401, new { ok = false, error = new { code = "UNAUTHORIZED", message = "Unauthorized." } }).ConfigureAwait(false);
+          return true;
+        }
+        var body = await ReadJsonObjectAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
+        var toolName = body["tool"]?.GetValue<string>();
+        if (string.IsNullOrWhiteSpace(toolName))
+        {
+          throw new WindowBridgeException("INVALID_ARGS", "Field 'tool' is required.", 400);
+        }
+        var requestId = body["requestId"]?.GetValue<string>();
+        int? expectedRevision = null;
+        if (body.TryGetPropertyValue("expectedRevision", out var expNode) && expNode is not null)
+        {
+          try { expectedRevision = expNode.GetValue<int>(); }
+          catch { throw new WindowBridgeException("INVALID_ARGS", "Field 'expectedRevision' must be an integer.", 400); }
+        }
+        var argsJson = body.TryGetPropertyValue("args", out var argsNode) && argsNode is not null
+          ? argsNode.ToJsonString()
+          : "{}";
+        using var argsDoc = JsonDocument.Parse(argsJson);
+        var response = await _thread.CallWindowToolAsync(
+          id,
+          toolName,
+          argsDoc.RootElement.Clone(),
+          expectedRevision,
+          requestId,
+          _stop.Token).ConfigureAwait(false);
+
+        await WriteJsonAsync(res, 200, response).ConfigureAwait(false);
+        return true;
+      }
+
+      if (isResultRoute && req.HttpMethod == "POST")
+      {
+        if (!IsValidWindowFrameToken(id, frameTokenHeader) && !(isSessionAuth && !hasFrameToken))
+        {
+          await WriteJsonAsync(res, 401, new { ok = false, error = new { code = "UNAUTHORIZED", message = "Unauthorized." } }).ConfigureAwait(false);
+          return true;
+        }
+        var callId = Uri.UnescapeDataString(segments[2]);
+        var body = await ReadJsonObjectAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
+        var ok = body["ok"]?.GetValue<bool>() ?? false;
+        int? generation = null;
+        if (body.TryGetPropertyValue("registrationGeneration", out var genNode) && genNode is not null)
+        {
+          try { generation = genNode.GetValue<int>(); } catch { }
+        }
+        int? expectedRevision = null;
+        if (body.TryGetPropertyValue("expectedRevision", out var expNode) && expNode is not null)
+        {
+          try { expectedRevision = expNode.GetValue<int>(); } catch { }
+        }
+        JsonElement? resultEl = null;
+        if (body.TryGetPropertyValue("result", out var resNode) && resNode is not null)
+        {
+          using var doc = JsonDocument.Parse(resNode.ToJsonString());
+          resultEl = doc.RootElement.Clone();
+        }
+        JsonElement? nextStateEl = null;
+        if (body.TryGetPropertyValue("nextState", out var nsNode) && nsNode is not null)
+        {
+          using var doc = JsonDocument.Parse(nsNode.ToJsonString());
+          nextStateEl = doc.RootElement.Clone();
+        }
+        string? errorCode = null;
+        string? errorMessage = null;
+        if (body.TryGetPropertyValue("error", out var errNode) && errNode is JsonObject errObj)
+        {
+          errorCode = errObj["code"]?.GetValue<string>();
+          errorMessage = errObj["message"]?.GetValue<string>();
+        }
+
+        var commit = _thread.CompleteWindowToolCall(
+          id,
+          callId,
+          generation,
+          ok,
+          resultEl,
+          nextStateEl,
+          expectedRevision,
+          errorCode,
+          errorMessage);
+
+        await WriteJsonAsync(res, 200, new
+        {
+          ok = true,
+          revision = commit?.Revision
+        }).ConfigureAwait(false);
+        return true;
+      }
+
+      if (string.Equals(sub, "send", StringComparison.Ordinal) && req.HttpMethod == "POST")
+      {
+        if (!IsValidWindowFrameToken(id, frameTokenHeader) && !(isSessionAuth && !hasFrameToken))
+        {
+          await WriteJsonAsync(res, 401, new { ok = false, error = new { code = "UNAUTHORIZED", message = "Unauthorized." } }).ConfigureAwait(false);
+          return true;
+        }
+        var body = await ReadJsonObjectAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
+        string? action = null;
+        if (body.TryGetPropertyValue("action", out var actionNode) && actionNode is JsonValue actionVal)
+        {
+          actionVal.TryGetValue<string>(out action);
+        }
+        if (string.IsNullOrWhiteSpace(action))
+        {
+          throw new WindowBridgeException("INVALID_ARGS", "Field 'action' (non-empty string) is required.", 400);
+        }
+        _thread.CheckWindowSendAllowed(id);
+
+        var snap = _thread.GetWindowState(id);
+        var inputJson = body.TryGetPropertyValue("input", out var inputNode) && inputNode is not null
+          ? inputNode.ToJsonString()
+          : "{}";
+        var summary = body["summary"]?.GetValue<string>();
+        var promptText = string.IsNullOrWhiteSpace(summary)
+          ? $"[Window Action: windowId={id}, action={action}, revision={snap.Revision}]\n{inputJson}"
+          : $"[Window Action: windowId={id}, action={action}, revision={snap.Revision}] {summary}\n{inputJson}";
+
+        _ = Task.Run(async () =>
+        {
+          try
+          {
+            await _thread.SendPromptAsync([new PromptBlock("text", promptText)], _stop.Token).ConfigureAwait(false);
+          }
+          catch
+          {
+            // Prompt errors are broadcast via SSE by AgentThreadService.
+          }
+        });
+
+        await WriteJsonAsync(res, 202, new
+        {
+          ok = true,
+          windowId = id,
+          action,
+          revision = snap.Revision
+        }).ConfigureAwait(false);
+        return true;
+      }
+
+      return false;
+    }
+    catch (WindowBridgeException ex)
+    {
+      await WriteJsonAsync(res, ex.HttpStatus, ex.ToErrorPayload()).ConfigureAwait(false);
+      return true;
+    }
+  }
+
+  private bool IsValidWindowFrameToken(string windowId, string? providedToken)
+  {
+    var window = _thread.GetWindow(windowId);
+    return window is not null &&
+      !string.IsNullOrEmpty(window.FrameToken) &&
+      IsValidFrameToken(providedToken, window.FrameToken);
+  }
+
+  private static IReadOnlyList<WindowToolDescriptor> ParseWindowTools(JsonObject body)
+  {
+    if (!body.TryGetPropertyValue("tools", out var toolsNode) || toolsNode is not JsonArray arr)
+    {
+      throw new WindowBridgeException("INVALID_ARGS", "Field 'tools' (array) is required.", 400);
+    }
+
+    var list = new List<WindowToolDescriptor>(arr.Count);
+    foreach (var item in arr)
+    {
+      if (item is not JsonObject obj)
+      {
+        throw new WindowBridgeException("INVALID_ARGS", "Each tool descriptor must be an object.", 400);
+      }
+      var name = obj["name"]?.GetValue<string>();
+      if (string.IsNullOrWhiteSpace(name))
+      {
+        throw new WindowBridgeException("INVALID_ARGS", "Each tool descriptor requires 'name'.", 400);
+      }
+      var description = obj["description"]?.GetValue<string>() ?? "";
+      var mutatesState = obj["mutatesState"]?.GetValue<bool>() ?? false;
+      JsonElement? schema = null;
+      if (obj.TryGetPropertyValue("inputSchema", out var schemaNode) && schemaNode is not null)
+      {
+        using var doc = JsonDocument.Parse(schemaNode.ToJsonString());
+        schema = doc.RootElement.Clone();
+      }
+      list.Add(new WindowToolDescriptor(name, description, schema, mutatesState));
+    }
+    return list;
   }
 
   private static bool IsHtmlContentType(string? contentType)
