@@ -17,7 +17,7 @@ export function extractFrameToken(frameUrl?: string): string | undefined {
 }
 
 export function useWindowBridgeRelay({ iframeRef, windowId, frameToken }: BridgeRelayOptions): void {
-  // Relay window.quixote postMessage calls from the sandboxed iframe to Quixote.Host
+  // Relay window.quixote postMessage RPCs (qx:rpc / qx:tool_result) from the sandboxed iframe to Quixote.Host
   useEffect(() => {
     if (!windowId || !frameToken) return;
 
@@ -27,10 +27,10 @@ export function useWindowBridgeRelay({ iframeRef, windowId, frameToken }: Bridge
       const msg = event.data;
       if (!msg || typeof msg !== "object") return;
 
-      const reply = (reqId: string | undefined, ok: boolean, payload?: unknown, error?: unknown) => {
-        if (!reqId) return;
+      const replyRpc = (rid: string | undefined, ok: boolean, result?: unknown, error?: unknown) => {
+        if (!rid) return;
         iframeWin.postMessage(
-          { type: "quixote:bridge_response", reqId, ok, ...(ok ? { data: payload } : { error }) },
+          { type: "qx:rpc_res", rid, ok, ...(ok ? { result } : { error }) },
           "*",
         );
       };
@@ -42,66 +42,72 @@ export function useWindowBridgeRelay({ iframeRef, windowId, frameToken }: Bridge
       const encId = encodeURIComponent(windowId);
 
       try {
-        if (msg.type === "quixote:get_state") {
-          const res = await fetch(`/api/windows/${encId}/state`, { headers });
-          const json = await res.json();
-          reply(msg.reqId, res.ok && json.ok !== false, json, json.error ?? { code: "HTTP_ERROR", message: res.statusText });
+        if (msg.type === "qx:rpc" && typeof msg.op === "string") {
+          const payload = (msg.payload && typeof msg.payload === "object" ? msg.payload : {}) as Record<string, unknown>;
+          if (msg.op === "getState") {
+            const res = await fetch(`/api/windows/${encId}/state`, { headers });
+            const json = await res.json();
+            replyRpc(msg.rid, res.ok && json.ok !== false, json, json.error ?? { code: "HTTP_ERROR", message: res.statusText });
+            return;
+          }
+          if (msg.op === "commitState") {
+            const res = await fetch(`/api/windows/${encId}/state`, {
+              method: "PUT",
+              headers,
+              body: JSON.stringify({
+                state: payload.state,
+                expectedRevision: payload.expectedRevision,
+                stateSchemaVersion: payload.stateSchemaVersion,
+              }),
+            });
+            const json = await res.json();
+            replyRpc(msg.rid, res.ok && json.ok !== false, json, json.error ?? { code: "HTTP_ERROR", message: res.statusText });
+            return;
+          }
+          if (msg.op === "registerTools") {
+            const res = await fetch(`/api/windows/${encId}/tools`, {
+              method: "POST",
+              headers,
+              body: JSON.stringify({ tools: payload.tools ?? [] }),
+            });
+            const json = await res.json();
+            replyRpc(msg.rid, res.ok && json.ok !== false, json, json.error ?? { code: "HTTP_ERROR", message: res.statusText });
+            return;
+          }
+          if (msg.op === "send") {
+            const res = await fetch(`/api/windows/${encId}/send`, {
+              method: "POST",
+              headers,
+              body: JSON.stringify({
+                action: payload.action,
+                input: payload.input,
+                summary: payload.summary,
+              }),
+            });
+            const json = await res.json();
+            replyRpc(msg.rid, res.ok && json.ok !== false, json, json.error ?? { code: "HTTP_ERROR", message: res.statusText });
+            return;
+          }
+          replyRpc(msg.rid, false, undefined, { code: "UNKNOWN_OP", message: `Unknown bridge op '${msg.op}'.` });
           return;
         }
-        if (msg.type === "quixote:commit_state") {
-          const res = await fetch(`/api/windows/${encId}/state`, {
-            method: "PUT",
-            headers,
-            body: JSON.stringify({
-              state: msg.state,
-              expectedRevision: msg.expectedRevision,
-              stateSchemaVersion: msg.stateSchemaVersion,
-            }),
-          });
-          const json = await res.json();
-          reply(msg.reqId, res.ok && json.ok !== false, json, json.error ?? { code: "HTTP_ERROR", message: res.statusText });
-          return;
-        }
-        if (msg.type === "quixote:register_tools") {
-          const res = await fetch(`/api/windows/${encId}/tools`, {
-            method: "POST",
-            headers,
-            body: JSON.stringify({ tools: msg.tools ?? [] }),
-          });
-          const json = await res.json();
-          reply(msg.reqId, res.ok && json.ok !== false, json, json.error ?? { code: "HTTP_ERROR", message: res.statusText });
-          return;
-        }
-        if (msg.type === "quixote:send") {
-          const res = await fetch(`/api/windows/${encId}/send`, {
-            method: "POST",
-            headers,
-            body: JSON.stringify({
-              action: msg.action,
-              input: msg.input,
-              summary: msg.summary,
-            }),
-          });
-          const json = await res.json();
-          reply(msg.reqId, res.ok && json.ok !== false, json, json.error ?? { code: "HTTP_ERROR", message: res.statusText });
-          return;
-        }
-        if (msg.type === "quixote:tool_result" && typeof msg.callId === "string") {
-          await fetch(`/api/windows/${encId}/call/${encodeURIComponent(msg.callId)}/result`, {
+
+        if (msg.type === "qx:tool_result" && typeof msg.requestId === "string") {
+          await fetch(`/api/windows/${encId}/call/${encodeURIComponent(msg.requestId)}/result`, {
             method: "POST",
             headers,
             body: JSON.stringify({
               ok: Boolean(msg.ok),
-              registrationGeneration: msg.registrationGeneration,
+              registrationGeneration: msg.generation,
               result: msg.result,
               nextState: msg.nextState,
               expectedRevision: msg.expectedRevision,
-              error: msg.error,
+              error: msg.ok ? undefined : { code: msg.errorCode ?? "TOOL_ERROR", message: msg.errorMessage ?? "Tool error" },
             }),
           });
         }
       } catch (err) {
-        reply(msg.reqId, false, undefined, {
+        replyRpc(msg.rid, false, undefined, {
           code: "BRIDGE_ERROR",
           message: err instanceof Error ? err.message : String(err),
         });
@@ -120,7 +126,7 @@ export function useWindowBridgeRelay({ iframeRef, windowId, frameToken }: Bridge
       const detail = (event as CustomEvent<Record<string, unknown>>).detail;
       if (!detail || detail.windowId !== windowId) return;
       iframeRef.current?.contentWindow?.postMessage(
-        { type: "quixote:tool_call", ...detail },
+        { type: "qx:tool_call", ...detail },
         "*",
       );
     };
