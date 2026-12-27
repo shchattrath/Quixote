@@ -241,6 +241,7 @@ test("after an error, a new message restarts the session even with one queued", 
   await input.fill("waiting");
   await input.press("Enter");
   await host.setState("Error");
+  await expect(page.getByTestId("connection-status")).toHaveAttribute("data-state", "Error");
   await input.fill("restart");
   await input.press("Enter");
   await expect.poll(host.prompts).toEqual(["restart"]);
