@@ -45,6 +45,7 @@ public sealed class AgentThreadService : IAsyncDisposable
   private readonly WindowBridgeRouter _bridge = new();
   private readonly object _gate = new();
   private readonly SemaphoreSlim _promptGate = new(1, 1);
+  private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
   private readonly List<ThreadMessage> _messages = [];
   private readonly Dictionary<string, int> _toolIndex = new(StringComparer.Ordinal);
   private readonly Dictionary<string, PermissionRequest> _pendingPermissions = new(StringComparer.Ordinal);
@@ -56,6 +57,9 @@ public sealed class AgentThreadService : IAsyncDisposable
   private int _streamThoughtIndex = -1;
   private int _activePlanIndex = -1;
   private string? _lastReason;
+  private string? _activeProviderId;
+  private long _runtimeGeneration;
+  private bool _switching;
   private bool _framingSent;
   private bool _allowAllForSession;
 
@@ -98,38 +102,83 @@ public sealed class AgentThreadService : IAsyncDisposable
     bool reset = false,
     CancellationToken ct = default)
   {
-    ClearPendingPermissions();
-    IReadOnlyList<ChatWindow>? windowsToClose = null;
-    lock (_gate)
+    await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
+    try
     {
-      EndStreams();
-      _toolIndex.Clear();
-      _framingSent = false;
-      _allowAllForSession = false;
-
-      if (reset)
+      IReadOnlyList<ChatWindow>? windowsToClose = null;
+      string? previousProviderId;
+      lock (_gate)
       {
-        _messages.Clear();
-        windowsToClose = _windows.List(includeClosed: true);
-        _windows.Clear();
+        _runtimeGeneration++;
+        _switching = true;
+        previousProviderId = reset ? null : _activeProviderId;
+        EndStreams();
+        _toolIndex.Clear();
+        _framingSent = false;
+        _allowAllForSession = false;
+
+        if (reset)
+        {
+          _messages.Clear();
+          windowsToClose = _windows.List(includeClosed: true);
+          _windows.Clear();
+          _lastReason = null;
+          _activeProviderId = null;
+        }
+      }
+
+      ClearPendingPermissions();
+
+      if (windowsToClose is not null)
+      {
+        foreach (var win in windowsToClose)
+        {
+          _bridge.OnWindowClosed(win.Id);
+        }
+      }
+
+      if (_runtime.State is RuntimeConnectionState.Working or RuntimeConnectionState.Stalled or RuntimeConnectionState.WaitingPermission)
+      {
+        try
+        {
+          await _runtime.CancelTurnAsync(ct).ConfigureAwait(false);
+        }
+        catch
+        {
+          // Best-effort cancel of outgoing turn before replacing runtime.
+        }
+      }
+
+      await _runtime.StartAsync(cwd, mcpServers, options, ct).ConfigureAwait(false);
+
+      lock (_gate)
+      {
         _lastReason = null;
+        var nextProviderId = _runtime.ProviderId ?? options.ProviderId;
+        if (!reset &&
+            previousProviderId is not null &&
+            !string.Equals(previousProviderId, nextProviderId, StringComparison.OrdinalIgnoreCase) &&
+            _messages.Count > 0)
+        {
+          _messages.Add(new ThreadMessage(
+            Guid.NewGuid().ToString("N"),
+            "system",
+            $"Switched provider to {nextProviderId}. Fresh provider context — prior messages are not shared.",
+            DateTimeOffset.UtcNow));
+        }
+        _activeProviderId = nextProviderId;
       }
-    }
 
-    if (windowsToClose is not null)
+      return GetSnapshot();
+    }
+    finally
     {
-      foreach (var win in windowsToClose)
+      lock (_gate)
       {
-        _bridge.OnWindowClosed(win.Id);
+        _switching = false;
       }
+      _lifecycleGate.Release();
     }
-
-    await _runtime.StartAsync(cwd, mcpServers, options, ct).ConfigureAwait(false);
-    lock (_gate)
-    {
-      _lastReason = null;
-    }
-    return GetSnapshot();
   }
 
   public async Task<TurnResult> SendPromptAsync(IReadOnlyList<PromptBlock> blocks, CancellationToken ct = default)
@@ -160,8 +209,14 @@ public sealed class AgentThreadService : IAsyncDisposable
       var combined = string.Join("\n", blocks.Select(b => b.Text));
       IReadOnlyList<PromptBlock> outboundBlocks = blocks;
       var prependedFraming = false;
+      long startGeneration;
       lock (_gate)
       {
+        if (_switching)
+        {
+          throw new InvalidOperationException("Cannot send prompt while runtime is switching.");
+        }
+        startGeneration = _runtimeGeneration;
         EndStreams();
         _messages.Add(new ThreadMessage(
           Guid.NewGuid().ToString("N"),
@@ -181,7 +236,10 @@ public sealed class AgentThreadService : IAsyncDisposable
       {
         lock (_gate)
         {
-          _framingSent = true;
+          if (_runtimeGeneration == startGeneration)
+          {
+            _framingSent = true;
+          }
         }
       }
       return result;
@@ -549,14 +607,28 @@ public sealed class AgentThreadService : IAsyncDisposable
 
   public async Task<SessionSnapshot> StopAsync(CancellationToken ct = default)
   {
-    lock (_gate)
+    await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
+    try
     {
-      _pendingPermissions.Clear();
-      _allowAllForSession = false;
-      EndStreams();
+      lock (_gate)
+      {
+        _runtimeGeneration++;
+        _switching = true;
+        _allowAllForSession = false;
+        EndStreams();
+      }
+      ClearPendingPermissions();
+      await _runtime.StopAsync(ct).ConfigureAwait(false);
+      return GetSnapshot();
     }
-    await _runtime.StopAsync(ct).ConfigureAwait(false);
-    return GetSnapshot();
+    finally
+    {
+      lock (_gate)
+      {
+        _switching = false;
+      }
+      _lifecycleGate.Release();
+    }
   }
 
   public (Guid Id, ChannelReader<SseEvent> Reader) Subscribe()
@@ -616,6 +688,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     string messageId;
     lock (_gate)
     {
+      if (_switching) return;
       if (_streamTextIndex < 0)
       {
         _streamText.Clear();
@@ -643,6 +716,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     string messageId;
     lock (_gate)
     {
+      if (_switching) return;
       if (_streamThoughtIndex < 0)
       {
         _streamThought.Clear();
@@ -669,6 +743,7 @@ public sealed class AgentThreadService : IAsyncDisposable
   {
     lock (_gate)
     {
+      if (_switching) return;
       if (string.IsNullOrWhiteSpace(planText))
       {
         if (_activePlanIndex >= 0 && _activePlanIndex < _messages.Count)
@@ -703,6 +778,7 @@ public sealed class AgentThreadService : IAsyncDisposable
   {
     lock (_gate)
     {
+      if (_switching) return;
       EndStreams();
       if (_toolIndex.TryGetValue(tool.Id, out var index) && index < _messages.Count)
       {
@@ -736,6 +812,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     string? autoOptionId = null;
     lock (_gate)
     {
+      if (_switching) return;
       if (_allowAllForSession)
       {
         autoOptionId = TryPickAllowOnceOptionId(request.Options);
@@ -760,6 +837,7 @@ public sealed class AgentThreadService : IAsyncDisposable
   {
     lock (_gate)
     {
+      if (_switching) return;
       _pendingPermissions.Clear();
       _allowAllForSession = false;
       EndStreams();
