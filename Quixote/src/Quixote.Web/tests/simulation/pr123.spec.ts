@@ -40,6 +40,7 @@ test("recovery: the running turn fails with a message waiting", async ({ page })
   await page.getByRole("textbox", { name: "Prompt" }).press("Enter");
   // checks
   await host.endTurn("The turn failed");
+  await expect(page.getByText("Queue paused: turn failed")).toBeVisible();
   await evidence(page, "after the turn failed", host.world.posts);
   expect(host.prompts()).toEqual([]);
   // blind user, after being shown the new screen

@@ -24,8 +24,6 @@ export function WorkspaceTabs({
   onCloseWindow,
   onToggleSplitView,
 }: WorkspaceTabsProps) {
-  const hasSubwindows = windows.some((w) => w.kind !== "chat");
-
   return (
     <nav className="workspace-tabbar" aria-label="Workspace windows" data-testid="workspace-tabbar">
       <div className="workspace-tabs-list">
@@ -66,20 +64,18 @@ export function WorkspaceTabs({
         })}
       </div>
 
-      {(hasSubwindows || splitView) && (
-        <div className="workspace-tabbar-actions">
-          <button
-            type="button"
-            className={`btn compact-btn ${splitView ? "is-active" : ""}`}
-            data-testid="toggle-split-view"
-            aria-pressed={splitView}
-            onClick={onToggleSplitView}
-            title="Toggle Split View"
-          >
-            <Columns2 size={13} /> Split View
-          </button>
-        </div>
-      )}
+      <div className="workspace-tabbar-actions">
+        <button
+          type="button"
+          className={`btn compact-btn ${splitView ? "is-active" : ""}`}
+          data-testid="toggle-split-view"
+          aria-pressed={splitView}
+          onClick={onToggleSplitView}
+          title="Toggle Split View"
+        >
+          <Columns2 size={13} /> Split View
+        </button>
+      </div>
     </nav>
   );
 }

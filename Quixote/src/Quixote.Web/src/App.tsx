@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Activity, ArrowUp, MessageSquare, Play, RotateCw, Square } from "lucide-react";
+import { ArrowUp, Play, RotateCw, Square } from "lucide-react";
 import { ActivityStack, ThinkingIndicator } from "./ActivityStack";
 import { api } from "./api";
 import { FollowUpQueue } from "./FollowUpQueue";
@@ -7,7 +7,6 @@ import { isTurnActive, useFollowUpQueue } from "./useFollowUpQueue";
 import { ChatWindowCard } from "./ChatWindowCard";
 import { MarkdownContent } from "./MarkdownContent";
 import { SettingsMenu } from "./SettingsMenu";
-import { SidebarSection } from "./SidebarSection";
 import { SubwindowRunner } from "./SubwindowRunner";
 import { WorkspaceTabs } from "./WorkspaceTabs";
 import {
@@ -354,6 +353,11 @@ export default function App() {
       state: "Working",
       reason: null,
       pendingPermissions: [],
+      // A send from Offline or Error starts a session with the picked provider.
+      providerId:
+        current.state === "Offline" || current.state === "Error"
+          ? providerId || providers[0]?.id || null
+          : current.providerId,
       messages: [
         ...current.messages,
         { id: optimisticId, role: "user", text, timestamp: new Date().toISOString() },
@@ -459,6 +463,21 @@ export default function App() {
       ? activeWorkspaceWindow
       : workspace.windows.find((w) => w.kind !== "chat") ?? null;
 
+  // Closing a tab removes the focused button, so hand focus to what took its place.
+  const windowCount = useRef(workspace.windows.length);
+  useEffect(() => {
+    const closed = workspace.windows.length < windowCount.current;
+    windowCount.current = workspace.windows.length;
+    if (!closed) return;
+    if (workspace.windows.length > 1) {
+      document.querySelector<HTMLElement>(".workspace-tab.is-active button")?.focus();
+    } else if (inputRef.current && !inputRef.current.disabled) {
+      inputRef.current.focus();
+    } else {
+      listRef.current?.focus();
+    }
+  }, [workspace.windows.length]);
+
   const handleSelectWorkspaceWindow = (id: string) => {
     setWorkspace((current) => ({ ...current, activeWindowId: id }));
   };
@@ -541,7 +560,7 @@ export default function App() {
             aria-label="Provider"
             data-testid="provider-select"
             title={providers.find((provider) => provider.id === providerId)?.displayName || providerId || "Provider"}
-            value={providerId}
+            value={(isRunning && session.providerId) || providerId}
             disabled={isRunning || busy}
             onChange={(event) => setProviderId(event.target.value)}
           >
@@ -613,77 +632,22 @@ export default function App() {
         </div>
       )}
 
-      <WorkspaceTabs
-        windows={workspace.windows}
-        activeWindowId={workspace.activeWindowId}
-        splitView={workspace.splitView}
-        onSelectWindow={handleSelectWorkspaceWindow}
-        onCloseWindow={handleCloseWorkspaceWindow}
-        onToggleSplitView={handleToggleSplitView}
-      />
+      {workspace.windows.length > 1 && (
+        <WorkspaceTabs
+          windows={workspace.windows}
+          activeWindowId={workspace.activeWindowId}
+          splitView={workspace.splitView}
+          onSelectWindow={handleSelectWorkspaceWindow}
+          onCloseWindow={handleCloseWorkspaceWindow}
+          onToggleSplitView={handleToggleSplitView}
+        />
+      )}
 
       <div
         ref={workspaceBodyRef}
         className={`workspace-body ${workspace.splitView && splitSubwindow ? "is-split" : ""}`}
         data-testid="workspace-body"
       >
-        {(workspace.splitView || activeWorkspaceWindow.kind === "chat") && (
-          <aside className="workspace-sidebar" data-testid="workspace-sidebar" aria-label="Workspace sidebar">
-          <SidebarSection
-            id="conversations"
-            title="Conversations"
-            icon={<MessageSquare size={13} />}
-            badge={workspace.windows.filter((w) => w.kind === "chat").length}
-            defaultOpen
-          >
-            <div className="sidebar-list">
-              {workspace.windows
-                .filter((w) => w.kind === "chat")
-                .map((win) => (
-                  <button
-                    key={win.id}
-                    type="button"
-                    className={`sidebar-item ${win.id === workspace.activeWindowId ? "is-active" : ""}`}
-                    onClick={() => handleSelectWorkspaceWindow(win.id)}
-                  >
-                    <span className="sidebar-item-label">{win.title}</span>
-                    <span className="sidebar-item-meta">{win.kind}</span>
-                  </button>
-                ))}
-            </div>
-          </SidebarSection>
-
-          <SidebarSection
-            id="status"
-            title="Status Tracker"
-            icon={<Activity size={13} />}
-            badge={STATE_LABELS[session.state]}
-            defaultOpen
-          >
-            <div className="sidebar-status-grid">
-              <div className="sidebar-status-row">
-                <span className="sidebar-status-key">State</span>
-                <span className="sidebar-status-val">{STATE_LABELS[session.state]}</span>
-              </div>
-              <div className="sidebar-status-row">
-                <span className="sidebar-status-key">Provider</span>
-                <span className="sidebar-status-val">
-                  {providers.find((p) => p.id === (session.providerId || providerId))?.displayName ||
-                    session.providerId ||
-                    providerId ||
-                    "None"}
-                </span>
-              </div>
-              <div className="sidebar-status-row">
-                <span className="sidebar-status-key">Subwindows</span>
-                <span className="sidebar-status-val">
-                  {workspace.windows.filter((w) => w.kind !== "chat").length}
-                </span>
-              </div>
-            </div>
-          </SidebarSection>
-        </aside>
-        )}
         {(workspace.splitView || activeWorkspaceWindow.kind === "chat") && (
           <div
             className="workspace-chat-pane"
@@ -697,6 +661,7 @@ export default function App() {
               className="chat-thread"
               data-testid="message-list"
               ref={listRef}
+              tabIndex={-1}
               onScroll={handleThreadScroll}
             >
         {session.messages.length === 0 && !showStandaloneThinking && (
