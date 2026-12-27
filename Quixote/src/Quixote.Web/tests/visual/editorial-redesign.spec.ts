@@ -78,7 +78,8 @@ test("sending from bottom scrolls new prompt into view; scrolled-up stays put", 
   await page.waitForTimeout(50);
 
   await input.fill("Another prompt while scrolled up");
-  await page.getByRole("button", { name: "Send" }).click();
+  // The first turn is still running, so this one lines up in the queue.
+  await page.getByRole("button", { name: "Queue follow-up" }).click();
   await expect(page.getByText("Another prompt while scrolled up")).toBeAttached();
 
   const scrollTopAfter = await list.evaluate((el) => el.scrollTop);

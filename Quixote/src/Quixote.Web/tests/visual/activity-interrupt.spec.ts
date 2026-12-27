@@ -210,7 +210,7 @@ test("Activity Stack collapses/expands and shows live Thinking timer while Worki
   }
 });
 
-test("Composer stays enabled and interrupts via POST /api/session/prompt while Working or Stalled", async ({
+test("Composer stays enabled and queues follow-ups while Working or Stalled", async ({
   page,
 }) => {
   const sentPrompts: string[] = [];
@@ -279,10 +279,11 @@ test("Composer stays enabled and interrupts via POST /api/session/prompt while W
   await expect(sendBtn).toBeEnabled();
   await input.fill("Interrupt while working");
   await expect(sendBtn).toHaveAttribute("data-mode", "send");
-  await expect(sendBtn).toHaveAttribute("aria-label", "Cancel and send");
+  await expect(sendBtn).toHaveAttribute("aria-label", "Queue follow-up");
   expect(await sendBtn.boundingBox()).toMatchObject({ width: 34, height: 34 });
   await sendBtn.click();
-  await expect.poll(() => sentPrompts).toEqual(["Interrupt while working"]);
+  await expect(page.getByTestId("queued-item")).toContainText("Interrupt while working");
+  expect(sentPrompts).toEqual([]);
 
   // Enabled while Stalled (Stop when draft empty, Send when draft entered)
   currentState = "Stalled";
@@ -293,10 +294,8 @@ test("Composer stays enabled and interrupts via POST /api/session/prompt while W
   await expect(sendBtn).toHaveAttribute("data-mode", "send");
   await expect(sendBtn).toBeEnabled();
   await sendBtn.click();
-  await expect.poll(() => sentPrompts).toEqual([
-    "Interrupt while working",
-    "Interrupt while stalled",
-  ]);
+  await expect(page.getByTestId("queued-item")).toContainText("Interrupt while stalled");
+  expect(sentPrompts).toEqual([]);
 
   // Configured providers allow offline drafting. An empty draft cannot send.
   currentState = "Offline";
@@ -368,13 +367,16 @@ test("restore a pending permission and interrupt without losing the replacement 
   if (PROOF_DIR) await page.screenshot({ path: path.join(PROOF_DIR, "interrupt-1-edit.png") });
   await page.getByTestId("chat-input").fill(second.text);
   await page.getByTestId("chat-send").click();
+  await emit("permission_resolved", { requestId: "edit", optionId: null });
+  await emit("state", { state: "Working" });
+  await page.route("**/api/session", (route) => route.fulfill({ json: { ...ready, state: "Working" } }), { times: 1 });
+  await page.getByRole("button", { name: `Interrupt and send: ${second.text}` }).click();
   const replacement = await prompt.promise;
   expect(replacement.request().postDataJSON()).toEqual({ text: second.text, cwd: "." });
 
   // Release the cancelled edit’s snapshot only after the read permission appears.
   const stale = Promise.withResolvers<Route>();
   await page.route("**/api/session", (route) => stale.resolve(route), { times: 1 });
-  await emit("permission_resolved", { requestId: "edit", optionId: null });
   await emit("state", { state: "Ready" });
   await emit("turn_completed", { stopReason: "cancelled" });
   const refresh = await stale.promise;
