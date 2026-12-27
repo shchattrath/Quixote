@@ -6,6 +6,7 @@ export async function mockHost(page: Page, state: string) {
     session: { sessionId: "s", state, providerId: "claude", cwd: ".", messages: [] as object[], pendingPermissions: [] },
     posts: [] as { path: string; body: any }[],
     failNextPrompt: false,
+    holdPrompt: false,
   };
   await page.addInitScript(() => {
     class Stream extends EventTarget {
@@ -26,6 +27,10 @@ export async function mockHost(page: Page, state: string) {
     if (path === "/api/session/prompt" && world.failNextPrompt) {
       world.failNextPrompt = false;
       return route.fulfill({ status: 500, json: { error: "send failed" } });
+    }
+    if (path === "/api/session/prompt" && world.holdPrompt) {
+      world.holdPrompt = false;
+      return; // left unanswered, like a turn that is still running
     }
     return route.fulfill({ json: { stopReason: "end_turn" } });
   });

@@ -1,5 +1,6 @@
 import path from "node:path";
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { mockHost } from "../simulation/mock-host";
 
 const PROOF_DIR = process.env.QUIXOTE_PROOF_DIR || "";
 if (PROOF_DIR) test.use({ video: "on" });
@@ -213,4 +214,35 @@ test("after the session changes, the send button never says it queues when it se
   await expect(page.getByRole("button", { name: "Resume queue" })).toHaveCount(0);
   await page.getByTestId("chat-input").fill("Fresh");
   await expect(page.getByTestId("chat-send")).toHaveAttribute("aria-label", "Send");
+});
+
+test("a follow-up typed while a send is starting the session is sent in that session", async ({ page }) => {
+  const host = await mockHost(page, "Offline");
+  const input = page.getByTestId("chat-input");
+  Object.assign(host.world.session, { sessionId: null });
+  host.world.holdPrompt = true;
+  await input.fill("first");
+  await input.press("Enter");
+  await expect.poll(host.prompts).toEqual(["first"]);
+  await input.fill("second");
+  await input.press("Enter");
+  Object.assign(host.world.session, { sessionId: "new" });
+  await host.setState("Starting");
+  await host.setState("Ready");
+  await host.setState("Working");
+  await expect(page.getByTestId("queued-item")).not.toContainText("previous session");
+  await host.endTurn();
+  await expect.poll(host.prompts).toEqual(["first", "second"]);
+});
+
+test("after an error, a new message restarts the session even with one queued", async ({ page }) => {
+  const host = await mockHost(page, "Working");
+  const input = page.getByTestId("chat-input");
+  await input.fill("waiting");
+  await input.press("Enter");
+  await host.setState("Error");
+  await input.fill("restart");
+  await input.press("Enter");
+  await expect.poll(host.prompts).toEqual(["restart"]);
+  await expect(page.getByTestId("queued-item")).toContainText("waiting");
 });

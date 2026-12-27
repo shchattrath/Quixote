@@ -101,6 +101,7 @@ export default function App() {
   const sessionEpochRef = useRef(0);
   const openingStateEpoch = useRef(0);
   const turnCompletedRef = useRef<(stopReason?: string, error?: string | null) => void>(() => {});
+  const adoptSessionRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -187,6 +188,8 @@ export default function App() {
           awaitingState = false;
         }
         setSession((current) => applyStateEvent(current, data));
+        // The host reports Working only after the new session exists.
+        if (data.state === "Working") adoptSessionRef.current();
       },
       onTextChunk: (data) => {
         bump();
@@ -211,6 +214,7 @@ export default function App() {
       onTurnCompleted: (data) => {
         if (data.error) setError(data.error);
         turnCompletedRef.current(data.stopReason, data.error);
+        adoptSessionRef.current();
         void refreshSession("turn").catch(() => {});
       },
       onWindowCreated: (win) => {
@@ -319,11 +323,32 @@ export default function App() {
     session.state === "WaitingPermission" ||
     ((session.state === "Offline" || session.state === "Error") && hasProvider);
 
+  // A send from Offline or Error creates a session, and state events do not carry its id.
+  const startingRef = useRef(false);
+  const [starting, setStarting] = useState(false);
+  const markStarting = (next: boolean) => {
+    startingRef.current = next;
+    setStarting(next);
+  };
+  const adoptStartedSession = () => {
+    void api
+      .session()
+      .then(({ sessionId, providerId }) => {
+        setSession((current) => ({ ...current, sessionId, providerId }));
+        markStarting(false);
+      })
+      .catch(() => {});
+  };
+  adoptSessionRef.current = () => {
+    if (startingRef.current) adoptStartedSession();
+  };
+
   const sendPrompt = (text: string, onFail: () => void) => {
     sessionEpochRef.current += 1;
     openingStateEpoch.current = 0;
     const optimisticId = `user-${Date.now()}`;
     setError("");
+    if (session.state === "Offline" || session.state === "Error") markStarting(true);
     setSession((current) => ({
       ...current,
       state: "Working",
@@ -338,6 +363,7 @@ export default function App() {
     const fail = (message: string) => {
       setError(message);
       onFail();
+      markStarting(false);
       void refreshSession("turn").catch(() => {
         setSession((current) => ({
           ...current,
@@ -358,11 +384,12 @@ export default function App() {
   };
 
   const readSession = useCallback(() => refreshSession("turn"), [refreshSession]);
-  const queue = useFollowUpQueue({ session, disconnected: sseDisconnected, readSession, send: sendPrompt });
+  const queue = useFollowUpQueue({ session, disconnected: sseDisconnected, starting, readSession, send: sendPrompt });
   turnCompletedRef.current = queue.turnCompleted;
 
   const canCancel = isTurnActive(session.state);
-  const willQueue = canCancel || queue.hasPending;
+  // Outside Ready a send must go straight through, so that it can restart a stopped session.
+  const willQueue = canCancel || (queue.hasPending && session.state === "Ready");
 
   const handleSend = () => {
     const text = draft.trim();

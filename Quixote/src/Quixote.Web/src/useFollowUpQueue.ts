@@ -8,9 +8,14 @@ export interface QueuedFollowUp {
   sessionId: string | null;
 }
 
+/** Marks a message typed while a send is still starting its session, whose id is not known yet. */
+export const PENDING_SESSION = "pending";
+
 interface Options {
   session: SessionSnapshot;
   disconnected: boolean;
+  /** A send is starting a new session and its id has not been read back. */
+  starting: boolean;
   /** Reads the host's current session; state events do not carry the session id. */
   readSession: () => Promise<SessionSnapshot>;
   send: (text: string, onFail: () => void) => void;
@@ -20,7 +25,7 @@ export const isTurnActive = (state: ConnectionState) =>
   state === "Working" || state === "Stalled" || state === "WaitingPermission";
 
 /** Holds follow-ups on the client and hands them to the host one finished turn at a time. */
-export function useFollowUpQueue({ session, disconnected, readSession, send }: Options) {
+export function useFollowUpQueue({ session, disconnected, starting, readSession, send }: Options) {
   const [items, setItems] = useState<QueuedFollowUp[]>([]);
   const [paused, setPaused] = useState<string | null>(null);
   // Set only by a clean turn end: the host reports Ready before it reports the outcome.
@@ -76,11 +81,20 @@ export function useFollowUpQueue({ session, disconnected, readSession, send }: O
     }
   };
 
-  const next = items.find((item) => item.sessionId === session.sessionId);
+  const next = items.find((item) => item.sessionId === session.sessionId || item.sessionId === PENDING_SESSION);
+
+  useEffect(() => {
+    if (starting || !itemsRef.current.some((item) => item.sessionId === PENDING_SESSION)) return;
+    update(
+      itemsRef.current.map((item) =>
+        item.sessionId === PENDING_SESSION ? { ...item, sessionId: session.sessionId } : item,
+      ),
+    );
+  }, [starting, session.sessionId, items]);
 
   useEffect(() => {
     if (isTurnActive(session.state)) setReleased(false);
-    else if (session.state !== "Ready") pause("session stopped");
+    else if (session.state !== "Ready" && !(starting && session.state === "Starting")) pause("session stopped");
   }, [session.state]);
 
   useEffect(() => {
@@ -88,10 +102,10 @@ export function useFollowUpQueue({ session, disconnected, readSession, send }: O
   }, [disconnected]);
 
   useEffect(() => {
-    if (next && released && !paused && !disconnected && session.state === "Ready") {
+    if (next && next.sessionId !== PENDING_SESSION && released && !paused && !disconnected && session.state === "Ready") {
       void dispatch(next.id, false);
     }
-  }, [next?.id, released, paused, disconnected, session.state]);
+  }, [next?.id, next?.sessionId, released, paused, disconnected, session.state]);
 
   return {
     items,
@@ -103,7 +117,7 @@ export function useFollowUpQueue({ session, disconnected, readSession, send }: O
       if (!next) updatePaused(null);
       update([
         ...itemsRef.current,
-        { id: `queued-${Date.now()}-${Math.random()}`, text, sessionId: session.sessionId },
+        { id: `queued-${Date.now()}-${Math.random()}`, text, sessionId: starting ? PENDING_SESSION : session.sessionId },
       ]);
       // The turn result can be lost while disconnected, so never wait silently for it.
       if (disconnected) pause("connection lost");

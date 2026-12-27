@@ -1,4 +1,4 @@
-import { isTurnActive, type QueuedFollowUp } from "./useFollowUpQueue";
+import { isTurnActive, PENDING_SESSION, type QueuedFollowUp } from "./useFollowUpQueue";
 import type { ConnectionState } from "./types";
 
 interface Props {
@@ -33,7 +33,7 @@ export function FollowUpQueue({ items, paused, sessionId, state, canEdit, onSend
       {waiting && <p className="follow-up-note">Answer the permission request first</p>}
       <ol>
         {items.map((item) => {
-          const held = item.sessionId !== sessionId;
+          const held = item.sessionId !== sessionId && item.sessionId !== PENDING_SESSION;
           const excerpt = item.text.slice(0, 40);
           return (
             <li key={item.id} data-testid="queued-item">
