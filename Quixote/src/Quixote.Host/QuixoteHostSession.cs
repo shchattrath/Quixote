@@ -16,11 +16,11 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 {
   public const int MaxWindowBodyBytes = 512 * 1024;
   public const string DefaultAgentFraming = """
-    [Quixote UI Windows] You can render interactive HTML/CSS/JS windows directly in chat using `qx win`:
-    1. Write a self-contained HTML file (inline CSS/JS; use CSS vars `--canvas`, `--surface`, `--ink`, `--muted`, `--sans`, `--mono`).
-    2. Render or update it: `qx win html --id <short-id> --title "<Title>" --file <path.html>` (optional: `--height <px>`, `--bump` to move an updated window to the bottom).
-    3. Push live data without reloading HTML: `qx win data <short-id> --json '{"key":"value"}'` (optional: `--bump`; consumed via `window.quixote.onData(fn)`).
-    4. Close when done: `qx win close <short-id>`.
+    [Quixote Interactive Windows] Render self-contained HTML/CSS/JS mini-apps via `qx win` (use CSS vars `--canvas`, `--surface`, `--ink`, `--muted`, `--sans`, `--mono`):
+    1. Create/update: `qx win html --id <id> --title "<Title>" --file <path.html>` (optional `--height <px>`, `--bump`). Close: `qx win close <id>`.
+    2. Durable state (0 LLM calls): call `const { state, revision } = await window.quixote.getState()` on load and `await window.quixote.commitState(nextState, revision)` on every local edit (sliders, drags, checkboxes).
+    3. Agent-steerable tools: call `await window.quixote.registerTools([{ name, description, inputSchema, mutatesState }])` and handle calls in `window.quixote.onToolCall(async ({ tool, args, expectedRevision }) => ({ result, nextState, expectedRevision }))`. Inspect/call via `qx win state <id>`, `qx win tools <id>`, `qx win call <id> <tool> '<json>'`.
+    4. Open-ended AI controls: embed natural-language inputs directly inside native controls (e.g. a dropdown or pill) and call `await window.quixote.send(action, input, summary)` — each window has its own persistent subagent, so avoid gimmicky third-person "Ask AI" buttons.
     """;
   private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
