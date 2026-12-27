@@ -125,6 +125,9 @@ export const api = {
     if (handlers.onWindowUpdate) {
       listen<import("./workspaceState").WorkspaceWindowPayload>("window.update", handlers.onWindowUpdate);
     }
+    listen<Record<string, unknown>>("window_tool_call", (data) => {
+      window.dispatchEvent(new CustomEvent("quixote:window_tool_call", { detail: data }));
+    });
 
     return () => source.close();
   },

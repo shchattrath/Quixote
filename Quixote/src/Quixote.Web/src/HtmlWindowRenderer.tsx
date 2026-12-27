@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useWindowBridgeRelay } from "./useWindowBridgeRelay";
 import type { UiTheme, WindowRendererProps } from "./windowRegistry";
 
 const MIN_INLINE_HEIGHT = 120;
@@ -71,6 +72,7 @@ export function HtmlWindowRenderer({
   const requestedHeight = readRequestedHeight(win.payload);
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  useWindowBridgeRelay({ iframeRef, windowId: win.id, frameToken: win.frameToken ?? undefined });
   const initialThemeRef = useRef<UiTheme>(theme);
   const prevHtmlRef = useRef<string>(html);
   const prevRequestedHeightRef = useRef<number | null>(requestedHeight);

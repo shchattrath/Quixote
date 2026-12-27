@@ -42,6 +42,7 @@ public sealed class AgentThreadService : IAsyncDisposable
   private readonly IProviderRuntime _runtime;
   private readonly string? _sessionFraming;
   private readonly ChatWindowStore _windows = new();
+  private readonly WindowBridgeRouter _bridge = new();
   private readonly object _gate = new();
   private readonly SemaphoreSlim _promptGate = new(1, 1);
   private readonly List<ThreadMessage> _messages = [];
@@ -404,6 +405,7 @@ public sealed class AgentThreadService : IAsyncDisposable
   public ChatWindow CloseWindow(string id)
   {
     var closed = _windows.Close(id);
+    _bridge.OnWindowClosed(closed.Id);
     Broadcast("window_closed", new { id = closed.Id });
     return closed;
   }
@@ -412,6 +414,119 @@ public sealed class AgentThreadService : IAsyncDisposable
     _windows.List(includeClosed);
 
   public ChatWindow? GetWindow(string id) => _windows.Get(id);
+
+  public WindowStateSnapshot GetWindowState(string id) =>
+    _windows.GetState(id)
+    ?? throw new WindowBridgeException("WINDOW_NOT_FOUND", $"Window '{id}' not found.", 404);
+
+  public StateCommitResult CommitWindowState(string id, JsonElement nextState, int expectedRevision, int? schemaVersion = null)
+  {
+    var result = _windows.CommitState(id, nextState, expectedRevision, schemaVersion);
+    if (!result.Ok)
+    {
+      var status = result.ErrorCode == "WINDOW_NOT_FOUND" ? 404 : 409;
+      throw new WindowBridgeException(
+        result.ErrorCode ?? "STALE_REVISION",
+        result.ErrorMessage ?? "State commit failed.",
+        status,
+        result.CurrentRevision);
+    }
+
+    Broadcast("window_state_committed", new
+    {
+      id,
+      revision = result.Revision,
+      stateSchemaVersion = result.Window?.StateSchemaVersion ?? 1
+    });
+    return result;
+  }
+
+  public WindowToolsSnapshot RegisterWindowTools(string id, IReadOnlyList<WindowToolDescriptor> tools)
+  {
+    var window = _windows.Get(id)
+      ?? throw new WindowBridgeException("WINDOW_NOT_FOUND", $"Window '{id}' not found.", 404);
+    if (string.Equals(window.Status, "closed", StringComparison.Ordinal))
+    {
+      throw new WindowBridgeException("WINDOW_CLOSED", $"Window '{id}' is closed.", 409);
+    }
+    return _bridge.RegisterTools(id, tools);
+  }
+
+  public WindowToolsSnapshot ListWindowTools(string id)
+  {
+    _ = _windows.Get(id)
+      ?? throw new WindowBridgeException("WINDOW_NOT_FOUND", $"Window '{id}' not found.", 404);
+    return _bridge.ListTools(id);
+  }
+
+  public Task<WindowToolCallResponse> CallWindowToolAsync(
+    string id,
+    string toolName,
+    JsonElement args,
+    int? expectedRevision,
+    string? requestId,
+    CancellationToken ct,
+    TimeSpan? timeout = null) =>
+    _bridge.CallToolAsync(
+      id,
+      toolName,
+      args,
+      expectedRevision,
+      requestId,
+      () => _windows.Get(id),
+      payload => Broadcast("window_tool_call", payload),
+      ct,
+      timeout);
+
+  public StateCommitResult? CompleteWindowToolCall(
+    string id,
+    string callId,
+    int? generation,
+    bool ok,
+    JsonElement? result,
+    JsonElement? nextState,
+    int? expectedRevision,
+    string? errorCode,
+    string? errorMessage)
+  {
+    var window = _windows.Get(id)
+      ?? throw new WindowBridgeException("WINDOW_NOT_FOUND", $"Window '{id}' not found.", 404);
+    var commit = _bridge.CompleteToolCall(
+      id,
+      callId,
+      generation,
+      ok,
+      result,
+      nextState,
+      expectedRevision,
+      errorCode,
+      errorMessage,
+      window.Revision,
+      (state, expRev) => _windows.CommitState(id, state, expRev));
+
+    if (commit is { Ok: true })
+    {
+      Broadcast("window_state_committed", new
+      {
+        id,
+        revision = commit.Revision,
+        stateSchemaVersion = commit.Window?.StateSchemaVersion ?? 1
+      });
+    }
+    return commit;
+  }
+
+  public void CheckWindowSendAllowed(string id)
+  {
+    var window = _windows.Get(id)
+      ?? throw new WindowBridgeException("WINDOW_NOT_FOUND", $"Window '{id}' not found.", 404);
+    if (string.Equals(window.Status, "closed", StringComparison.Ordinal))
+    {
+      throw new WindowBridgeException("WINDOW_CLOSED", $"Window '{id}' is closed.", 409);
+    }
+    var turnInFlight = _runtime.State is RuntimeConnectionState.Working or RuntimeConnectionState.Starting;
+    _bridge.CheckSendAllowed(id, turnInFlight);
+  }
 
   public async Task<SessionSnapshot> StopAsync(CancellationToken ct = default)
   {

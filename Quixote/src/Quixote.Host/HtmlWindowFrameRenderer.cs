@@ -142,14 +142,26 @@ public static partial class HtmlWindowFrameRenderer
   private static string BuildBridgeScript(string idJson, string themeJson, string initialDataJson) => $$$"""
     <script data-quixote-bridge>
     (function(){
-      var id={{{idJson}}},theme={{{themeJson}}},data={{{initialDataJson}}},dCbs=[],tCbs=[];
-      var post=function(m){try{parent.postMessage(m,"*")}catch(_){}};
+      var id={{{idJson}}},theme={{{themeJson}}},data={{{initialDataJson}}},dCbs=[],tCbs=[],toolHandler=null,rpcSeq=0,pending={},gen=0;
+      var sendToHost=function(m){try{parent.postMessage(m,"*")}catch(_){}};
+      var rpc=function(op,payload){
+        return new Promise(function(resolve,reject){
+          var rid="rpc_"+(++rpcSeq);
+          pending[rid]={resolve:resolve,reject:reject};
+          sendToHost({type:"qx:rpc",id:id,rid:rid,op:op,payload:payload||{}});
+        });
+      };
       window.quixote={
         id:id,
         get data(){return data},
         get theme(){return theme},
         onData:function(fn){if(typeof fn==="function"){dCbs.push(fn);fn(data)}},
-        onTheme:function(fn){if(typeof fn==="function"){tCbs.push(fn);fn(theme)}}
+        onTheme:function(fn){if(typeof fn==="function"){tCbs.push(fn);fn(theme)}},
+        getState:function(){return rpc("getState")},
+        commitState:function(opts){return rpc("commitState",opts)},
+        registerTools:function(tools){return rpc("registerTools",{tools:Array.isArray(tools)?tools:[]}).then(function(r){if(r&&typeof r.generation==="number")gen=r.generation;return r})},
+        onToolCall:function(fn){toolHandler=typeof fn==="function"?fn:null},
+        send:function(opts){return rpc("send",opts)}
       };
       window.addEventListener("message",function(e){
         var m=e&&e.data;if(!m||typeof m!=="object")return;
@@ -159,12 +171,25 @@ public static partial class HtmlWindowFrameRenderer
           if(m.tokens&&typeof m.tokens==="object"){Object.keys(m.tokens).forEach(function(k){if(k.indexOf("--")===0)document.documentElement.style.setProperty(k,m.tokens[k])})}
           tCbs.forEach(function(fn){fn(theme,m.tokens)})
         }
+        else if(m.type==="qx:rpc_res"&&m.rid&&pending[m.rid]){
+          var p=pending[m.rid];delete pending[m.rid];
+          if(m.ok){p.resolve(m.result)}else{var err=new Error(m.error&&m.error.message||"Bridge error");err.code=m.error&&m.error.code||"BRIDGE_ERROR";if(m.error&&typeof m.error.currentRevision==="number")err.currentRevision=m.error.currentRevision;p.reject(err)}
+        }
+        else if(m.type==="qx:tool_call"&&m.requestId){
+          if(!toolHandler){sendToHost({type:"qx:tool_result",id:id,requestId:m.requestId,generation:gen,ok:false,errorCode:"WINDOW_NOT_READY",errorMessage:"No tool handler registered."});return}
+          Promise.resolve().then(function(){return toolHandler({requestId:m.requestId,name:m.tool,args:m.args||{},expectedRevision:m.expectedRevision})}).then(function(out){
+            var hasNext=out&&typeof out==="object"&&Object.prototype.hasOwnProperty.call(out,"nextState");
+            sendToHost({type:"qx:tool_result",id:id,requestId:m.requestId,generation:gen,ok:true,result:hasNext?out.result:out,nextState:hasNext?out.nextState:undefined,expectedRevision:m.expectedRevision});
+          },function(err){
+            sendToHost({type:"qx:tool_result",id:id,requestId:m.requestId,generation:gen,ok:false,errorCode:err&&err.code||"TOOL_ERROR",errorMessage:String(err&&err.message||err||"Tool error")});
+          });
+        }
       });
-      var lastH=0,emitH=function(){if(!document.body)return;var h=Math.ceil(document.body.getBoundingClientRect().height);if(h>0&&h!==lastH){lastH=h;post({type:"qx:resize",id:id,height:h})}};
+      var lastH=0,emitH=function(){if(!document.body)return;var h=Math.ceil(document.body.getBoundingClientRect().height);if(h>0&&h!==lastH){lastH=h;sendToHost({type:"qx:resize",id:id,height:h})}};
       if(typeof ResizeObserver!=="undefined"){var ro=new ResizeObserver(emitH);window.addEventListener("DOMContentLoaded",function(){if(document.body)ro.observe(document.body);emitH()})}
       window.addEventListener("load",emitH);
-      window.addEventListener("error",function(e){post({type:"qx:error",id:id,message:String(e.message||"Script error"),stack:e.error&&e.error.stack?String(e.error.stack):""})});
-      window.addEventListener("unhandledrejection",function(e){var r=e&&e.reason;post({type:"qx:error",id:id,message:String(r&&r.message||r||"Unhandled rejection"),stack:r&&r.stack?String(r.stack):""})});
+      window.addEventListener("error",function(e){sendToHost({type:"qx:error",id:id,message:String(e.message||"Script error"),stack:e.error&&e.error.stack?String(e.error.stack):""})});
+      window.addEventListener("unhandledrejection",function(e){var r=e&&e.reason;sendToHost({type:"qx:error",id:id,message:String(r&&r.message||r||"Unhandled rejection"),stack:r&&r.stack?String(r.stack):""})});
     })();
     </script>
     """;

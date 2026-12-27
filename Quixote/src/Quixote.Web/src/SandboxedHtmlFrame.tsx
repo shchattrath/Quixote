@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
+import { extractFrameToken, useWindowBridgeRelay } from "./useWindowBridgeRelay";
 
 export interface SandboxedHtmlFrameProps {
   title: string;
   html: string;
   src?: string;
+  windowId?: string;
+  frameToken?: string;
   theme?: "light" | "dark";
   className?: string;
   testId?: string;
@@ -23,12 +26,17 @@ export function SandboxedHtmlFrame({
   title,
   html,
   src,
+  windowId,
+  frameToken,
   theme = "light",
   className = "subwindow-iframe",
   testId,
   reloadKey = 0,
 }: SandboxedHtmlFrameProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const resolvedToken = frameToken ?? extractFrameToken(src);
+
+  useWindowBridgeRelay({ iframeRef, windowId, frameToken: resolvedToken });
 
   const sendTheme = useCallback(() => {
     iframeRef.current?.contentWindow?.postMessage({ type: "qx:theme", theme }, "*");

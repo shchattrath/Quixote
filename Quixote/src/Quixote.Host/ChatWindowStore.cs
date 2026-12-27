@@ -17,9 +17,22 @@ public sealed record ChatWindow(
   DateTimeOffset UpdatedAt,
   [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Error = null,
   [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Placement = null,
-  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FrameToken = null);
+  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FrameToken = null,
+  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JsonElement? State = null,
+  int Revision = 0,
+  int StateSchemaVersion = 1);
 
 public sealed record CreateWindowResult(ChatWindow Window, bool Created);
+
+public sealed record WindowStateSnapshot(JsonElement State, int Revision, int StateSchemaVersion);
+
+public sealed record StateCommitResult(
+  bool Ok,
+  int Revision,
+  string? ErrorCode = null,
+  string? ErrorMessage = null,
+  int? CurrentRevision = null,
+  ChatWindow? Window = null);
 
 /// <summary>
 /// RFC 7396 JSON Merge Patch helper.
@@ -104,6 +117,64 @@ public sealed partial class ChatWindowStore
     lock (_gate)
     {
       _windows.Clear();
+    }
+  }
+
+  public WindowStateSnapshot? GetState(string id)
+  {
+    lock (_gate)
+    {
+      if (!_windows.TryGetValue(id, out var window))
+      {
+        return null;
+      }
+
+      var state = window.State is { ValueKind: not JsonValueKind.Undefined } s
+        ? s
+        : ToJsonElement(new JsonObject());
+      return new WindowStateSnapshot(state, window.Revision, window.StateSchemaVersion);
+    }
+  }
+
+  public StateCommitResult CommitState(
+    string id,
+    JsonElement nextState,
+    int expectedRevision,
+    int? schemaVersion = null)
+  {
+    lock (_gate)
+    {
+      if (!_windows.TryGetValue(id, out var existing))
+      {
+        return new StateCommitResult(false, 0, "WINDOW_NOT_FOUND", $"Window '{id}' not found.");
+      }
+
+      if (string.Equals(existing.Status, "closed", StringComparison.Ordinal))
+      {
+        return new StateCommitResult(false, existing.Revision, "WINDOW_CLOSED", $"Window '{id}' is closed.");
+      }
+
+      if (expectedRevision != existing.Revision)
+      {
+        return new StateCommitResult(
+          false,
+          existing.Revision,
+          "STALE_REVISION",
+          $"Expected revision {expectedRevision}, but current revision is {existing.Revision}.",
+          CurrentRevision: existing.Revision);
+      }
+
+      var nextRevision = existing.Revision + 1;
+      var nextSchema = schemaVersion is > 0 ? schemaVersion.Value : existing.StateSchemaVersion;
+      var updated = existing with
+      {
+        State = nextState.Clone(),
+        Revision = nextRevision,
+        StateSchemaVersion = nextSchema,
+        UpdatedAt = DateTimeOffset.UtcNow
+      };
+      _windows[id] = updated;
+      return new StateCommitResult(true, nextRevision, Window: updated);
     }
   }
 
