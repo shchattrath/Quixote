@@ -3,7 +3,7 @@ import { Activity, ArrowUp, MessageSquare, Play, RotateCw, Square } from "lucide
 import { ActivityStack, ThinkingIndicator } from "./ActivityStack";
 import { api } from "./api";
 import { FollowUpQueue } from "./FollowUpQueue";
-import { useFollowUpQueue } from "./useFollowUpQueue";
+import { isTurnActive, useFollowUpQueue } from "./useFollowUpQueue";
 import { ChatWindowCard } from "./ChatWindowCard";
 import { MarkdownContent } from "./MarkdownContent";
 import { SettingsMenu } from "./SettingsMenu";
@@ -361,11 +361,8 @@ export default function App() {
   const queue = useFollowUpQueue({ session, disconnected: sseDisconnected, readSession, send: sendPrompt });
   turnCompletedRef.current = queue.turnCompleted;
 
-  const turnActive =
-    session.state === "Working" ||
-    session.state === "Stalled" ||
-    session.state === "WaitingPermission";
-  const willQueue = turnActive || queue.hasPending;
+  const canCancel = isTurnActive(session.state);
+  const willQueue = canCancel || queue.hasPending;
 
   const handleSend = () => {
     const text = draft.trim();
@@ -415,7 +412,6 @@ export default function App() {
     session.state === "WaitingPermission" ||
     session.state === "Starting" ||
     session.state === "Stalled";
-  const canCancel = turnActive;
 
   const bannerText =
     error ||
@@ -832,7 +828,7 @@ export default function App() {
             <div className="composer-actions">
               <ComposerSendButton
                 mode={canCancel && !draft.trim() ? "stop" : "send"}
-                sendLabel={queue.paused ? "Add to queue" : willQueue ? "Queue follow-up" : "Send"}
+                sendLabel={!willQueue ? "Send" : queue.paused ? "Add to queue" : "Queue follow-up"}
                 disabled={
                   canCancel && !draft.trim()
                     ? busy

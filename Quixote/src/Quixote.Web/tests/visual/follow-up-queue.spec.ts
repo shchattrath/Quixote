@@ -1,5 +1,5 @@
 import path from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 
 const PROOF_DIR = process.env.QUIXOTE_PROOF_DIR || "";
 if (PROOF_DIR) test.use({ video: "on" });
@@ -24,6 +24,9 @@ async function openChat(page: Page) {
       }
       set onopen(handler: EventListener) {
         this.addEventListener("open", handler);
+      }
+      set onerror(handler: EventListener) {
+        this.addEventListener("error", handler);
       }
       close() {}
     }
@@ -172,4 +175,42 @@ test("a failed queued send returns to the front and waits", async ({ page }) => 
   await expect(queued(page)).toHaveText([/Flaky/, /Next/]);
   await expect(page.getByTestId("chat-input")).toHaveValue("");
   expect(chat.host.sent).toEqual(["Flaky"]);
+});
+
+test("a message queued while the connection is lost shows a paused queue with a way out", async ({ page }) => {
+  const chat = await openChat(page);
+  await chat.emit("error", {});
+  await chat.type("Typed offline");
+  await expect(page.getByText("Queue paused: connection lost")).toBeVisible();
+  await chat.emit("open", {});
+  await chat.setState("Ready"); // the turn result was missed during the outage
+  await page.getByRole("button", { name: "Resume queue" }).click();
+  await expect.poll(() => chat.host.sent).toEqual(["Typed offline"]);
+});
+
+test("Cancel turn wins over an Interrupt and send that is still checking the session", async ({ page }) => {
+  const chat = await openChat(page);
+  await chat.type("Do not send");
+  const held = Promise.withResolvers<Route>();
+  await page.route("**/api/session", (route) => held.resolve(route), { times: 1 });
+  await page.getByRole("button", { name: /^Interrupt and send/ }).click();
+  const read = await held.promise;
+  await chat.emit("state", { state: "Stalled" });
+  await page.getByRole("button", { name: "Cancel turn" }).first().click();
+  await read.fulfill({ json: { sessionId: "s1", state: "Working", messages: [], pendingPermissions: [] } });
+  await (await read.request().response())!.finished();
+  await expect(queued(page)).toHaveCount(1);
+  expect(chat.host.sent).toEqual([]);
+});
+
+test("after the session changes, the send button never says it queues when it sends", async ({ page }) => {
+  const chat = await openChat(page);
+  await chat.type("Old session text");
+  await chat.finishTurn("cancelled");
+  chat.host.sessionId = "s2";
+  await chat.emit("turn_completed", { stopReason: "cancelled" }); // refreshes the snapshot
+  await expect(page.getByText("From a previous session, won't be sent")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Resume queue" })).toHaveCount(0);
+  await page.getByTestId("chat-input").fill("Fresh");
+  await expect(page.getByTestId("chat-send")).toHaveAttribute("aria-label", "Send");
 });

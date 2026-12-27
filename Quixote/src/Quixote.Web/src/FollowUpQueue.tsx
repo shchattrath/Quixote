@@ -1,4 +1,4 @@
-import type { QueuedFollowUp } from "./useFollowUpQueue";
+import { isTurnActive, type QueuedFollowUp } from "./useFollowUpQueue";
 import type { ConnectionState } from "./types";
 
 interface Props {
@@ -16,7 +16,7 @@ interface Props {
 export function FollowUpQueue({ items, paused, sessionId, state, canEdit, onSend, onRemove, onEdit, onResume }: Props) {
   if (items.length === 0) return null;
   const waiting = state === "WaitingPermission";
-  const active = state === "Working" || state === "Stalled" || waiting;
+  const active = isTurnActive(state);
   const canSend = active || state === "Ready";
   const sendLabel = active ? "Interrupt and send" : "Send now";
 
@@ -24,7 +24,7 @@ export function FollowUpQueue({ items, paused, sessionId, state, canEdit, onSend
     <section className="follow-up-queue" aria-label="Queued follow-ups">
       <div className="follow-up-head">
         <span role="status">{paused ? `Queue paused: ${paused}` : `${items.length} queued`}</span>
-        {paused && (
+        {paused && items.some((item) => item.sessionId === sessionId) && (
           <button type="button" className="btn" disabled={state !== "Ready"} onClick={onResume}>
             Resume queue
           </button>

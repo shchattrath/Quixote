@@ -2889,6 +2889,7 @@ select.input { width: auto; cursor: pointer; }
   margin: 0 auto 8px;
   font-size: 13px;
   color: var(--ink);
+  flex-basis: 100%;
 }
 .follow-up-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .follow-up-queue ol { list-style: none; margin: 4px 0 0; padding: 0; max-height: 160px; overflow-y: auto; }
@@ -2914,5 +2915,4 @@ select.input { width: auto; cursor: pointer; }
 }
 .follow-up-note { display: block; margin: 0; color: var(--muted); font-size: 12px; }
 .composer:has(.follow-up-queue) { flex-wrap: wrap; }
-.follow-up-queue { flex-basis: 100%; }
 .follow-up-queue .btn { white-space: nowrap; }

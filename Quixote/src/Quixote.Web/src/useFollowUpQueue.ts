@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { SessionSnapshot } from "./types";
+import type { ConnectionState, SessionSnapshot } from "./types";
 
 export interface QueuedFollowUp {
   id: string;
@@ -16,7 +16,8 @@ interface Options {
   send: (text: string, onFail: () => void) => void;
 }
 
-const TURN_ACTIVE = ["Working", "Stalled", "WaitingPermission"];
+export const isTurnActive = (state: ConnectionState) =>
+  state === "Working" || state === "Stalled" || state === "WaitingPermission";
 
 /** Holds follow-ups on the client and hands them to the host one finished turn at a time. */
 export function useFollowUpQueue({ session, disconnected, readSession, send }: Options) {
@@ -28,6 +29,7 @@ export function useFollowUpQueue({ session, disconnected, readSession, send }: O
   const pausedRef = useRef(paused);
   const sendingRef = useRef(false);
   const expectedCancels = useRef(0);
+  const pauseCount = useRef(0);
 
   const update = (next: QueuedFollowUp[]) => {
     itemsRef.current = next;
@@ -39,6 +41,7 @@ export function useFollowUpQueue({ session, disconnected, readSession, send }: O
     setPaused(reason);
   };
   const pause = (reason: string) => {
+    pauseCount.current += 1;
     if (itemsRef.current.length > 0) updatePaused(reason);
   };
   const remove = (id: string) => update(itemsRef.current.filter((item) => item.id !== id));
@@ -46,11 +49,13 @@ export function useFollowUpQueue({ session, disconnected, readSession, send }: O
   const dispatch = async (id: string, interrupt: boolean) => {
     if (sendingRef.current) return;
     sendingRef.current = true;
+    const pausesBefore = pauseCount.current;
     try {
       const current = await readSession();
       const item = itemsRef.current.find((entry) => entry.id === id);
-      if (!item || item.sessionId !== current.sessionId) return;
-      const active = TURN_ACTIVE.includes(current.state);
+      // A cancel or stop made while we were reading wins.
+      if (!item || item.sessionId !== current.sessionId || pausesBefore !== pauseCount.current) return;
+      const active = isTurnActive(current.state);
       const idle = current.state === "Ready" && current.pendingPermissions.length === 0;
       // An explicit click may interrupt a running turn, but never a permission prompt.
       if (interrupt ? !idle && (!active || current.state === "WaitingPermission") : !idle || pausedRef.current) {
@@ -62,7 +67,7 @@ export function useFollowUpQueue({ session, disconnected, readSession, send }: O
       remove(id);
       send(item.text, () => {
         update([item, ...itemsRef.current]);
-        updatePaused("send failed");
+        updatePaused("send failed, check it did not already arrive");
       });
     } catch {
       pause("connection lost");
@@ -74,7 +79,7 @@ export function useFollowUpQueue({ session, disconnected, readSession, send }: O
   const next = items.find((item) => item.sessionId === session.sessionId);
 
   useEffect(() => {
-    if (TURN_ACTIVE.includes(session.state)) setReleased(false);
+    if (isTurnActive(session.state)) setReleased(false);
     else if (session.state !== "Ready") pause("session stopped");
   }, [session.state]);
 
@@ -93,11 +98,16 @@ export function useFollowUpQueue({ session, disconnected, readSession, send }: O
     paused,
     /** New messages must line up behind these. */
     hasPending: next !== undefined,
-    add: (text: string) =>
+    add: (text: string) => {
+      // A pause left over from an earlier session does not apply to a fresh queue.
+      if (!next) updatePaused(null);
       update([
         ...itemsRef.current,
         { id: `queued-${Date.now()}-${Math.random()}`, text, sessionId: session.sessionId },
-      ]),
+      ]);
+      // The turn result can be lost while disconnected, so never wait silently for it.
+      if (disconnected) pause("connection lost");
+    },
     remove,
     pause,
     resume: () => {
@@ -111,6 +121,7 @@ export function useFollowUpQueue({ session, disconnected, readSession, send }: O
       } else if (error || stopReason !== "end_turn") {
         pause(stopReason === "cancelled" ? "turn cancelled" : "turn failed");
       } else {
+        expectedCancels.current = 0;
         setReleased(true);
       }
     },
