@@ -26,6 +26,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
   private readonly HttpListener _listener;
   private readonly AgentThreadService _thread;
+  private readonly WindowAgentPool _windowAgents;
   private readonly string? _wwwRoot;
   private readonly string? _scriptsDirectory;
   private readonly byte[] _sessionTokenBytes;
@@ -37,6 +38,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     HttpListener listener,
     string baseUrl,
     AgentThreadService thread,
+    WindowAgentPool windowAgents,
     string? wwwRoot,
     string? scriptsDirectory,
     string sessionToken)
@@ -44,6 +46,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     _listener = listener;
     WebUiUrl = baseUrl;
     _thread = thread;
+    _windowAgents = windowAgents;
     _wwwRoot = wwwRoot;
     _scriptsDirectory = scriptsDirectory;
     SessionToken = sessionToken;
@@ -73,16 +76,17 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     listener.Prefixes.Add(baseUrl);
     listener.Start();
 
-    var runtime = options.RuntimeFactory is not null
-      ? options.RuntimeFactory()
-      : new AcpProviderRuntime(
+    Func<IProviderRuntime> runtimeFactory = options.RuntimeFactory is not null
+      ? options.RuntimeFactory
+      : () => new AcpProviderRuntime(
           defaultInactivityTimeout: options.InactivityTimeout,
           autoApprovePermission: QxWinPermissionPolicy.TryAutoApprove);
-    var thread = new AgentThreadService(runtime, options.SessionFraming);
+    var thread = new AgentThreadService(runtimeFactory(), options.SessionFraming);
+    var windowAgents = new WindowAgentPool(runtimeFactory);
     var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
     var scriptsDir = ResolveScriptsDirectory();
 
-    return Task.FromResult(new QuixoteHostSession(listener, baseUrl.TrimEnd('/'), thread, wwwRoot, scriptsDir, token));
+    return Task.FromResult(new QuixoteHostSession(listener, baseUrl.TrimEnd('/'), thread, windowAgents, wwwRoot, scriptsDir, token));
   }
 
   public async Task<QuixoteTeardownResult> StopAsync()
@@ -110,6 +114,15 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     }
     catch (Exception)
     {
+    }
+
+    try
+    {
+      await _windowAgents.DisposeAsync().ConfigureAwait(false);
+    }
+    catch (Exception error)
+    {
+      errors.Add(error.Message);
     }
 
     try
@@ -524,6 +537,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         if (req.HttpMethod == "DELETE")
         {
           var closed = _thread.CloseWindow(id);
+          _ = _windowAgents.CloseWindowAsync(id);
           await WriteJsonAsync(res, 200, closed).ConfigureAwait(false);
           return;
         }
@@ -790,15 +804,51 @@ public sealed class QuixoteHostSession : IAsyncDisposable
           ? $"[Window Action: windowId={id}, action={action}, revision={snap.Revision}]\n{inputJson}"
           : $"[Window Action: windowId={id}, action={action}, revision={snap.Revision}] {summary}\n{inputJson}";
 
+        var mainSnap = _thread.GetSnapshot();
+        var providerId = !string.IsNullOrWhiteSpace(mainSnap.ProviderId)
+          ? mainSnap.ProviderId
+          : ProviderCatalog.BuiltIn.Values.FirstOrDefault()?.Id ?? "copilot";
+        var cwd = !string.IsNullOrWhiteSpace(mainSnap.Cwd)
+          ? mainSnap.Cwd
+          : Directory.GetCurrentDirectory();
+        var env = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+          ["QUIXOTE_HOST_URL"] = WebUiUrl,
+          ["QUIXOTE_SESSION_TOKEN"] = SessionToken
+        };
+        var startOptions = new RuntimeStartOptions(
+          providerId,
+          mainSnap.CurrentModelId,
+          ReasoningEffort: null,
+          AllowAllActions: false,
+          Environment: env,
+          PrependPathDirectory: _scriptsDirectory);
+        var windowFraming =
+          $"You are a dedicated subagent for Quixote interactive window '{id}'. " +
+          $"Inspect state with `qx win state {id}`, list tools with `qx win tools {id}`, and mutate via `qx win call {id} <tool> '<json>'`.";
+
         _ = Task.Run(async () =>
         {
           try
           {
-            await _thread.SendPromptAsync([new PromptBlock("text", promptText)], _stop.Token).ConfigureAwait(false);
+            await _windowAgents.SendActionAsync(
+              id,
+              promptText,
+              cwd,
+              startOptions,
+              windowFraming,
+              _stop.Token).ConfigureAwait(false);
           }
-          catch
+          catch (Exception ex) when (ex is not OperationCanceledException)
           {
-            // Prompt errors are broadcast via SSE by AgentThreadService.
+            try
+            {
+              _thread.PatchWindow(id, new JsonObject { ["error"] = $"Window agent error: {ex.Message}" });
+            }
+            catch
+            {
+              // Window may have been closed concurrently.
+            }
           }
         });
 
