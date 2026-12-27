@@ -51,7 +51,7 @@ internal sealed class WindowAgentPool : IAsyncDisposable
       var state = entry.Thread.GetSnapshot().State;
       if (state is RuntimeConnectionState.Offline or RuntimeConnectionState.Error)
       {
-        await entry.Thread.StartAsync(cwd, mcpServers: null, startOptions, ct).ConfigureAwait(false);
+        await entry.Thread.StartAsync(cwd, mcpServers: null, startOptions, ct: ct).ConfigureAwait(false);
       }
 
       return await entry.Thread.SendPromptAsync([new PromptBlock("text", promptText)], ct).ConfigureAwait(false);

@@ -219,7 +219,8 @@ public sealed class QuixoteHostSession : IAsyncDisposable
             body.AllowAllActions,
             Environment: env,
             PrependPathDirectory: _scriptsDirectory),
-          _stop.Token).ConfigureAwait(false);
+          reset: body.Reset,
+          ct: _stop.Token).ConfigureAwait(false);
         await WriteJsonAsync(res, 200, snapshot).ConfigureAwait(false);
         return;
       }
@@ -263,7 +264,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
               body.AllowAllActions,
               Environment: env,
               PrependPathDirectory: _scriptsDirectory),
-            _stop.Token).ConfigureAwait(false);
+            ct: _stop.Token).ConfigureAwait(false);
         }
 
         var result = await _thread.SendPromptAsync(blocks, _stop.Token).ConfigureAwait(false);
@@ -837,7 +838,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
               cwd,
               startOptions,
               windowFraming,
-              _stop.Token).ConfigureAwait(false);
+              ct: _stop.Token).ConfigureAwait(false);
           }
           catch (Exception ex) when (ex is not OperationCanceledException)
           {
@@ -1097,7 +1098,8 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     string? Model = null,
     string? ReasoningEffort = null,
     bool AllowAllActions = false,
-    IReadOnlyList<McpServerConfig>? McpServers = null);
+    IReadOnlyList<McpServerConfig>? McpServers = null,
+    bool Reset = false);
 
   private sealed record PromptRequest(
     string? Text = null,

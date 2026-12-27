@@ -95,21 +95,40 @@ public sealed class AgentThreadService : IAsyncDisposable
     string cwd,
     IReadOnlyList<McpServerConfig>? mcpServers,
     RuntimeStartOptions options,
+    bool reset = false,
     CancellationToken ct = default)
   {
+    ClearPendingPermissions();
+    IReadOnlyList<ChatWindow>? windowsToClose = null;
     lock (_gate)
     {
-      _messages.Clear();
+      EndStreams();
       _toolIndex.Clear();
-      _pendingPermissions.Clear();
-      _windows.Clear();
-      ResetStreams();
-      _lastReason = null;
       _framingSent = false;
       _allowAllForSession = false;
+
+      if (reset)
+      {
+        _messages.Clear();
+        windowsToClose = _windows.List(includeClosed: true);
+        _windows.Clear();
+        _lastReason = null;
+      }
+    }
+
+    if (windowsToClose is not null)
+    {
+      foreach (var win in windowsToClose)
+      {
+        _bridge.OnWindowClosed(win.Id);
+      }
     }
 
     await _runtime.StartAsync(cwd, mcpServers, options, ct).ConfigureAwait(false);
+    lock (_gate)
+    {
+      _lastReason = null;
+    }
     return GetSnapshot();
   }
 
@@ -212,16 +231,16 @@ public sealed class AgentThreadService : IAsyncDisposable
 
     lock (_gate)
     {
+      if (!_pendingPermissions.Remove(requestId, out var current))
+      {
+        return;
+      }
+
       if (allowAllForSession)
       {
         _allowAllForSession = true;
-        if (resolvedOptionId is null && _pendingPermissions.TryGetValue(requestId, out var current))
-        {
-          resolvedOptionId = TryPickAllowOnceOptionId(current.Options);
-        }
+        resolvedOptionId ??= TryPickAllowOnceOptionId(current.Options);
       }
-
-      _pendingPermissions.Remove(requestId);
 
       if (allowAllForSession && _pendingPermissions.Count > 0)
       {
