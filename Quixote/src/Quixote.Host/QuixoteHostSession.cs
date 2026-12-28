@@ -822,7 +822,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
   private static bool MayIgnoreData(ChatWindow window, JsonObject patch) =>
     window.Type == "html" &&
     patch["payload"] is JsonObject payload && payload.ContainsKey("data") &&
-    window.Payload.TryGetProperty("html", out var html) && html.GetString() is { } source &&
+    window.Payload.TryGetProperty("html", out var html) && html.ValueKind == JsonValueKind.String && html.GetString() is { } source &&
     !new[] { "onData", "quixote.data", "qx:data" }.Any(mark => source.Contains(mark, StringComparison.Ordinal));
 
   private bool RunWindowAgent(string id, string promptText)
