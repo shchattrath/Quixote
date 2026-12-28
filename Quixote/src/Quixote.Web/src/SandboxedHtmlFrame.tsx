@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { extractFrameToken, useWindowBridgeRelay } from "./useWindowBridgeRelay";
+import { useKeptInput } from "./useKeptInput";
 import { useFrameAgent } from "./useFrameAgent";
 
 export const WINDOW_SANDBOX = "allow-scripts allow-forms allow-downloads allow-modals";
@@ -75,6 +76,7 @@ export function SandboxedHtmlFrame({
     return () => window.removeEventListener("message", onMessage);
   }, [onRequestInternet]);
 
+  const restoreInput = useKeptInput(iframeRef, windowId, html);
   useFrameAgent(iframeRef, agentActivity, onAgentSubscribe, onOpenChat);
 
   useEffect(() => {
@@ -120,7 +122,7 @@ export function SandboxedHtmlFrame({
       title={title}
       sandbox={WINDOW_SANDBOX}
       src={src || blobUrl}
-      onLoad={() => { sendTheme(); sendData(); }}
+      onLoad={() => { sendTheme(); sendData(); restoreInput(); }}
     />
   );
 }

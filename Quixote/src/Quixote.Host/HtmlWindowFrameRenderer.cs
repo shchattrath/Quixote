@@ -218,6 +218,39 @@ public static partial class HtmlWindowFrameRenderer
         // Checked after the window's own handlers have had their turn.
         setTimeout(function(){if(!e.defaultPrevented)sendToHost({type:"qx:escape",id:id})},0);
       });
+      // What the user typed or picked is reported to Quixote, so it survives the window moving to a tab and back.
+      var touched={},sent="{}";
+      var fields=function(fn){Array.prototype.forEach.call(document.querySelectorAll("input,textarea,select"),function(el,i){
+        if(!/^(password|file|hidden|submit|button|reset|image)$/.test(el.type))fn(el,i+":"+el.type+":"+(el.id||el.name));
+      })};
+      var report=function(){
+        var out={};fields(function(el,k){if(!touched[k])return;out[k]=el.type==="checkbox"||el.type==="radio"?el.checked:el.multiple?Array.prototype.map.call(el.selectedOptions,function(o){return o.value}):el.value});
+        var next=JSON.stringify(out);if(next!==sent){sent=next;sendToHost({type:"qx:form",id:id,fields:out})}
+      };
+      var onEdit=function(e){fields(function(el,k){if(el===e.target)touched[k]=true});report()};
+      window.addEventListener("input",onEdit,true);
+      window.addEventListener("change",onEdit,true);
+      // Catches fields that the window's own script clears or changes.
+      var later=function(){if(sent!=="{}")setTimeout(report,0)};
+      window.addEventListener("keyup",later,true);
+      window.addEventListener("click",later,true);
+      setInterval(function(){if(sent!=="{}")report()},500);
+      var restore=function(saved){fields(function(el,k){
+        if(touched[k]||!Object.prototype.hasOwnProperty.call(saved,k))return;
+        var v=saved[k];
+        touched[k]=true;
+        // A real click, so React notices; it fires input and change itself.
+        if(el.type==="checkbox"||el.type==="radio"){if(el.checked!==(v===true)&&(v===true||el.type==="checkbox"))el.click();return}
+        if(el.multiple)Array.prototype.forEach.call(el.options,function(o){o.selected=Array.isArray(v)&&v.indexOf(o.value)>=0});
+        else Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),"value").set.call(el,v); // the native setter, so React notices
+        el.dispatchEvent(new Event("input",{bubbles:true}));el.dispatchEvent(new Event("change",{bubbles:true}));
+      })};
+      window.addEventListener("message",function(e){
+        // Other windows are sandboxed (origin "null"); only Quixote may fill fields. From a pop-out it is not `parent`.
+        var m=e&&e.data;if(e.origin==="null"||!m||m.type!=="qx:form_restore"||!m.fields)return;
+        // Some windows build their fields a moment after loading.
+        [0,100,600].forEach(function(ms){setTimeout(function(){restore(m.fields)},ms)});
+      });
       window.addEventListener("error",function(e){sendToHost({type:"qx:error",id:id,message:String(e.message||"Script error"),stack:e.error&&e.error.stack?String(e.error.stack):""})});
       window.addEventListener("unhandledrejection",function(e){var r=e&&e.reason;sendToHost({type:"qx:error",id:id,message:String(r&&r.message||r||"Unhandled rejection"),stack:r&&r.stack?String(r.stack):""})});
     })();

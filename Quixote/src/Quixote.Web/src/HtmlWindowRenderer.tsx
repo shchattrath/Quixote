@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { WINDOW_SANDBOX } from "./SandboxedHtmlFrame";
 import { useWindowBridgeRelay } from "./useWindowBridgeRelay";
+import { useKeptInput } from "./useKeptInput";
 import { useFrameAgent } from "./useFrameAgent";
 import { useWindowAgentUi, WindowAgentButton, WindowAgentPanel } from "./WindowAgentPanel";
 import type { UiTheme, WindowRendererProps } from "./windowRegistry";
@@ -123,13 +124,16 @@ export function HtmlWindowRenderer({
     }
   }, [data, postToFrame]);
 
+  const restoreInput = useKeptInput(iframeRef, win.id, html);
+
   // Sync theme + initial data once the iframe finishes loading.
   const handleLoad = useCallback(() => {
     postToFrame({ type: "qx:theme", theme, tokens: JAPANDI_TOKENS[theme] });
     if (data !== undefined) {
       postToFrame({ type: "qx:data", data });
     }
-  }, [theme, data, postToFrame]);
+    restoreInput();
+  }, [theme, data, postToFrame, restoreInput]);
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
