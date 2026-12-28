@@ -6,6 +6,7 @@ const {
   buildCspForRequest,
   buildRuntimeEnvironment,
   isAllowedExternalUrl,
+  isPopoutUrl,
   resolveRuntimePaths,
 } = require("./runner");
 
@@ -176,33 +177,38 @@ function configureSecurityPolicies() {
   });
 }
 
-function createMainWindow() {
-  const win = new BrowserWindow({
-    width: 1280,
-    height: 840,
-    minWidth: 680,
-    minHeight: 520,
-    show: process.env.QUIXOTE_ELECTRON_HIDDEN !== "1",
-    title: "Quixote",
-    backgroundColor: "#f3efe6",
-    webPreferences: {
-      nodeIntegration: false,
-      contextIsolation: true,
-      sandbox: true,
-      webSecurity: true,
-      allowRunningInsecureContent: false,
-      devTools: !app.isPackaged,
-    },
-  });
+function webPreferences() {
+  return {
+    nodeIntegration: false,
+    contextIsolation: true,
+    sandbox: true,
+    webSecurity: true,
+    allowRunningInsecureContent: false,
+    devTools: !app.isPackaged,
+  };
+}
 
-  win.webContents.setWindowOpenHandler(({ url }) => {
+function guardContents(contents, allowPopout) {
+  contents.setWindowOpenHandler(({ url }) => {
+    if (allowPopout && isPopoutUrl(url, allowedOrigin)) {
+      return {
+        action: "allow",
+        overrideBrowserWindowOptions: {
+          show: process.env.QUIXOTE_ELECTRON_HIDDEN !== "1",
+          title: "Quixote",
+          backgroundColor: "#f3efe6",
+          autoHideMenuBar: true,
+          webPreferences: webPreferences(),
+        },
+      };
+    }
     if (isAllowedExternalUrl(url)) {
       void shell.openExternal(url);
     }
     return { action: "deny" };
   });
 
-  win.webContents.on("will-navigate", (event, targetUrl) => {
+  contents.on("will-navigate", (event, targetUrl) => {
     if (targetUrl.startsWith("data:text/html;")) {
       return;
     }
@@ -222,6 +228,29 @@ function createMainWindow() {
     } catch {
       event.preventDefault();
     }
+  });
+}
+
+function createMainWindow() {
+  const win = new BrowserWindow({
+    width: 1280,
+    height: 840,
+    minWidth: 680,
+    minHeight: 520,
+    show: process.env.QUIXOTE_ELECTRON_HIDDEN !== "1",
+    title: "Quixote",
+    backgroundColor: "#f3efe6",
+    webPreferences: webPreferences(),
+  });
+
+  guardContents(win.webContents, true);
+
+  // Pop-outs: same locked-down settings as the main window, same link rules, no pop-outs of their own.
+  win.webContents.on("did-create-window", (child) => {
+    guardContents(child.webContents, false);
+    win.once("closed", () => {
+      if (!child.isDestroyed()) child.destroy();
+    });
   });
 
   win.on("closed", () => {

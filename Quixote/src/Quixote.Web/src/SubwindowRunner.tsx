@@ -69,9 +69,11 @@ export function SubwindowRunner({ window: win, theme = "light", onClose }: Subwi
     setInternetDecision((d) => ({ seq: (d?.seq ?? 0) + 1, approved: false }));
   }, [win.content]);
 
-  const handleCopy = async () => {
+  const handleCopy = async (event: React.MouseEvent<HTMLElement>) => {
+    // A popped-out window has its own clipboard permission.
+    const view = event.currentTarget.ownerDocument.defaultView ?? window;
     try {
-      await navigator.clipboard.writeText(win.content);
+      await view.navigator.clipboard.writeText(win.content);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {

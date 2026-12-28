@@ -11,6 +11,7 @@ const {
   buildCspForRequest,
   buildRuntimeEnvironment,
   isAllowedExternalUrl,
+  isPopoutUrl,
   resolveRuntimePaths,
   validateReadyMessage,
 } = require("../src/runner.js");
@@ -123,4 +124,13 @@ test("RunnerSupervisor rejects missing executable and malformed readiness output
   } finally {
     fs.rmSync(badScript, { force: true });
   }
+});
+
+test("only the app's own popout.html may open as a second window", () => {
+  const origin = "http://127.0.0.1:5000";
+  assert.equal(isPopoutUrl(`${origin}/popout.html?id=abc`, origin), true);
+  for (const url of [`${origin}/`, `${origin}/api/windows/a/frame`, "http://127.0.0.1:5001/popout.html", "https://example.com/popout.html", "about:blank", "nonsense"]) {
+    assert.equal(isPopoutUrl(url, origin), false, url);
+  }
+  assert.equal(isPopoutUrl(`${origin}/popout.html`, null), false);
 });

@@ -8,9 +8,8 @@ import { ChatWindowCard } from "./ChatWindowCard";
 import { MarkdownContent } from "./MarkdownContent";
 import { SettingsMenu } from "./SettingsMenu";
 import { SubwindowRunner } from "./SubwindowRunner";
-import { WorkspaceTabs } from "./WorkspaceTabs";
+import { DockWorkspace } from "./DockWorkspace";
 import {
-  clampSplitRatio,
   closeWorkspaceWindow,
   createInitialWorkspaceState,
   openOrUpdateWorkspaceWindow,
@@ -90,7 +89,6 @@ export default function App() {
   const [modelBusy, setModelBusy] = useState(false);
   const [modelError, setModelError] = useState<string | null>(null);
   const [workspace, setWorkspace] = useState(createInitialWorkspaceState);
-  const workspaceBodyRef = useRef<HTMLDivElement>(null);
   const [sseDisconnected, setSseDisconnected] = useState(false);
   const [theme, setTheme] = useState<Theme>(readInitialTheme);
   const listRef = useRef<HTMLDivElement>(null);
@@ -457,24 +455,20 @@ export default function App() {
   const showStandaloneThinking =
     session.state === "Working" && lastTranscriptItem?.kind !== "activity";
 
-  const activeWorkspaceWindow =
-    workspace.windows.find((w) => w.id === workspace.activeWindowId) ?? workspace.windows[0];
-  const splitSubwindow =
-    activeWorkspaceWindow.kind !== "chat"
-      ? activeWorkspaceWindow
-      : workspace.windows.find((w) => w.kind !== "chat") ?? null;
-
   // Closing a tab removes the focused button, so hand focus to what took its place.
   const windowCount = useRef(workspace.windows.length);
   useEffect(() => {
     const closed = workspace.windows.length < windowCount.current;
     windowCount.current = workspace.windows.length;
     if (!closed) return;
-    if (workspace.windows.length > 1) {
-      document.querySelector<HTMLElement>(".workspace-tab.is-active button")?.focus();
-    } else {
-      inputRef.current?.focus();
-    }
+    // Wait for the layout to remove the tab and show what took its place.
+    requestAnimationFrame(() => {
+      if (workspace.windows.length === 1) return inputRef.current?.focus();
+      document
+        .querySelector(`[data-testid="workspace-tab-${CSS.escape(workspace.activeWindowId)}"]`)
+        ?.closest<HTMLElement>('[role="tab"]')
+        ?.focus();
+    });
   }, [workspace.windows.length]);
 
   const handleSelectWorkspaceWindow = (id: string) => {
@@ -483,10 +477,6 @@ export default function App() {
 
   const handleCloseWorkspaceWindow = (id: string) => {
     setWorkspace((current) => closeWorkspaceWindow(current, id));
-  };
-
-  const handleToggleSplitView = () => {
-    setWorkspace((current) => ({ ...current, splitView: !current.splitView }));
   };
 
   const handleOpenChatWindowAsTab = (win: ChatWindow) => {
@@ -515,147 +505,8 @@ export default function App() {
     );
   };
 
-  const handleSplitDividerPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    const container = workspaceBodyRef.current;
-    if (!container) return;
-
-    const onPointerMove = (moveEvent: PointerEvent) => {
-      const rect = container.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const ratio = clampSplitRatio((moveEvent.clientX - rect.left) / rect.width);
-      setWorkspace((current) => ({ ...current, splitRatio: ratio }));
-    };
-
-    const onPointerUp = () => {
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", onPointerUp);
-    };
-
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", onPointerUp);
-  };
-
-  return (
-    <div className="overlay-shell">
-      <header className="topbar overlay-topbar">
-        <div className="overlay-brand">
-          <strong>Quixote</strong>
-          <span
-            className={`pill status-pill tone-${stateTone(session.state)}`}
-            data-testid="connection-status"
-            data-state={session.state}
-            role="status"
-            aria-live="polite"
-          >
-            <i className="dot" aria-hidden="true" />
-            {STATE_LABELS[session.state]}
-          </span>
-        </div>
-
-        <div className="overlay-controls">
-          <select
-            className="input compact-input"
-            aria-label="Provider"
-            data-testid="provider-select"
-            title={providers.find((provider) => provider.id === providerId)?.displayName || providerId || "Provider"}
-            value={(isRunning && session.providerId) || providerId}
-            disabled={isRunning || busy}
-            onChange={(event) => setProviderId(event.target.value)}
-          >
-            {providers.map((provider) => (
-              <option key={provider.id} value={provider.id}>
-                {provider.displayName}
-              </option>
-            ))}
-          </select>
-
-          <input
-            className="input compact-input cwd-input"
-            aria-label="Working directory"
-            data-testid="cwd-input"
-            title={cwd || "Working directory (.)"}
-            placeholder="Working directory (.)"
-            value={cwd}
-            disabled={isRunning || busy}
-            onChange={(event) => setCwd(event.target.value)}
-          />
-
-          {isRunning ? (
-            <button
-              type="button"
-              className="btn"
-              data-testid="session-stop"
-              disabled={busy}
-              onClick={handleStop}
-            >
-              <Square size={14} /> Stop
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="btn primary"
-              data-testid="session-start"
-              disabled={busy || (!providerId && providers.length === 0)}
-              onClick={handleStart}
-            >
-              {session.state === "Error" ? <RotateCw size={14} /> : <Play size={14} />}
-              {session.state === "Error" ? "Retry" : "Start"}
-            </button>
-          )}
-        </div>
-      </header>
-
-      {bannerText && (
-        <div className="banner error overlay-banner" data-testid="status-banner" role="alert">
-          <span className="overlay-banner-text" title={bannerText}>
-            {bannerText}
-          </span>
-          <div className="row">
-            {canCancel && (
-              <button type="button" className="btn" disabled={busy} onClick={handleCancel}>
-                Cancel turn
-              </button>
-            )}
-            {!isRunning && (
-              <button type="button" className="btn" disabled={busy} onClick={handleStart}>
-                Retry
-              </button>
-            )}
-            {error && (
-              <button type="button" className="btn" onClick={() => setError("")}>
-                Dismiss
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {workspace.windows.length > 1 && (
-        <WorkspaceTabs
-          windows={workspace.windows}
-          activeWindowId={workspace.activeWindowId}
-          splitView={workspace.splitView}
-          onSelectWindow={handleSelectWorkspaceWindow}
-          onCloseWindow={handleCloseWorkspaceWindow}
-          onToggleSplitView={handleToggleSplitView}
-        />
-      )}
-
-      <div
-        ref={workspaceBodyRef}
-        className={`workspace-body ${workspace.splitView && splitSubwindow ? "is-split" : ""}`}
-        data-testid="workspace-body"
-      >
-        {(workspace.splitView || activeWorkspaceWindow.kind === "chat") && (
-          <div
-            className="workspace-chat-pane"
-            style={
-              workspace.splitView && splitSubwindow
-                ? { width: `calc(${workspace.splitRatio * 100}% - 3px)` }
-                : undefined
-            }
-          >
+  const chatPane = (
+    <>
             <main
               className="chat-thread"
               data-testid="message-list"
@@ -826,30 +677,113 @@ export default function App() {
           </div>
         </div>
       </footer>
-          </div>
-        )}
+    </>
+  );
 
-        {workspace.splitView && splitSubwindow && (
-          <div
-            className="workspace-split-divider"
-            data-testid="workspace-split-divider"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Resize split view"
-            onPointerDown={handleSplitDividerPointerDown}
+  return (
+    <div className="overlay-shell">
+      <header className="topbar overlay-topbar">
+        <div className="overlay-brand">
+          <strong>Quixote</strong>
+          <span
+            className={`pill status-pill tone-${stateTone(session.state)}`}
+            data-testid="connection-status"
+            data-state={session.state}
+            role="status"
+            aria-live="polite"
+          >
+            <i className="dot" aria-hidden="true" />
+            {STATE_LABELS[session.state]}
+          </span>
+        </div>
+
+        <div className="overlay-controls">
+          <select
+            className="input compact-input"
+            aria-label="Provider"
+            data-testid="provider-select"
+            title={providers.find((provider) => provider.id === providerId)?.displayName || providerId || "Provider"}
+            value={(isRunning && session.providerId) || providerId}
+            disabled={isRunning || busy}
+            onChange={(event) => setProviderId(event.target.value)}
+          >
+            {providers.map((provider) => (
+              <option key={provider.id} value={provider.id}>
+                {provider.displayName}
+              </option>
+            ))}
+          </select>
+
+          <input
+            className="input compact-input cwd-input"
+            aria-label="Working directory"
+            data-testid="cwd-input"
+            title={cwd || "Working directory (.)"}
+            placeholder="Working directory (.)"
+            value={cwd}
+            disabled={isRunning || busy}
+            onChange={(event) => setCwd(event.target.value)}
           />
-        )}
 
-        {((workspace.splitView && splitSubwindow) ||
-          (!workspace.splitView && activeWorkspaceWindow.kind !== "chat")) && (
-          <div className="workspace-subwindow-pane">
-            <SubwindowRunner
-              window={workspace.splitView && splitSubwindow ? splitSubwindow : activeWorkspaceWindow}
-              theme={theme}
-              onClose={handleCloseWorkspaceWindow}
-            />
+          {isRunning ? (
+            <button
+              type="button"
+              className="btn"
+              data-testid="session-stop"
+              disabled={busy}
+              onClick={handleStop}
+            >
+              <Square size={14} /> Stop
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn primary"
+              data-testid="session-start"
+              disabled={busy || (!providerId && providers.length === 0)}
+              onClick={handleStart}
+            >
+              {session.state === "Error" ? <RotateCw size={14} /> : <Play size={14} />}
+              {session.state === "Error" ? "Retry" : "Start"}
+            </button>
+          )}
+        </div>
+      </header>
+
+      {bannerText && (
+        <div className="banner error overlay-banner" data-testid="status-banner" role="alert">
+          <span className="overlay-banner-text" title={bannerText}>
+            {bannerText}
+          </span>
+          <div className="row">
+            {canCancel && (
+              <button type="button" className="btn" disabled={busy} onClick={handleCancel}>
+                Cancel turn
+              </button>
+            )}
+            {!isRunning && (
+              <button type="button" className="btn" disabled={busy} onClick={handleStart}>
+                Retry
+              </button>
+            )}
+            {error && (
+              <button type="button" className="btn" onClick={() => setError("")}>
+                Dismiss
+              </button>
+            )}
           </div>
-        )}
+        </div>
+      )}
+
+      <div className="workspace-body" data-testid="workspace-body">
+        <DockWorkspace
+          windows={workspace.windows}
+          activeWindowId={workspace.activeWindowId}
+          onSelectWindow={handleSelectWorkspaceWindow}
+          onCloseWindow={handleCloseWorkspaceWindow}
+          chat={chatPane}
+          renderWindow={(win) => <SubwindowRunner window={win} theme={theme} onClose={handleCloseWorkspaceWindow} />}
+        />
       </div>
 
       <SettingsMenu

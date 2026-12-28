@@ -12,7 +12,7 @@ test("normal: send a message in a single chat", async ({ page }) => {
   // checks
   await expect.poll(host.prompts).toEqual(["hello"]);
   await expect(page.getByTestId("workspace-sidebar")).toHaveCount(0);
-  await expect(page.getByTestId("workspace-tabbar")).toHaveCount(0);
+  await expect(page.getByRole("tab")).toHaveCount(0);
   await evidence(page, "after", host.world.posts);
 });
 
@@ -28,7 +28,7 @@ test("variation: close both reports, then send a note", async ({ page }) => {
   await page.getByRole('button', { name: 'Send' }).click();
   // checks
   await expect.poll(host.prompts).toEqual(["done"]);
-  await expect(page.getByTestId("workspace-tabbar")).toHaveCount(0);
+  await expect(page.getByRole("tab")).toHaveCount(0);
   await evidence(page, "after", host.world.posts);
 });
 
