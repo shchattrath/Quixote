@@ -12,9 +12,11 @@ interface SubwindowRunnerProps {
   live?: ChatWindow;
   theme?: "light" | "dark";
   onClose?: (id: string) => void;
+  /** Changes each time the user asks to see this tab. */
+  showRequest?: number;
 }
 
-export function SubwindowRunner({ window: win, live, theme = "light", onClose }: SubwindowRunnerProps) {
+export function SubwindowRunner({ window: win, live, theme = "light", onClose, showRequest }: SubwindowRunnerProps) {
   const [reloadKey, setReloadKey] = useState(0);
   const [copied, setCopied] = useState(false);
   const [internetApproved, setInternetApproved] = useState(false);
@@ -32,6 +34,14 @@ export function SubwindowRunner({ window: win, live, theme = "light", onClose }:
     [win.frameUrl, reloadKey],
   );
   const { agent, open: agentOpen, setOpen: setAgentOpen, activity, onSubscribe, openChat, showButton } = useWindowAgentUi(win.id, frameSrc);
+
+  const sectionRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!showRequest) return;
+    // Also brings a popped-out window to the front, and shows which pane it is in Split View.
+    sectionRef.current?.ownerDocument.defaultView?.focus();
+    sectionRef.current?.focus();
+  }, [showRequest]);
 
   useEffect(() => {
     if (prevContentRef.current !== content) {
@@ -97,6 +107,8 @@ export function SubwindowRunner({ window: win, live, theme = "light", onClose }:
 
   return (
     <section
+      ref={sectionRef}
+      tabIndex={-1}
       className="subwindow-runner"
       data-testid={`subwindow-runner-${win.id}`}
       aria-label={win.title}

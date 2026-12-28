@@ -93,6 +93,8 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>(readInitialTheme);
   const listRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
+  const scrollTopRef = useRef(0);
+  const [showRequest, setShowRequest] = useState({ id: "", n: 0 });
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const hadDisconnectRef = useRef(false);
   const sessionEpochRef = useRef(0);
@@ -277,7 +279,8 @@ export default function App() {
 
   const handleThreadScroll = () => {
     const el = listRef.current;
-    if (!el) return;
+    if (!el || !el.clientHeight) return; // hidden behind a tab: its numbers mean nothing
+    scrollTopRef.current = el.scrollTop;
     stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
   };
 
@@ -297,8 +300,21 @@ export default function App() {
     const el = inputRef.current;
     if (!el) return;
     el.style.height = "40px";
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    if (el.scrollHeight) el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }, [draft]);
+
+  // Coming back from a tab: newest messages if you were at the bottom, else where you were reading.
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    let hidden = false;
+    const observer = new ResizeObserver(() => {
+      if (hidden && el.clientHeight) el.scrollTop = stickToBottomRef.current ? el.scrollHeight : scrollTopRef.current;
+      hidden = !el.clientHeight;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const runAction = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -505,6 +521,11 @@ export default function App() {
     setWorkspace((current) => ({ ...current, activeWindowId: id }));
   };
 
+  const handleShowTab = (id: string) => {
+    handleSelectWorkspaceWindow(id);
+    setShowRequest((current) => ({ id, n: current.n + 1 }));
+  };
+
   const handleCloseWorkspaceWindow = (id: string) => {
     setWorkspace((current) => closeWorkspaceWindow(current, id));
   };
@@ -602,6 +623,8 @@ export default function App() {
               theme={theme}
               isSystemNote={item.isSystemNote}
               onOpenAsTab={handleOpenChatWindowAsTab}
+              tabIds={workspace.windows.map((w) => w.id)}
+              onShowTab={handleShowTab}
             />
           );
         })}
@@ -786,7 +809,7 @@ export default function App() {
           onSelectWindow={handleSelectWorkspaceWindow}
           onCloseWindow={handleCloseWorkspaceWindow}
           chat={chatPane}
-          renderWindow={(win) => <SubwindowRunner window={win} live={session.windows?.[win.id]} theme={theme} onClose={handleCloseWorkspaceWindow} />}
+          renderWindow={(win) => <SubwindowRunner window={win} live={session.windows?.[win.id]} theme={theme} onClose={handleCloseWorkspaceWindow} showRequest={showRequest.id === win.id ? showRequest.n : 0} />}
         />
       </div>
 

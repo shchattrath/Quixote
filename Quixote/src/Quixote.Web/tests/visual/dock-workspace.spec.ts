@@ -94,11 +94,11 @@ test("three panes in a small window all stay on screen, with the send button ins
   expect(send.x + send.width).toBeLessThanOrEqual(card.x + card.width);
 });
 
-test("a tab replaces the chat, and returning to the chat rebuilds it", async ({ page }) => {
+test("a tab replaces the chat, and returning to the chat keeps it", async ({ page }) => {
   const { open } = await openApp(page);
   await open("a");
   await page.getByRole("tab", { name: "Report a" }).click();
-  await expect(page.getByTestId("message-list")).toHaveCount(0);
+  await expect(page.getByTestId("message-list")).toBeHidden();
   await page.getByRole("tab", { name: "Chat" }).click();
   await expect(page.getByTestId("message-list")).toBeVisible();
 });

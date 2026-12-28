@@ -52,17 +52,6 @@ function connectPopout(popout: Window, doc: Document) {
   popout.addEventListener("pagehide", () => observer.disconnect());
 }
 
-// Mounts the content only while its tab is on screen.
-function WhenShown({ node, children }: { node: TabNode; children: ReactNode }) {
-  const [shown, setShown] = useState(() => node.isSelected());
-  useEffect(() => {
-    setShown(node.isSelected());
-    node.setEventListener("visibility", ({ visible }: { visible: boolean }) => setShown(visible));
-    return () => node.removeEventListener("visibility");
-  }, [node]);
-  return shown ? children : null;
-}
-
 interface Props {
   windows: WorkspaceWindow[];
   activeWindowId: string;
@@ -155,8 +144,8 @@ export function DockWorkspace({ windows, activeWindowId, onSelectWindow, onClose
         realtimeResize
         onPopoutOpen={(_, popout, doc) => connectPopout(popout, doc)}
         factory={(node: TabNode) => {
-          // As before, chat is rebuilt when you return to it, so its cards show what was saved in a tab.
-          if (node.getId() === CHAT_WINDOW_ID) return <div className="dock-pane workspace-chat-pane"><WhenShown node={node}>{chat}</WhenShown></div>;
+          // Chat stays mounted while hidden, so half-typed text and the reading position are still there.
+          if (node.getId() === CHAT_WINDOW_ID) return <div className="dock-pane workspace-chat-pane">{chat}</div>;
           const win = windows.find((w) => w.id === node.getId());
           return win ? <div className="dock-pane">{renderWindow(win)}</div> : null;
         }}

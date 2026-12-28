@@ -2297,6 +2297,16 @@ select.input { width: auto; cursor: pointer; }
   padding: 12px;
 }
 
+.chat-window-elsewhere {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px;
+  color: var(--muted);
+}
+
 .chat-window-body .code-block {
   margin: 0;
 }

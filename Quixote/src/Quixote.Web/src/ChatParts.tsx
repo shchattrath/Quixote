@@ -51,12 +51,16 @@ export function MessageItem({
   theme = "light",
   isSystemNote = false,
   onOpenAsTab,
+  tabIds,
+  onShowTab,
 }: {
   message: SessionMessage;
   windows?: Record<string, ChatWindow>;
   theme?: "light" | "dark";
   isSystemNote?: boolean;
   onOpenAsTab?: (win: ChatWindow) => void;
+  tabIds?: string[];
+  onShowTab?: (id: string) => void;
 }) {
   const time = new Date(message.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -72,7 +76,7 @@ export function MessageItem({
   if (message.role === "window") {
     const win = message.windowId ? windows?.[message.windowId] : undefined;
     if (!win) return null;
-    return <ChatWindowCard window={win} theme={theme} onOpenAsTab={onOpenAsTab} />;
+    return <ChatWindowCard window={win} theme={theme} onOpenAsTab={onOpenAsTab} inTab={tabIds?.includes(win.id)} onShowTab={onShowTab} />;
   }
 
   if (isSystemNote) {

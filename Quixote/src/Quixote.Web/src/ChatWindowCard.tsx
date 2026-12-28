@@ -39,10 +39,15 @@ export function ChatWindowCard({
   window: win,
   theme,
   onOpenAsTab,
+  inTab = false,
+  onShowTab,
 }: {
   window: ChatWindow;
   theme: UiTheme;
   onOpenAsTab?: (win: ChatWindow) => void;
+  /** The window is open in a tab, so the card points there instead of running a second copy. */
+  inTab?: boolean;
+  onShowTab?: (id: string) => void;
 }) {
   const Renderer = resolveWindowRenderer(win.type);
   const windowSource = getWindowSource(win);
@@ -112,7 +117,11 @@ export function ChatWindowCard({
   };
 
   const isClosed = win.status === "closed";
-  const activeFullscreen = isFullscreen && !isClosed;
+  const elsewhere = inTab && !isClosed && win.type === "html";
+  const activeFullscreen = isFullscreen && !isClosed && !elsewhere;
+  useEffect(() => {
+    if (elsewhere) setIsFullscreen(false);
+  }, [elsewhere]);
 
   return (
     <>
@@ -141,7 +150,7 @@ export function ChatWindowCard({
           <div className="chat-window-meta">
             <span className="pill soft">v{win.version}</span>
             <span className={`pill status-pill window-status-${win.status}`}>{win.status}</span>
-            {!isClosed && (
+            {!isClosed && !elsewhere && (
               <div className="chat-window-actions">
                 {!activeFullscreen && onOpenAsTab && (
                   <button
@@ -231,7 +240,14 @@ export function ChatWindowCard({
           </div>
         )}
 
-        {!isClosed && (!collapsed || activeFullscreen) && (
+        {elsewhere && (
+          <div className="chat-window-elsewhere">
+            <span>This window is open in a tab.</span>
+            <button type="button" className="btn compact-btn" onClick={() => onShowTab?.(win.id)}>Show tab</button>
+          </div>
+        )}
+
+        {!isClosed && !elsewhere && (!collapsed || activeFullscreen) && (
           <div className={`chat-window-body${activeFullscreen ? " is-fullscreen" : ""}`}>
             {!activeFullscreen && showSource && windowSource !== null && (
               <div className="chat-window-source">
