@@ -105,30 +105,44 @@ export function MessageItem({
 }
 
 // Tool input arrives as JSON. Show the command or file change as text, and keep every other field: the user is consenting to all of it.
-function readableDetail(detail: string): string {
+function formatDetail(detail: string): string {
   let input: unknown;
   try {
     input = JSON.parse(detail);
   } catch {
-    return detail.endsWith("…") ? `${detail}\n\n(Cut off: the rest is not shown.)` : detail;
+    return detail;
   }
   if (!input || typeof input !== "object" || Array.isArray(input)) return detail;
-  const { command, fileName, diff, ...rest } = input as Record<string, unknown>;
+  const { command, ...rest } = input as Record<string, unknown>;
   let main: string;
-  const others: Record<string, unknown> = rest;
+  let others: Record<string, unknown> = rest;
   if (typeof command === "string") {
     main = command;
-    if (fileName !== undefined) others.fileName = fileName;
-    if (diff !== undefined) others.diff = diff;
-  } else if (typeof fileName === "string" && typeof diff === "string") {
+  } else if (command === undefined && typeof rest.fileName === "string" && typeof rest.diff === "string") {
+    const { fileName, diff, ...left } = rest;
     main = `File: ${fileName}\n\n${diff}`;
-    if (command !== undefined) others.command = command;
+    others = left;
   } else {
     return JSON.stringify(input, null, 2);
   }
-  // Characters that reorder text could make a command read as something else.
-  main = main.replace(/[\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16)}`);
   return Object.keys(others).length ? `${main}\n\nAlso sent:\n${JSON.stringify(others, null, 2)}` : main;
+}
+
+function readableDetail(detail: string): string {
+  return (
+    formatDetail(detail)
+      // A run of blank lines must not push the rest out of sight.
+      .replace(/(\n[ \t]*){4,}\n/g, "\n\n⋯ blank lines ⋯\n\n")
+      // Characters that reorder text could make a command read as something else.
+      .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)
+  );
+}
+
+// Said outside the scroll box, where it cannot be scrolled past.
+function detailNotice(detail: string): string {
+  const lines = readableDetail(detail).split("\n").length;
+  const cut = detail.endsWith("…") ? "Cut off: the rest is not shown. " : "";
+  return lines > 7 || detail.length > 500 ? `${cut}Long request (${lines} lines). Scroll to read all of it before allowing.` : cut;
 }
 
 export function PermissionCard({
@@ -158,6 +172,7 @@ export function PermissionCard({
           {readableDetail(permission.detail)}
         </pre>
       )}
+      {permission.detail && detailNotice(permission.detail) && <p className="perm-note">{detailNotice(permission.detail)}</p>}
       <div className="row wrap">
         {permission.options.map((option) => (
           <button
