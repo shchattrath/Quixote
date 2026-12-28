@@ -23,7 +23,7 @@ async function open(page: Page, name: string, data: unknown, width: number, fail
     };
   </script>`;
   await page.setContent(
-    `<style>body{margin:0}</style>${bridge}<style>${read("_shared/base.css")}</style><script>${read("_shared/base.js")}</script>${read(`${name}/template.html`)}`,
+    `<style>body{margin:0}html,body{background:var(--canvas)}</style>${bridge}<style>${read("_shared/base.css")}</style><script>${read("_shared/base.js")}</script>${read(`${name}/template.html`)}`,
   );
 }
 
@@ -69,4 +69,13 @@ test("a failed save says so, and data is never treated as HTML", async ({ page }
   await page.getByRole("button", { name: "No" }).click();
   await expect(page.getByRole("status")).toHaveText("Could not save. Please try again.");
   await expect(page.locator("img")).toHaveCount(0);
+});
+
+test("the window colour fills the whole tab, not only behind the content", async ({ page }) => {
+  for (const name of names) {
+    await open(page, name, JSON.parse(read(`${name}/example.json`)), 640);
+    await page.addStyleTag({ content: ":root{--surface:rgb(1,2,3);--canvas:rgb(9,9,9)}" });
+    for (const part of ["html", "body"])
+      await expect(page.locator(part), `${name} ${part}`).toHaveCSS("background-color", "rgb(1, 2, 3)");
+  }
 });
