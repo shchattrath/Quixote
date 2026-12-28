@@ -259,7 +259,8 @@ public sealed partial class ChatWindowStore
     string? title = null,
     string? placement = null,
     int? height = null,
-    string? status = null)
+    string? status = null,
+    JsonObject? data = null)
   {
     if (height is < 1 or > 10000)
     {
@@ -319,6 +320,16 @@ public sealed partial class ChatWindowStore
         }
       }
 
+      // Template data replaces what was there, and a choice made on the old content is dropped.
+      var replaced = false;
+      if (data is not null)
+      {
+        replaced = existing is not null &&
+          (ExtractHtml(existing.Payload) != html ||
+           !JsonNode.DeepEquals(JsonNode.Parse(existing.Payload.GetRawText())?["data"], data));
+        payloadObj["data"] = data.DeepClone();
+      }
+
       var body = new JsonObject
       {
         ["id"] = resolvedId,
@@ -329,7 +340,15 @@ public sealed partial class ChatWindowStore
         ["payload"] = payloadObj
       };
 
-      return CreateOrUpsert(body);
+      var result = CreateOrUpsert(body);
+      if (replaced && result.Window.State is not null)
+      {
+        var cleared = result.Window with { State = null, Revision = result.Window.Revision + 1 };
+        _windows[resolvedId] = cleared;
+        result = result with { Window = cleared };
+      }
+
+      return result;
     }
   }
 

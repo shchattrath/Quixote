@@ -1,0 +1,1 @@
+{"question":"Screen tests failed. What should I do?","choices":[{"id":"fix","label":"Fix the button size","detail":"Small style change","recommended":true},{"id":"rerun","label":"Run that test again"},{"id":"ship","label":"Ship anyway","detail":"Skips one check"}]}

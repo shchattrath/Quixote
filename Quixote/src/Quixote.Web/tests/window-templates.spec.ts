@@ -1,0 +1,65 @@
+import { expect, test, type Page } from "@playwright/test";
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../../Quixote.Host/templates");
+const read = (path: string) => readFileSync(join(root, path), "utf8");
+const names = readdirSync(root).filter((name) => !name.startsWith("_"));
+
+// Stands in for the host bridge; `fail` makes the next saves reject with that code.
+async function open(page: Page, name: string, data: unknown, width: number, fail: string[] = []) {
+  await page.setViewportSize({ width, height: 800 });
+  const bridge = `<script>
+    window.fail = ${JSON.stringify(fail)}; window.saved = null;
+    window.quixote = {
+      onData: function (cb) { window.push = cb; cb(${JSON.stringify(data).replace(/</g, "\\u003c")}); },
+      getState: async function () { return { state: window.saved, revision: 0 }; },
+      commitState: async function (state) {
+        var code = window.fail.shift();
+        if (code) { var e = new Error(code); e.code = code; throw e; }
+        window.saved = state; return { revision: 1 };
+      }
+    };
+  </script>`;
+  await page.setContent(
+    `<style>body{margin:0}</style>${bridge}<style>${read("_shared/base.css")}</style><script>${read("_shared/base.js")}</script>${read(`${name}/template.html`)}`,
+  );
+}
+
+for (const name of names) {
+  test(`${name} fits narrow, medium and wide windows`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    for (const width of [320, 640, 1000]) {
+      await open(page, name, JSON.parse(read(`${name}/example.json`)), width);
+      await expect(page.locator("main > *").first()).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
+test("a narrow comparison table keeps every column", async ({ page }) => {
+  await open(page, "ledger", { columns: ["Feature", "Small", "Medium", "Large"], rows: [["Price", "$5", "$12", "$40"]] }, 320);
+  for (const price of ["$5", "$12", "$40"]) await expect(page.getByText(price, { exact: true })).toBeVisible();
+});
+
+const question = { question: "Go?", choices: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }] };
+
+test("a choice is saved by keyboard, survives a stale save, and clears on new data", async ({ page }) => {
+  await open(page, "reply-slip", question, 360, ["STALE_REVISION"]);
+  const yes = page.getByRole("button", { name: "Yes" });
+  await yes.press("Enter");
+  await expect(yes).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("status")).toHaveText("Saved. Reply in chat to continue.");
+  await page.evaluate((next) => (window as any).push(next), { ...question, question: "Really go?" });
+  await expect(yes).toHaveAttribute("aria-pressed", "false");
+});
+
+test("a failed save says so, and data is never treated as HTML", async ({ page }) => {
+  await open(page, "reply-slip", { question: "<img src=x>", choices: question.choices }, 360, ["BOOM"]);
+  await page.getByRole("button", { name: "No" }).click();
+  await expect(page.getByRole("status")).toHaveText("Could not save. Please try again.");
+  await expect(page.locator("img")).toHaveCount(0);
+});

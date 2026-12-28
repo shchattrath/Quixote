@@ -1,0 +1,12 @@
+<main></main>
+<script>
+qxt.render(function (d) {
+  var h = qxt.h;
+  return [
+    h("h1", {}, d.title),
+    d.summary ? h("p", { class: "sub" }, d.summary) : null,
+    qxt.actions(d.actions),
+    h("div", {}, qxt.list(d.items).map(function (i) { return h("div", { class: "row" }, h("span", {}, i.label), h("span", { class: "sub" }, i.value)); }))
+  ];
+});
+</script>

@@ -1,0 +1,12 @@
+<style>.actions{flex-direction:column;max-width:600px}</style>
+<main></main>
+<script>
+qxt.render(function (d) {
+  var h = qxt.h;
+  return [
+    h("p", {}, d.question),
+    h("div", { class: "actions" }, qxt.list(d.choices).map(function (c) { return qxt.button(c, c.recommended); }))
+  ];
+});
+</script>
+<style>button.primary .sub{color:inherit}</style>

@@ -2,7 +2,7 @@
 set -eu
 
 if [ "${1:-}" != "win" ]; then
-  echo "Usage: qx win <html|data|create|patch|close|list|get> [args]" >&2
+  echo "Usage: qx win <templates|template|html|data|create|patch|close|list|get> [args]" >&2
   exit 2
 fi
 shift
@@ -11,7 +11,7 @@ shift
 : "${QUIXOTE_SESSION_TOKEN:?QUIXOTE_SESSION_TOKEN is not set}"
 
 SUB="${1:-}"
-[ -n "$SUB" ] && shift || { echo "Usage: qx win <html|data|create|patch|close|list|get>" >&2; exit 2; }
+[ -n "$SUB" ] && shift || { echo "Usage: qx win <templates|template|html|data|create|patch|close|list|get>" >&2; exit 2; }
 
 AUTH="Authorization: Bearer ${QUIXOTE_SESSION_TOKEN}"
 THREAD_HDR="X-Quixote-Thread: ${QUIXOTE_THREAD_ID:-}"
@@ -107,6 +107,34 @@ case "$SUB" in
       echo "Provide HTML via --file <path> or piped stdin." >&2
       exit 2
     fi
+    ;;
+  templates)
+    exec curl --fail-with-body -sS -G -H "$AUTH" --data-urlencode "q=$*" "${QUIXOTE_HOST_URL%/}/api/templates"
+    ;;
+  template)
+    NAME="${1:?Usage: qx win template <name> [--id <id> --title <title> --json '{...}' | --file <path>]}"
+    shift
+    URL="${QUIXOTE_HOST_URL%/}/api/templates/$NAME"
+    [ $# -eq 0 ] && exec curl --fail-with-body -sS -H "$AUTH" "$URL"
+    ID=""; TITLE=""; DATA=""; BUMP=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --id) ID="${2:?Missing value for --id}"; shift 2 ;;
+        --title) TITLE="${2:?Missing value for --title}"; shift 2 ;;
+        --json) DATA="${2:?Missing JSON data}"; shift 2 ;;
+        --file) DATA="@${2:?Missing file path}"; shift 2 ;;
+        --bump) BUMP="true"; shift ;;
+        *) echo "Unknown option for template: $1" >&2; exit 2 ;;
+      esac
+    done
+    : "${ID:?--id is required}" "${DATA:?Provide --json or --file}"
+    set -- --fail-with-body -sS -X POST -H "$AUTH" -H "$THREAD_HDR" -H "Content-Type: application/json" -H "X-Quixote-Id: $ID"
+    [ -n "$TITLE" ] && set -- "$@" -H "X-Quixote-Title: $TITLE"
+    [ -n "$BUMP" ] && set -- "$@" -H "X-Quixote-Bump: true"
+    case "$DATA" in
+      @*) exec curl "$@" --data-binary "$DATA" "$URL" ;;
+      *) printf '%s' "$DATA" | curl "$@" --data-binary @- "$URL" ;;
+    esac
     ;;
   data)
     ID="${1:?Missing window id}"
