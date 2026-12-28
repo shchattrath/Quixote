@@ -294,8 +294,10 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
       if (path == "/api/session/stop" && req.HttpMethod == "POST")
       {
-        await _windowAgents.StopAllTurnsAsync(_stop.Token).ConfigureAwait(false);
+        // Together, so a window provider slow to cancel does not delay the main stop.
+        var windows = _windowAgents.StopAllTurnsAsync(_stop.Token);
         var snapshot = await _thread.StopAsync(_stop.Token).ConfigureAwait(false);
+        await windows.ConfigureAwait(false);
         await WriteJsonAsync(res, 200, snapshot).ConfigureAwait(false);
         return;
       }

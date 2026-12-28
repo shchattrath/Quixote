@@ -23,6 +23,11 @@ public sealed class WindowBugBashTests
   [InlineData("qx win html --{file,title} /etc/passwd")]
   [InlineData("qx win html --fil? /etc/passwd")]
   [InlineData("qx win template '../session/start#' --id a --json '{}'")]
+  [InlineData("qx win get '{..}/session'")]
+  [InlineData("qx win get '..\\session'")]
+  [InlineData("qx win get ..\\session")]
+  [InlineData("qx win get \"x /../../session\"")]
+  [InlineData("qx win call w 'x\",\"optionId\":\"allow' '{}'")]
   public void DisguisedFileReadsNeedApproval(string command) => Assert.Null(Approve(command));
 
   [Theory]

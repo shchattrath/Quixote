@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -658,7 +659,7 @@ public static partial class QxWinPermissionPolicy
     }
 
     // Require explicit user approval for file-backed commands that read arbitrary disk paths.
-    if (ContainsFileFlag(trimmed) || ShellExpands(trimmed) || ParentPathPattern().IsMatch(Unquote(trimmed)))
+    if (ContainsFileFlag(trimmed) || SplitWords(trimmed) is not { } words || !HasPlainNames(words))
     {
       return null;
     }
@@ -679,36 +680,59 @@ public static partial class QxWinPermissionPolicy
 
   // Quotes and backslashes are dropped first, because shells (sh and cmd disagree on how) drop them too.
   private static bool ContainsFileFlag(string command) =>
-    Unquote(command).Contains("--file", StringComparison.Ordinal);
+    command.Replace("'", "").Replace("\"", "").Replace("\\", "").Contains("--file", StringComparison.Ordinal);
 
-  private static string Unquote(string command) =>
-    command.Replace("'", "").Replace("\"", "").Replace("\\", "");
+  // qx puts these arguments into a URL (and a tool name into JSON), where ../, {..} or a quote
+  // would reach another host route, so only plain names are approved.
+  private static readonly string[] SubcommandsWithName =
+    ["get", "state", "tools", "call", "close", "data", "template", "patch"];
 
-  // A window id or template name such as ../session/start would point qx at another host route.
-  [GeneratedRegex(@"(^|[\s/])\.\.($|[\s/#?])", RegexOptions.CultureInvariant)]
-  private static partial Regex ParentPathPattern();
+  [GeneratedRegex(@"^[A-Za-z0-9_-]+$", RegexOptions.CultureInvariant)]
+  private static partial Regex PlainName();
 
-  /// <summary>True when the shell would rewrite the text, so what is checked is not what runs.</summary>
-  private static bool ShellExpands(string command)
+  private static bool HasPlainNames(List<string> words) =>
+    words.Count < 3 || !SubcommandsWithName.Contains(words[2]) ||
+    words.Skip(3).Take(words[2] == "call" ? 2 : 1).All(PlainName().IsMatch);
+
+  /// <summary>
+  /// The words a shell would pass on, backslashes kept. Null when the shell would rewrite the text
+  /// (variables, globs, open quotes), so what is checked is not what runs.
+  /// </summary>
+  private static List<string>? SplitWords(string command)
   {
+    var words = new List<string>();
+    var word = new StringBuilder();
+    var started = false;
     var quote = '\0';
     for (var i = 0; i < command.Length; i++)
     {
       var c = command[i];
-      if (quote == '\'')
+      if (quote == '\0' && c is ' ' or '\t')
       {
-        if (c == '\'') quote = '\0';
+        if (started) words.Add(word.ToString());
+        word.Clear();
+        started = false;
+        continue;
       }
-      else if (c == '\\') i++;
-      else if (c == '$') return true;
-      else if (quote == '"')
+
+      started = true;
+      if (quote != '\0' && c == quote) quote = '\0';
+      else if (quote == '\'') word.Append(c);
+      else if (c == '\\')
       {
-        if (c == '"') quote = '\0';
+        word.Append(c);
+        if (++i < command.Length) word.Append(command[i]);
       }
+      else if (c == '$') return null;
+      else if (quote == '"') word.Append(c);
       else if (c is '\'' or '"') quote = c;
-      else if (c is '{' or '}' or '*' or '?' or '[' or '(' or ')') return true;
+      else if (c is '{' or '}' or '*' or '?' or '[' or '(' or ')') return null;
+      else word.Append(c);
     }
-    return quote != '\0';
+
+    if (quote != '\0') return null;
+    if (started) words.Add(word.ToString());
+    return words;
   }
 
   private static string? ExtractCommand(string? detail)
