@@ -179,6 +179,23 @@ public sealed class InteractiveWindowBridgeTests
         "application/json"));
     Assert.Equal(HttpStatusCode.OK, dupRes.StatusCode);
 
+    // A tool change refused as stale reports no revision, so the window cannot save over what it never read
+    var staleCall = cliClient.PostAsync(
+      "/api/windows/win_a/call",
+      new StringContent("""{"requestId":"req-stale","tool":"swap_instrument","args":{}}""", Encoding.UTF8, "application/json"));
+    while (await sseReader.ReadLineAsync(sseCts.Token) is { } line)
+    {
+      if (line.StartsWith("data:", StringComparison.Ordinal) && line.Contains("req-stale", StringComparison.Ordinal)) break;
+    }
+    using var staleReq = new HttpRequestMessage(HttpMethod.Post, "/api/windows/win_a/call/req-stale/result")
+    {
+      Content = new StringContent("""{"ok":true,"generation":1,"expectedRevision":0,"nextState":{"lead":"Bass"}}""", Encoding.UTF8, "application/json")
+    };
+    staleReq.Headers.Add("X-Quixote-Frame-Token", tokenA);
+    using var staleAck = JsonDocument.Parse(await (await client.SendAsync(staleReq)).Content.ReadAsStringAsync());
+    Assert.Equal(JsonValueKind.Null, staleAck.RootElement.GetProperty("revision").ValueKind);
+    await staleCall;
+
     // Closing window cancels any future calls with WINDOW_CLOSED
     var delRes = await cliClient.DeleteAsync("/api/windows/win_a");
     Assert.Equal(HttpStatusCode.OK, delRes.StatusCode);
