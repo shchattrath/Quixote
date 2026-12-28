@@ -95,6 +95,7 @@ export function WindowAgentPanel({ windowId, title, agent, onHide }: { windowId:
   const feed = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const follow = useRef(true);
+  const sent = useRef("");
   const asking = agent.pendingPermissions.length > 0;
   const items = groupTranscriptItems(agent.messages);
   const last = items[items.length - 1];
@@ -118,6 +119,12 @@ export function WindowAgentPanel({ windowId, title, agent, onHide }: { windowId:
     el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
   }, [draft]);
 
+  // A turn that fails before it starts never reaches the transcript, so give the text back.
+  useEffect(() => {
+    const text = sent.current;
+    if (agent.error && text && !agent.messages.some((m) => m.role === "user" && m.text === text)) setDraft((current) => current || text);
+  }, [agent]);
+
   const attempt = async (action: () => Promise<unknown>) => {
     setProblem("");
     try {
@@ -133,12 +140,13 @@ export function WindowAgentPanel({ windowId, title, agent, onHide }: { windowId:
     const text = draft.trim();
     if (!text) return;
     setDraft("");
+    sent.current = text;
     follow.current = true;
     if (!(await attempt(() => api.messageWindowAgent(windowId, text)))) setDraft((current) => current || text);
   };
 
   return (
-    <aside className="agent-panel" data-testid="window-agent-panel" aria-label={`Chat for ${title}`}>
+    <aside className="agent-panel" data-testid="window-agent-panel" aria-label={`Chat for ${title}`} onKeyDown={(e) => e.key === "Escape" && onHide()}>
       <header className="subwindow-toolbar">
         <span className="subwindow-title">Chat</span>
         <span className="muted small agent-window-name">{title}</span>

@@ -25,7 +25,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     2. Durable state (0 LLM calls): load on mount with `const { state, revision } = await window.quixote.getState()` and save local edits (sliders, drags, checkboxes, drawing, forms) with `await window.quixote.commitState({ state: nextState, expectedRevision: revision })` (or `commitState(nextState, revision)`). Show non-blocking inline save status (`Saving…` / `Saved` / error), keep local edits intact on failure, and on `err.code === "STALE_REVISION"` re-read `getState()` to merge before retrying `commitState`.
     3. Agent-steerable tools: call `await window.quixote.registerTools([{ name, description, inputSchema, mutatesState }])` and handle calls in `window.quixote.onToolCall(async ({ tool, args, expectedRevision }) => ({ result, nextState, expectedRevision }))`. Inspect/call via `qx win state <id>`, `qx win tools <id>`, `qx win call <id> <tool> '<json>'`, `qx win data <id> --json '{}'`.
     4. Open-ended AI controls: embed natural-language inputs directly inside native controls (e.g. a dropdown or pill) and call `await window.quixote.send(action, input, summary)` only when the user explicitly requests AI help — each window has its own persistent subagent, so avoid gimmicky third-person "Ask AI" buttons.
-    5. Showing your agent inside the window (optional): `window.quixote.onAgent(({ status, thought, thoughts, actions, reply, queued, error }) => ...)` gives live progress of this window's subagent; `thoughts` is the last few, oldest first, for a "Show more"; `status` is `idle`, `working`, `needs_approval` or `failed`. Draw it where it belongs (for example under the current work item) and call `window.quixote.openChat()` from an expand control to open the full chat. Using `onAgent` replaces Quixote's toolbar Chat button, which returns only for approvals and failures. Approvals are answered in Quixote's chat, never in the window. Without `onAgent`, the Chat button is there automatically.
+    5. Showing your agent inside the window (optional): `window.quixote.onAgent(({ status, thought, thoughts, actions, reply, queued, error }) => ...)` gives live progress of this window's subagent; `thoughts` is the last few, oldest first, for a "Show more"; `status` is `idle`, `working`, `needs_approval` or `failed`. Draw it where it belongs (for example under the current work item) and call `window.quixote.openChat()` from an expand control to open the full chat. Using `onAgent` hides Quixote's toolbar Chat button (it returns only for approvals and failures), so use it only when the user wants the window itself to report on the agent (its thinking, or that it is waiting or failed), and then keep an always-visible control that calls `openChat()`. For an ordinary spinner or status line, do not call `onAgent`. Approvals are answered in Quixote's chat, never in the window. Without `onAgent`, the Chat button is there automatically.
     """;
   private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
   private static readonly Lazy<WindowTemplates> Templates =
@@ -261,21 +261,29 @@ public sealed class QuixoteHostSession : IAsyncDisposable
           ["QUIXOTE_SESSION_TOKEN"] = SessionToken
         };
         var cleared = body.Reset ? _thread.ListWindows(includeClosed: true) : [];
-        var snapshot = await _thread.StartAsync(
-          body.Cwd,
-          body.McpServers,
-          new RuntimeStartOptions(
-            body.ProviderId,
-            body.Model,
-            body.ReasoningEffort,
-            body.AllowAllActions,
-            Environment: env,
-            PrependPathDirectory: _scriptsDirectory),
-          reset: body.Reset,
-          ct: _stop.Token).ConfigureAwait(false);
-        foreach (var window in cleared)
+        SessionSnapshot snapshot;
+        try
         {
-          _ = _windowAgents.CloseWindowAsync(window.Id);
+          snapshot = await _thread.StartAsync(
+            body.Cwd,
+            body.McpServers,
+            new RuntimeStartOptions(
+              body.ProviderId,
+              body.Model,
+              body.ReasoningEffort,
+              body.AllowAllActions,
+              Environment: env,
+              PrependPathDirectory: _scriptsDirectory),
+            reset: body.Reset,
+            ct: _stop.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+          // Windows are cleared before the provider starts, so their agents go even if that fails.
+          foreach (var window in cleared)
+          {
+            _ = _windowAgents.CloseWindowAsync(window.Id);
+          }
         }
 
         await WriteJsonAsync(res, 200, snapshot).ConfigureAwait(false);
@@ -766,7 +774,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
   private async Task HandleWindowAgentRouteAsync(HttpListenerRequest req, HttpListenerResponse res, string[] segments)
   {
     var id = Uri.UnescapeDataString(segments[0]);
-    if (_thread.GetWindow(id) is null)
+    if (_thread.GetWindow(id) is not { } window || string.Equals(window.Status, "closed", StringComparison.Ordinal))
     {
       throw new KeyNotFoundException($"Window '{id}' not found.");
     }
@@ -800,7 +808,15 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         {
           throw new ArgumentException("Message text is required.");
         }
-        RunWindowAgent(id, message.Text.Trim());
+        try
+        {
+          RunWindowAgent(id, message.Text.Trim());
+        }
+        catch (WindowBridgeException full)
+        {
+          await WriteJsonAsync(res, full.HttpStatus, new { error = full.Message }).ConfigureAwait(false);
+          return;
+        }
         break;
       case [_, _, "stop"]:
         await _windowAgents.StopTurnsAsync(id, _stop.Token).ConfigureAwait(false);

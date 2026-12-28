@@ -81,7 +81,8 @@ export function SandboxedHtmlFrame({
         if (activityRef.current) iframeRef.current.contentWindow?.postMessage({ type: "qx:agent", agent: activityRef.current }, "*");
       }
       // Only on the user's own click inside this window: a window must not open the chat by itself.
-      if (type === "qx:open_chat" && document.activeElement === iframeRef.current && navigator.userActivation?.isActive) onOpenChat?.();
+      const owner = iframeRef.current.ownerDocument; // a popped-out window has its own
+      if (type === "qx:open_chat" && owner.activeElement === iframeRef.current && owner.defaultView?.navigator.userActivation?.isActive) onOpenChat?.();
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);

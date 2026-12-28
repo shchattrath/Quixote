@@ -87,9 +87,9 @@ internal sealed class WindowAgentPool : IAsyncDisposable
     CancellationToken stop,
     CancellationToken ct)
   {
+    using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, stop);
     try
     {
-      using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, stop);
       await entry.Gate.WaitAsync(linked.Token).ConfigureAwait(false);
       try
       {
@@ -99,15 +99,22 @@ internal sealed class WindowAgentPool : IAsyncDisposable
         if (state is RuntimeConnectionState.Offline or RuntimeConnectionState.Error or RuntimeConnectionState.AuthRequired)
         {
           await entry.Thread.StartAsync(cwd, mcpServers: null, startOptions, ct: linked.Token).ConfigureAwait(false);
+          if (entry.Thread.GetSnapshot().State == RuntimeConnectionState.AuthRequired)
+          {
+            throw new InvalidOperationException("This agent needs you to sign in to its provider. Sign in, then send again.");
+          }
         }
 
         linked.Token.ThrowIfCancellationRequested();
         var send = entry.Thread.SendPromptAsync([new PromptBlock("text", promptText)], ct);
-        // A Stop can arrive before the provider has begun the turn, so keep cancelling until it ends.
+        // A Stop can arrive before the provider has begun the turn, so cancel again if it is still
+        // running. Spaced out so the provider's own cancel timeout is not restarted each time.
+        var nextCancel = DateTimeOffset.MinValue;
         while (await Task.WhenAny(send, Task.Delay(200, CancellationToken.None)).ConfigureAwait(false) != send)
         {
-          if (stop.IsCancellationRequested)
+          if (stop.IsCancellationRequested && DateTimeOffset.UtcNow >= nextCancel)
           {
+            nextCancel = DateTimeOffset.UtcNow.AddSeconds(3);
             await entry.Thread.CancelTurnAsync(ct).ConfigureAwait(false);
           }
         }
@@ -118,6 +125,12 @@ internal sealed class WindowAgentPool : IAsyncDisposable
       }
       catch (Exception error) when (error is not OperationCanceledException)
       {
+        // A runtime stopped while starting reports it as a failure; it was a Stop.
+        if (linked.IsCancellationRequested)
+        {
+          throw new OperationCanceledException(linked.Token);
+        }
+
         entry.Error = error.Message;
         throw;
       }
