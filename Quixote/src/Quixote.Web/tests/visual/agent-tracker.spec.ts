@@ -325,3 +325,27 @@ test("Start hands a queued task to the window's own agent", async ({ page }) => 
   await expect(page.locator(".now")).toContainText(label);
   expect(await overflow(page)).toEqual({ wide: 0, clipped: [] });
 });
+
+test("steps written with title and done still show their names", async ({ page }) => {
+  const data = example();
+  data.now.steps = [{ title: "Draft it", done: true }, { title: "Save it", done: false }] as any;
+  await open(page, data);
+  await expect(page.locator(".step")).toHaveText(["✓Draft it", "○Save it"]);
+});
+
+test("a task left in the queue by the agent is not shown twice", async ({ page }) => {
+  const data = example();
+  data.upNext = [{ id: data.now.id, label: data.now.label }, ...data.upNext];
+  await open(page, data);
+  expect(await titles(page, "upNext")).not.toContain(data.now.label);
+});
+
+test("an agent that stopped early is not reported as working", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => { (window as any).quixote.onAgent = undefined; });
+  const data = example();
+  data.now.steps = [{ id: "1", label: "Draft", status: "working" }] as any;
+  await page.setContent((await page.content()).replace("window.quixote = {", 'window.quixote = { onAgent: function (cb) { cb({ status: "idle", reply: "done", thoughts: [], actions: [] }); },'));
+  await push(page, data);
+  await expect(page.getByRole("status")).toHaveText("Paused");
+});
