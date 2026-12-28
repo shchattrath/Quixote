@@ -5,12 +5,13 @@ import { AppWindow, Columns2, Globe, MessageSquare } from "lucide-react";
 import { CHAT_WINDOW_ID, type WorkspaceWindow } from "./workspaceState";
 import "flexlayout-react/style/light.css";
 import "./dock.css";
+import { useDragOut } from "./useDragOut";
 
 const JSON_MODEL: IJsonModel = {
   global: {
     tabEnableRename: false,
     tabEnablePopout: true,
-    tabEnablePopoutIcon: true,
+    tabEnablePopoutIcon: false,
     tabSetMinWidth: 320,
     tabSetMinHeight: 200,
   },
@@ -128,6 +129,7 @@ export function DockWorkspace({ windows, activeWindowId, onSelectWindow, onClose
   }, [model, width, groups]);
 
   const isSplit = groups > 1;
+  const { onRenderDragRect, onDragStartCapture, onDragEndCapture } = useDragOut(model);
 
   const toggleSplit = () => {
     const chatGroup = groupOf(model, CHAT_WINDOW_ID);
@@ -147,11 +149,12 @@ export function DockWorkspace({ windows, activeWindowId, onSelectWindow, onClose
   };
 
   return (
-    <div ref={host} className={`dock-host${windows.length === 1 ? " is-single" : ""}`} data-testid="dock-host">
+    <div ref={host} className={`dock-host${windows.length === 1 ? " is-single" : ""}`} data-testid="dock-host" onDragStartCapture={onDragStartCapture} onDragEndCapture={onDragEndCapture}>
       <Layout
         model={model}
         popoutURL="popout.html"
         realtimeResize
+        onRenderDragRect={onRenderDragRect}
         onPopoutOpen={(_, popout, doc) => connectPopout(popout, doc)}
         factory={(node: TabNode) => {
           // As before, chat is rebuilt when you return to it, so its cards show what was saved in a tab.
@@ -162,7 +165,7 @@ export function DockWorkspace({ windows, activeWindowId, onSelectWindow, onClose
         onRenderTab={(node, values) => {
           const kind = windows.find((w) => w.id === node.getId())?.kind;
           values.leading = kind === "chat" ? <MessageSquare size={13} /> : kind === "app" ? <AppWindow size={13} /> : <Globe size={13} />;
-          values.content = <span data-testid={`workspace-tab-${node.getId()}`} title={node.getName()}>{node.getName()}</span>;
+          values.content = <span data-testid={`workspace-tab-${node.getId()}`} title={node.isAllowedInWindow() ? `${node.getName()} (drag outside Quixote to open in its own window)` : node.getName()}>{node.getName()}</span>;
         }}
         onRenderTabSet={(node, values) => {
           if (docked.length > 1 && node.getChildren().some((c) => c.getId() === CHAT_WINDOW_ID)) {
