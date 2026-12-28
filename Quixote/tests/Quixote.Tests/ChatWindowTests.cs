@@ -238,6 +238,24 @@ public sealed class ChatWindowTests
     Assert.Single(after.Messages, message => message.WindowId == "note");
   }
 
+  [Theory]
+  [InlineData("<p>No expenses yet</p>", true)]
+  [InlineData("<script>window.quixote.onData(d => d)</script>", false)]
+  public async Task DataPatch_WarnsWhenThePageCannotReceiveIt(string html, bool warns)
+  {
+    await using var host = await QuixoteHostSession.StartAsync(new QuixoteHostOptions { RequireWebUi = false });
+    using var http = new HttpClient { BaseAddress = new Uri(host.WebUiUrl) };
+    http.DefaultRequestHeaders.Authorization = new("Bearer", host.SessionToken);
+    (await http.PostAsJsonAsync("/api/windows", new { id = "w", type = "html", title = "W", payload = new { html } })).EnsureSuccessStatusCode();
+
+    var res = await http.PatchAsync("/api/windows/w", JsonContent.Create(new { payload = new { data = new { total = 1 } } }));
+    res.EnsureSuccessStatusCode();
+    var body = await res.Content.ReadFromJsonAsync<JsonElement>();
+
+    Assert.Equal(warns, body.TryGetProperty("warning", out _));
+    Assert.Equal(1, body.GetProperty("payload").GetProperty("data").GetProperty("total").GetInt32());
+  }
+
   [Fact]
   public async Task HtmlWindow_TextHtmlUpsert_FrameEndpoint_And_PreservesData()
   {
