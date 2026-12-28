@@ -135,3 +135,12 @@ export interface ModelChangedEvent {
 export interface WindowClosedEvent {
   id: string;
 }
+
+export interface WindowAgentView {
+  hasAgent: boolean;
+  working: boolean;
+  queued: number;
+  error: string | null;
+  messages: SessionMessage[];
+  pendingPermissions: PermissionRequest[];
+}
