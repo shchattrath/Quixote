@@ -23,6 +23,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     Ready-made windows first (macOS/Linux): run `qx win templates "<what the user needs>"`, then `qx win template <name>` for its sample data, then `qx win template <name> --id <id> --title "<Title>" --json '{...}'`. To update a template window, run the same `qx win template` command with its id and the full new data (agent-tracker: use `qx win data` instead). Read a button choice with `qx win state <id>`. Write your own HTML only when nothing fits.
     1. Create/update: `qx win html --id <id> --title "<Title>" --file <path.html>` (optional `--height <px>`, `--bump`, repeatable `--lib <name>`). Local library shelf: run `qx win shelf "<keywords>"` to find offline libraries (`preact-htm`, `chartjs`, `lucide-icons`, `quixote-ui`) instead of inlining large libraries. Close: `qx win close <id>`.
     2. Durable state (0 LLM calls): load on mount with `const { state, revision } = await window.quixote.getState()` and save local edits (sliders, drags, checkboxes, drawing, forms) with `await window.quixote.commitState({ state: nextState, expectedRevision: revision })` (or `commitState(nextState, revision)`). Show non-blocking inline save status (`Saving…` / `Saved` / error), keep local edits intact on failure, and on `err.code === "STALE_REVISION"` re-read `getState()` to merge before retrying `commitState`.
+    Data you send with `qx win data` reaches the page only through `window.quixote.onData((data) => ...)`: register it in any window you mean to fill or update, and render from it.
     3. Agent-steerable tools: call `await window.quixote.registerTools([{ name, description, inputSchema, mutatesState }])` and handle calls in `window.quixote.onToolCall(async ({ tool, args, expectedRevision }) => ({ result, nextState, expectedRevision }))`. Inspect/call via `qx win state <id>`, `qx win tools <id>`, `qx win call <id> <tool> '<json>'`, `qx win data <id> --json '{}'`.
     4. Open-ended AI controls: embed natural-language inputs directly inside native controls (e.g. a dropdown or pill) and call `await window.quixote.send(action, input, summary)` only when the user explicitly requests AI help — each window has its own persistent subagent, so avoid gimmicky third-person "Ask AI" buttons.
     5. Showing your agent inside the window (optional): `window.quixote.onAgent(({ status, thought, thoughts, actions, reply, queued, error }) => ...)` gives live progress of this window's subagent; `thoughts` is the last few, oldest first, for a "Show more"; `status` is `idle`, `working`, `needs_approval` or `failed`. Draw it where it belongs (for example under the current work item) and call `window.quixote.openChat()` from an expand control to open the full chat. Using `onAgent` hides Quixote's toolbar Chat button (it returns only for approvals and failures), so use it only when the user wants the window itself to report on the agent (its thinking, or that it is waiting or failed), and then keep an always-visible control that calls `openChat()`. For an ordinary spinner or status line, do not call `onAgent`. Approvals are answered in Quixote's chat, never in the window. Without `onAgent`, the Chat button is there automatically.
@@ -793,6 +794,13 @@ public sealed class QuixoteHostSession : IAsyncDisposable
           var bump = ParseOptionalBool(GetWindowMeta(req, "bump", "X-Quixote-Bump"), "bump");
           var patch = await ReadJsonObjectAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
           var updated = _thread.PatchWindow(id, patch, bump);
+          if (MayIgnoreData(updated, patch))
+          {
+            var body = JsonSerializer.SerializeToNode(updated, JsonOptions)!.AsObject();
+            body["warning"] = "Data was stored, but this window's HTML never reads it (no window.quixote.onData), so it may not be shown. Add onData to the HTML and send it again with `qx win html`, then send the data again.";
+            await WriteJsonAsync(res, 200, body).ConfigureAwait(false);
+            return;
+          }
           await WriteJsonAsync(res, 200, updated).ConfigureAwait(false);
           return;
         }
@@ -809,6 +817,13 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
     await WriteJsonAsync(res, 404, new { error = "Not found." }).ConfigureAwait(false);
   }
+
+  // A text check, so it only warns: a page can name these without using them.
+  private static bool MayIgnoreData(ChatWindow window, JsonObject patch) =>
+    window.Type == "html" &&
+    patch["payload"] is JsonObject payload && payload.ContainsKey("data") &&
+    window.Payload.TryGetProperty("html", out var html) && html.ValueKind == JsonValueKind.String && html.GetString() is { } source &&
+    !new[] { "onData", "quixote.data", "qx:data" }.Any(mark => source.Contains(mark, StringComparison.Ordinal));
 
   private bool RunWindowAgent(string id, string promptText)
   {
