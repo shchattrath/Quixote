@@ -1,0 +1,388 @@
+<style>
+main{gap:6px;color:var(--ink)}
+h2{margin:12px 0 0;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--sub)}
+input,textarea{display:block;width:100%;min-width:0;font:inherit;color:var(--ink);background:var(--strong);border:1px solid var(--line);border-radius:8px;padding:6px 10px;min-height:32px}
+textarea{min-height:56px;resize:vertical}
+.bar,.top,.acts,.foot{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.grow{flex:1;min-width:0}
+.small{font-size:11px;color:var(--sub)}
+.light{flex:none;width:8px;height:8px;border-radius:9px;background:var(--sage)}
+.wait .light{background:#c27c63}
+.item{border:1px solid var(--line);border-radius:8px;background:var(--strong)}
+.item input,.item textarea{background:var(--surface)}
+.top{flex-wrap:nowrap;padding:4px 8px}
+.plain{border:0;background:none;padding:2px 0;min-width:0}
+.title{flex:1;display:flex;gap:6px;align-items:center}
+.now .title{font-weight:600;padding:4px 2px}
+.grip{touch-action:none;cursor:grab;color:var(--sub);padding:2px 6px}
+.body{padding:2px 10px 10px;display:flex;flex-direction:column;gap:6px}
+.thought{display:block;margin:0 10px 6px;padding:4px 10px;border:0;border-left:2px solid var(--line);border-radius:0;background:none;color:var(--sub);font-weight:400}
+.thought span{display:block}
+.clamp>span:first-child{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.grow-in{display:grid;grid-template-rows:1fr}
+.grow-in>div{overflow:hidden;min-height:0}
+.step{display:flex;gap:8px;padding:4px 6px;margin:0 -6px;border-radius:6px}
+.step .k{flex:none;width:12px}
+.todo{color:var(--sub)}
+.new{animation:grow .3s ease both}
+.new .step{animation:slide .35s .1s ease both,glow 1.8s .1s ease-out both}
+@keyframes grow{from{grid-template-rows:0fr}to{grid-template-rows:1fr}}
+@keyframes slide{from{opacity:0;transform:translateX(-10px)}to{opacity:1;transform:none}}
+@keyframes glow{0%,45%{background:#7f9a7240}100%{background:transparent}}
+.ask{margin:2px 0 4px 20px;display:flex;flex-direction:column;gap:6px}
+.ask .acts{align-items:stretch}
+.warn{display:flex;gap:6px;align-items:center;border:0;background:none;padding:0;color:#c27c63;font-weight:600}
+.acts>button,.acts>input{flex:1 1 90px;width:auto;text-align:center}
+.foot{justify-content:space-between;border-top:1px solid var(--line);padding-top:4px}
+.foot button{border:0;background:none;font-size:11px;color:var(--sub);padding:0 4px}
+.ar{display:inline-block;width:10px;transition:transform .25s}
+.open .ar{transform:rotate(90deg)}
+.wrap{display:grid;grid-template-rows:0fr;visibility:hidden;transition:grid-template-rows .2s,visibility .4s}
+.wrap>div{overflow:hidden;min-height:0}
+.open .wrap{grid-template-rows:1fr;visibility:visible}
+.part{opacity:0;transform:translateY(8px);transition:opacity .2s,transform .2s;margin-bottom:6px}
+.open .part{opacity:1;transform:none;transition-duration:.3s}
+.open .part:nth-child(2){transition-delay:.09s}
+.open .part:nth-child(3){transition-delay:.18s}
+.open .part:nth-child(n+4){transition-delay:.27s}
+.list{min-height:36px;display:flex;flex-direction:column;gap:6px}
+.drag{opacity:.35}
+.before{box-shadow:inset 0 3px var(--sage)}
+.end{box-shadow:inset 0 -3px var(--sage)}
+@media (pointer:coarse){button,input{min-height:40px}.plain,.warn{min-height:32px}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}.new{animation:none}.new .step{animation:glow 1.8s both}}
+</style>
+<main></main>
+<script>
+(function () {
+  var h = qxt.h, list = qxt.list, main = document.querySelector("main");
+  var data = {}, saved = [], unsaved = [], failed = false;
+  var open = {}, drafts = {}, fresh = {}, seen = null, adding = false, hint = "", drag = null, timer = 0, queue = Promise.resolve();
+
+  // ---- the user's edits: a list of operations the agent has not applied yet ----
+  function ack() { return Number(data.ack) || 0; }
+  function same(a, b) { return a.op === b.op && a.id === b.id; }
+  function merge(base, extra) {
+    var out = list(base).filter(function (o) { return o.n > ack(); });
+    var top = out.reduce(function (m, o) { return Math.max(m, o.n); }, ack());
+    extra.forEach(function (o) {
+      // Later moves lean on earlier ones, so a move only replaces the one right before it.
+      if (o.op !== "move") out = out.filter(function (x) { return !same(x, o); });
+      else if (out.length && same(out[out.length - 1], o)) out.pop();
+      out.push(Object.assign({}, o, { n: ++top }));
+    });
+    return out;
+  }
+  function ops() { return merge(saved, unsaved); }
+  function read() {
+    return window.quixote.getState().then(function (s) { saved = list(s.state && s.state.ops); return s.revision; });
+  }
+  async function flush() {
+    var batch = unsaved.slice();
+    if (!batch.length) return;
+    for (var tries = 0; tries < 4; tries++) {
+      try {
+        var revision = await read(), next = merge(saved, batch);
+        await window.quixote.commitState({ ops: next }, revision);
+        saved = next;
+        unsaved = unsaved.filter(function (o) { return batch.indexOf(o) < 0; });
+        failed = false;
+        break;
+      } catch (e) {
+        failed = true;
+        if (e.code !== "STALE_REVISION") break;
+      }
+    }
+    render();
+  }
+  function save() { clearTimeout(timer); queue = queue.then(flush).catch(function () {}); }
+  function change(op, later) {
+    if (op.op !== "move") unsaved = unsaved.filter(function (x) { return !same(x, op); });
+    else if (unsaved.length && same(unsaved[unsaved.length - 1], op)) unsaved.pop();
+    unsaved.push(op);
+    clearTimeout(timer);
+    if (later) timer = setTimeout(save, 500); else save();
+    render();
+  }
+
+  // ---- what to show: the agent's data with the pending operations on top ----
+  function view() {
+    var pending = ops(), all = {};
+    var copy = function (x) { return Object.assign({}, x, { id: String(x.id || x.label) }); };
+    var v = { now: data.now ? copy(data.now) : null, upNext: list(data.upNext).map(copy), backlog: list(data.backlog).map(copy), finished: list(data.finished).map(copy), answers: {}, replies: {} };
+    [v.now].concat(v.upNext, v.backlog, v.finished).forEach(function (x) { if (x) all[x.id] = x; });
+    pending.forEach(function (o) {
+      if (o.op === "add" && !all[o.id]) v.upNext.push(all[o.id] = { id: o.id, label: o.label, spec: o.spec });
+      else if (o.op === "spec" && all[o.id]) all[o.id].spec = o.text;
+      else if (o.op === "answer") v.answers[o.id] = o;
+      else if (o.op === "reply") v.replies[o.id] = o.action;
+      else if (o.op === "move" && v[o.list]) {
+        var item;
+        ["upNext", "backlog"].forEach(function (k) {
+          var i = v[k].findIndex(function (x) { return x.id === o.id; });
+          if (i >= 0) item = v[k].splice(i, 1)[0];
+        });
+        if (!item) return;
+        var at = v[o.list].findIndex(function (x) { return x.id === o.before; });
+        v[o.list].splice(at < 0 ? v[o.list].length : at, 0, item);
+      }
+    });
+    return v;
+  }
+  function stepsOf(v) { return list(v.now && v.now.steps).map(function (s) { return Object.assign({}, s, { id: String(s.id || s.label) }); }); }
+  function status(v) {
+    if (data.error) return "Error";
+    if (!v.now) return "Idle";
+    var steps = stepsOf(v);
+    if (steps.some(function (s) { return s.decision && s.status !== "done"; })) return "Blocked";
+    if (steps.length && steps.every(function (s) { return s.status === "done"; })) return "Ready for review";
+    return "Working";
+  }
+  function ago() {
+    var t = Date.parse(data.updatedAt);
+    if (!t) return "";
+    var m = Math.max(0, Math.round((Date.now() - t) / 60000));
+    return "updated " + (m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago");
+  }
+
+  // ---- drawing ----
+  function btn(act, key, label, extra) {
+    return h("button", Object.assign({ type: "button", "data-act": act, "data-key": key }, extra), label);
+  }
+  function field(tag, key, value, extra) {
+    return h(tag, Object.assign({ "data-key": key, "data-field": key, "data-v": value || "" }, extra));
+  }
+  function actions(item, v, replies) {
+    var items = list(item.actions).filter(function (a) { return a.url || replies; });
+    // Links sit before the reply buttons.
+    items.sort(function (a, b) { return !!b.url - !!a.url; });
+    if (!items.length) return null;
+    return h("div", { class: "acts", "data-key": "acts" }, items.map(function (a) {
+      var id = String(a.id || a.label);
+      return a.url
+        ? btn("link", "a:" + id, a.label + " ↗", { "data-url": a.url, title: a.url })
+        : btn("reply", "a:" + id, a.label, { "data-item": item.id, "data-id": id, class: a.primary ? "primary" : undefined, "aria-pressed": String(v.replies[item.id] === id) });
+    }));
+  }
+  function decision(step, v) {
+    var d = step.decision, key = step.id + "/" + (d.id || ""), answer = v.answers[key], shown = !!open["d:" + key], more = !!open["m:" + key];
+    var options = list(d.options);
+    var picked = answer && (answer.text ? "You replied: " + answer.text : "You chose " + answer.label);
+    return h("div", { class: "ask", "data-key": "ask:" + key },
+      btn("toggle", "warn", [h("span", { "aria-hidden": "true" }, "⚠"), h("span", { class: "grow" }, answer ? "Answer saved" : "Needs your decision"), h("span", {}, shown ? "▴" : "▾")], { class: "warn", "data-id": "d:" + key, "aria-expanded": String(shown) }),
+      picked ? h("div", { class: "small", "data-key": "picked" }, picked + ". Tell the agent in chat to continue.") : null,
+      shown ? h("div", { "data-key": "q" }, d.question) : null,
+      shown ? h("div", { class: "acts", "data-key": "choices" }, options.map(function (o) {
+        var id = String(o.id || o.label);
+        return btn("answer", "o:" + id, o.label || id, { "data-id": key, "data-choice": id, "data-label": o.label || id, "aria-pressed": String(!!answer && answer.choice === id) });
+      }), field("input", "reply:" + key, drafts["reply:" + key], { placeholder: "Type here", "aria-label": "Reply in your own words, then press Enter" })) : null,
+      shown && (d.why || options.some(function (o) { return o.explain; })) ? h("div", { class: more ? "open" : "", "data-key": "more" },
+        h("div", { class: "foot" }, btn("toggle", "morebtn", [h("span", { class: "ar", "aria-hidden": "true" }, "▸"), " More details"], { "data-id": "m:" + key, "aria-expanded": String(more) })),
+        h("div", { class: "wrap" }, h("div", {},
+          d.why ? h("div", { class: "part" }, h("b", {}, "Why I'm asking"), h("div", {}, d.why)) : null,
+          options.map(function (o) { return o.explain ? h("div", { class: "part" }, h("b", {}, o.label), h("div", {}, o.explain)) : null; })))) : null);
+  }
+  function specBox(item) {
+    return [h("div", { class: "small", "data-key": "speclabel" }, "Spec"),
+      field("textarea", "spec:" + item.id, item.spec, { "data-item": item.id, placeholder: "What should be done?", "aria-label": "Spec for " + item.label })];
+  }
+  function row(item, v, where) {
+    var shown = !!open["i:" + item.id];
+    return h("div", { class: "item", "data-key": "i:" + item.id, "data-id": item.id },
+      h("div", { class: "top" },
+        where === "finished" ? null : btn("", "grip", "☰", { class: "plain grip", "data-grip": item.id, "aria-label": "Move " + item.label + ". Use up and down arrow keys." }),
+        btn("toggle", "title", [h("span", { "aria-hidden": "true" }, shown ? "▾" : "▸"), h("span", { class: "grow" }, item.label)], { class: "plain title", "data-id": "i:" + item.id, "aria-expanded": String(shown) })),
+      shown ? h("div", { class: "body", "data-key": "body" }, specBox(item), actions(item, v, false)) : null);
+  }
+  function current(v) {
+    var steps = stepsOf(v), thoughts = list(data.thoughts).slice(-6), more = !!open.thought;
+    var done = steps.filter(function (s) { return s.status === "done"; }).length;
+    var picked = v.replies[v.now.id];
+    return h("div", { class: "item now", "data-key": "now:" + v.now.id },
+      h("div", { class: "top" }, h("span", { class: "title" }, h("span", { class: "grow" }, v.now.label)), steps.length ? h("span", { class: "small" }, done + "/" + steps.length) : null),
+      thoughts.length ? btn("toggle", "thought", (more ? thoughts : thoughts.slice(-1)).map(function (t) { return h("span", {}, t); }).concat(h("span", { class: "small" }, more ? "Show less ▴" : "Show more ▾")), { class: "thought" + (more ? "" : " clamp"), "data-id": "thought", "aria-expanded": String(more) }) : null,
+      h("div", { class: "body", "data-key": "body" },
+        steps.map(function (s) {
+          var icon = s.status === "done" ? "✓" : s.status === "working" || s.decision ? "●" : "○";
+          return h("div", { "data-key": "s:" + s.id },
+            h("div", { class: "grow-in" + (fresh[s.id] ? " new" : "") }, h("div", {}, h("div", { class: "step" }, h("span", { class: "k", "aria-label": s.status }, icon), h("span", { class: s.status === "todo" ? "todo grow" : "grow" }, s.label)))),
+            s.decision && s.status !== "done" ? decision(s, v) : null);
+        }),
+        specBox(v.now),
+        actions(v.now, v, true),
+        picked ? h("div", { class: "small", "data-key": "replied" }, "Saved. Tell the agent in chat to continue.") : null));
+  }
+  function build() {
+    var v = view(), state = status(v);
+    var section = function (title, key, empty) {
+      return [h("h2", { "data-key": "h:" + key }, title + " · " + v[key].length),
+        h("div", { class: "list", "data-key": key, "data-list": key }, v[key].length ? v[key].map(function (x) { return row(x, v, key); }) : h("div", { class: "small" }, empty))];
+    };
+    return h("main", {},
+      h("div", { class: "bar" + (state === "Blocked" || state === "Error" ? " wait" : ""), "data-key": "bar" }, h("span", { class: "light" }), h("b", { role: "status" }, state), h("span", { class: "small grow" }, ago())),
+      data.error ? h("div", { "data-key": "error" }, data.error) : null,
+      failed ? h("div", { class: "bar", "data-key": "failed", role: "alert" }, h("span", { class: "grow" }, "Could not save your change."), btn("retry", "retry", "Try again")) : null,
+      h("h2", { "data-key": "h:now" }, "Now"),
+      v.now ? current(v) : h("div", { class: "small", "data-key": "idle" }, "Nothing in progress."),
+      h("div", { class: "foot", "data-key": "addbar", style: "border:0;justify-content:flex-end" }, btn("add", "add", adding ? "Cancel" : "+ Add item")),
+      adding ? h("div", { class: "item body", "data-key": "form", style: "padding-top:10px" },
+        field("input", "new:title", drafts["new:title"], { placeholder: "Title", "aria-label": "Title" }),
+        field("textarea", "new:spec", drafts["new:spec"], { placeholder: "Spec (optional)", "aria-label": "Spec" }),
+        hint ? h("div", { class: "small", "data-key": "hint" }, hint) : null,
+        btn("saveNew", "savenew", "Add to up next", { class: "primary" })) : null,
+      section("Up next", "upNext", "Drop an item here."),
+      section("Backlog", "backlog", "Drop an item here."),
+      h("h2", { "data-key": "h:fin" }, "Finished · " + v.finished.length),
+      v.finished.map(function (x) { return row(x, v, "finished"); }));
+  }
+
+  // Changes only what differs, so typing, focus and animations survive updates.
+  function patch(old, next) {
+    var keyed = {}, used = new Set();
+    old.childNodes.forEach(function (c) { if (c.dataset && c.dataset.key) keyed[c.dataset.key] = c; });
+    var wanted = Array.from(next.childNodes).map(function (n, i) {
+      var key = n.dataset && n.dataset.key;
+      var c = key ? keyed[key] : old.childNodes[i];
+      if (c && !used.has(c) && c.nodeName === n.nodeName && (key || !(c.dataset && c.dataset.key))) { used.add(c); return [c, n]; }
+      return [n, null];
+    });
+    Array.from(old.childNodes).forEach(function (c) { if (!used.has(c)) c.remove(); });
+    wanted.forEach(function (pair, i) {
+      var node = pair[0], fresher = pair[1];
+      if (old.childNodes[i] !== node) old.insertBefore(node, old.childNodes[i] || null);
+      if (!fresher) return value(node);
+      if (node.nodeType === 3) { if (node.nodeValue !== fresher.nodeValue) node.nodeValue = fresher.nodeValue; return; }
+      Array.from(node.attributes).forEach(function (a) { if (!fresher.hasAttribute(a.name) && a.name !== "style") node.removeAttribute(a.name); });
+      Array.from(fresher.attributes).forEach(function (a) { if (node.getAttribute(a.name) !== a.value) node.setAttribute(a.name, a.value); });
+      patch(node, fresher);
+      value(node);
+    });
+  }
+  function value(node) {
+    if (node.nodeType !== 1) return;
+    var fields = node.matches("[data-v]") ? [node] : node.querySelectorAll("[data-v]");
+    fields.forEach(function (f) { if (f !== document.activeElement && f.value !== f.dataset.v) f.value = f.dataset.v; });
+  }
+  function render() {
+    if (drag) return;
+    var focused = document.activeElement, from = focused && focused.selectionStart, to = focused && focused.selectionEnd;
+    var grip = focused && focused.dataset.grip;
+    patch(main, build());
+    // Moving a row can drop focus; put it back where the user was.
+    if (grip && !focused.isConnected) focused = main.querySelector('[data-grip="' + CSS.escape(grip) + '"]');
+    if (focused && focused !== document.body && focused.isConnected && document.activeElement !== focused) {
+      focused.focus({ preventScroll: true });
+      if (typeof from === "number") focused.setSelectionRange(from, to);
+    }
+  }
+
+  // ---- input ----
+  function move(id, to, before) { if (before !== id) change({ op: "move", id: id, list: to, before: before }); }
+  function addItem() {
+    var title = (drafts["new:title"] || "").trim();
+    if (!title) { hint = "Give it a title first."; render(); return; }
+    var op = { op: "add", id: "user-" + Date.now().toString(36), label: title, spec: drafts["new:spec"] || "" };
+    adding = false; hint = ""; delete drafts["new:title"]; delete drafts["new:spec"];
+    change(op);
+    main.querySelector('[data-act="add"]').focus();
+  }
+  main.addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-act]");
+    if (!b) return;
+    var d = b.dataset;
+    if (d.act === "toggle") { open[d.id] = !open[d.id]; render(); }
+    else if (d.act === "answer") change({ op: "answer", id: d.id, choice: d.choice, label: d.label });
+    else if (d.act === "reply") change({ op: "reply", id: d.item, action: d.id });
+    else if (d.act === "retry") save();
+    else if (d.act === "saveNew") addItem();
+    else if (d.act === "add") {
+      adding = !adding; hint = ""; render();
+      var title = main.querySelector('[data-field="new:title"]');
+      if (title) title.focus();
+    } else if (d.act === "link") {
+      if (window.quixote.openLink) window.quixote.openLink(d.url).catch(function () {});
+    }
+  });
+  main.addEventListener("input", function (e) {
+    var f = e.target.dataset.field;
+    if (!f) return;
+    drafts[f] = e.target.value;
+    if (f.indexOf("spec:") === 0) change({ op: "spec", id: e.target.dataset.item, text: e.target.value }, true);
+  });
+  main.addEventListener("focusout", function (e) {
+    if (String(e.target.dataset.field).indexOf("spec:") !== 0) return;
+    save();
+    setTimeout(render, 0); // show what the agent wrote while the box had focus
+  });
+  main.addEventListener("keydown", function (e) {
+    var f = String(e.target.dataset.field || ""), grip = e.target.dataset.grip;
+    if (e.key === "Enter" && !e.isComposing && f.indexOf("reply:") === 0 && e.target.value.trim()) {
+      var text = e.target.value.trim();
+      delete drafts[f]; e.target.value = ""; e.target.blur();
+      change({ op: "answer", id: f.slice(6), text: text });
+      var warn = main.querySelector('[data-id="d:' + CSS.escape(f.slice(6)) + '"]');
+      if (warn) warn.focus();
+    } else if (e.key === "Enter" && !e.isComposing && f === "new:title") addItem();
+    else if (grip && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      e.preventDefault();
+      var v = view(), from = v.upNext.some(function (x) { return x.id === grip; }) ? "upNext" : "backlog";
+      var ids = v[from].map(function (x) { return x.id; }), i = ids.indexOf(grip);
+      if (e.key === "ArrowUp") {
+        if (i > 0) move(grip, from, ids[i - 1]); else if (from === "backlog") move(grip, "upNext", null);
+      } else if (i < ids.length - 1) move(grip, from, ids[i + 2] || null);
+      else if (from === "upNext") move(grip, "backlog", v.backlog.length ? v.backlog[0].id : null);
+    } else if (e.key === "Escape" && drag) stop(false);
+  });
+
+  // Pointer events, so dragging works with a mouse, pen or finger.
+  function mark() { main.querySelectorAll(".before,.end").forEach(function (x) { x.classList.remove("before", "end"); }); }
+  function stop(drop) {
+    var d = drag;
+    drag = null; mark();
+    d.row.classList.remove("drag");
+    if (drop && d.to) move(d.id, d.to, d.before);
+    render();
+  }
+  main.addEventListener("pointerdown", function (e) {
+    var grip = e.target.closest("[data-grip]");
+    if (!grip || e.button || drag) return;
+    e.preventDefault();
+    grip.focus();
+    grip.setPointerCapture(e.pointerId);
+    drag = { pointer: e.pointerId, id: grip.dataset.grip, row: grip.closest(".item"), to: null, before: null };
+    drag.row.classList.add("drag");
+  });
+  main.addEventListener("pointermove", function (e) {
+    if (!drag || e.pointerId !== drag.pointer) return;
+    if (e.clientY < 36) scrollBy(0, -12); else if (e.clientY > innerHeight - 36) scrollBy(0, 12);
+    var under = document.elementFromPoint(e.clientX, e.clientY);
+    var target = under && under.closest("[data-list]");
+    mark(); drag.to = null;
+    if (!target) return;
+    var next = Array.from(target.querySelectorAll(":scope > .item")).find(function (el) {
+      var box = el.firstChild.getBoundingClientRect();
+      return e.clientY < box.top + box.height / 2;
+    });
+    drag.to = target.dataset.list;
+    drag.before = next ? next.dataset.id : null;
+    (next || target).classList.add(next ? "before" : "end");
+  });
+  main.addEventListener("pointerup", function (e) { if (drag && e.pointerId === drag.pointer) stop(true); });
+  main.addEventListener("pointercancel", function (e) { if (drag && e.pointerId === drag.pointer) stop(false); });
+
+  function reload() { read().then(render, function () {}); }
+  window.addEventListener("focus", reload);
+  setInterval(render, 30000);
+  window.quixote.onData(function (next) {
+    data = next || {};
+    var ids = list(data.now && data.now.steps).map(function (s) { return String(s.id || s.label); });
+    var task = String(data.now && (data.now.id || data.now.label));
+    if (seen && seen.task === task) ids.forEach(function (id) {
+      if (seen.ids.indexOf(id) < 0) { fresh[id] = true; setTimeout(function () { delete fresh[id]; render(); }, 2200); }
+    });
+    seen = { task: task, ids: ids };
+    render();
+    reload();
+  });
+})();
+</script>

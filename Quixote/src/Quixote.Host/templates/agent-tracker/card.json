@@ -1,0 +1,6 @@
+{
+  "useWhen": "Live tracker of your own work: current task with steps and spec, decisions you need from the user, review buttons, up next, backlog, finished. Update it with `qx win data` (arrays are replaced whole) and set updatedAt. The user's clicks and edits arrive as `ops` in `qx win state <id>`: apply only those with n above your `ack`, in order, then set `ack` to the highest n applied. Never lower or drop `ack`. Give decisions and review buttons new ids each time you ask.",
+  "tags": ["tracker", "status", "progress", "task", "agent", "decision", "backlog", "monitor"],
+  "required": [],
+  "keepState": true
+}

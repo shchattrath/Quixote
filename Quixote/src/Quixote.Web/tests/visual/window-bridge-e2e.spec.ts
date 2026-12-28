@@ -65,6 +65,7 @@ test("sandboxed SubwindowRunner iframe bridges getState, commitState, registerTo
             commitState:function(a,b){var opts=(b!==undefined||!a||typeof a!=="object"||!Object.prototype.hasOwnProperty.call(a,"expectedRevision"))?{state:a,expectedRevision:b}:a;return rpc("commitState",opts)},
             registerTools:function(tools){return rpc("registerTools",{tools:Array.isArray(tools)?tools:[]}).then(function(r){var g=r&&(typeof r.registrationGeneration==="number"?r.registrationGeneration:r.generation);if(typeof g==="number")gen=g;return r})},
             onToolCall:function(fn){toolHandler=typeof fn==="function"?fn:null},
+            openLink:function(url){return rpc("openLink",{url:url})},
             send:function(a,b,c){var opts=(typeof a==="string")?{action:a,input:b,summary:c}:(a||{});return rpc("send",opts)}
           };
           window.addEventListener("message",function(e){
@@ -165,6 +166,16 @@ test("sandboxed SubwindowRunner iframe bridges getState, commitState, registerTo
   expect(calls.some((c) => c.url.endsWith("/tools") && c.token === "tok_e2e_123")).toBe(true);
   expect(calls.some((c) => c.url.endsWith("/state") && c.method === "PUT" && c.token === "tok_e2e_123")).toBe(true);
   expect(calls.some((c) => c.url.endsWith("/send") && c.token === "tok_e2e_123")).toBe(true);
+
+  // Links: only web addresses, and only after the user agrees.
+  await page.evaluate(() => { (window as any).opened = []; window.open = (url) => ((window as any).opened.push(String(url)), null); });
+  const openLink = (url: string) => frame.locator("body").evaluate((_, u) => (window as any).quixote.openLink(u).then(() => "ok", () => "refused"), url);
+  expect(await openLink("javascript:alert(1)")).toBe("refused");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await openLink("https://example.com/no");
+  page.once("dialog", (dialog) => dialog.accept());
+  await openLink("https://example.com/yes");
+  expect(await page.evaluate(() => (window as any).opened)).toEqual(["https://example.com/yes"]);
 
   // Dispatch an incoming SSE window_tool_call event and verify the iframe handles it and posts /call/{requestId}/result
   await page.evaluate(() => {
