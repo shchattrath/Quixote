@@ -136,3 +136,26 @@ test("a popped-out window answers agent tool calls and keeps its internet settin
     window.dispatchEvent(new CustomEvent("quixote:window_tool_call", { detail: { windowId: "a", requestId: "r1", name: "ping" } })));
   await expect.poll(() => results.join()).toContain("pong");
 });
+
+test("a popped-out tab dragged back still takes clicks", async ({ page }) => {
+  const { open } = await openApp(page);
+  await open("a");
+  await open("b");
+  const [popout] = await Promise.all([page.waitForEvent("popup"), page.locator('[title*="popout" i], [aria-label*="popout" i]').last().click()]);
+  await popout.locator(".flexlayout__tab_button").first().waitFor();
+  // Playwright cannot drag between windows; both share one script realm, so hand the drag over by events.
+  await popout.evaluate(() => {
+    const data = new DataTransfer();
+    document.querySelector(".flexlayout__tab_button")!.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: data }));
+    (window.opener as any).draggedData = data;
+  });
+  await page.evaluate(() => {
+    const target = document.querySelector(".flexlayout__layout")!;
+    const r = target.getBoundingClientRect();
+    const at = { bubbles: true, cancelable: true, dataTransfer: (window as any).draggedData, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 };
+    for (const type of ["dragenter", "dragover", "drop"]) target.dispatchEvent(new DragEvent(type, at));
+  });
+  await expect(page.getByRole("tab", { name: "Report b" })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => [...document.querySelectorAll("iframe")].map((f) => f.style.pointerEvents).includes("none"))).toBe(false);
+  await page.frameLocator('iframe[title="Report b"]').getByRole("button", { name: "Save" }).click({ timeout: 3000 });
+});

@@ -181,6 +181,7 @@ public static partial class HtmlWindowFrameRenderer
         registerTools:function(tools){return rpc("registerTools",{tools:Array.isArray(tools)?tools:[]}).then(function(r){var g=r&&(typeof r.registrationGeneration==="number"?r.registrationGeneration:r.generation);if(typeof g==="number")gen=g;return r})},
         onToolCall:function(fn){toolHandler=typeof fn==="function"?fn:null},
         openLink:function(url){return rpc("openLink",{url:url})},
+        askAgent:function(text){return rpc("askAgent",{text:text})},
         send:function(a,b,c){var opts=(typeof a==="string")?{action:a,input:b,summary:c}:(a||{});return rpc("send",opts)}
       };
       window.addEventListener("message",function(e){
