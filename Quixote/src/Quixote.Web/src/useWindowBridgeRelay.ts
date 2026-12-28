@@ -123,7 +123,7 @@ export function useWindowBridgeRelay({ iframeRef, windowId, frameToken }: Bridge
         }
 
         if (msg.type === "qx:tool_result" && typeof msg.requestId === "string") {
-          await fetch(`/api/windows/${encId}/call/${encodeURIComponent(msg.requestId)}/result`, {
+          const res = await fetch(`/api/windows/${encId}/call/${encodeURIComponent(msg.requestId)}/result`, {
             method: "POST",
             headers,
             body: JSON.stringify({
@@ -135,6 +135,11 @@ export function useWindowBridgeRelay({ iframeRef, windowId, frameToken }: Bridge
               error: msg.ok ? undefined : { code: msg.errorCode ?? "TOOL_ERROR", message: msg.errorMessage ?? "Tool error" },
             }),
           });
+          // The window made this change itself, so its next save may build on it.
+          if (res.ok && msg.ok && msg.nextState !== undefined) {
+            const { revision } = await res.json();
+            iframeRef.current?.contentWindow?.postMessage({ type: "qx:revision", revision }, "*");
+          }
         }
       } catch (err) {
         reply(typeof msg.rid === "string" ? msg.rid : undefined, false, undefined, {

@@ -160,6 +160,23 @@ public static partial class HtmlWindowFrameRenderer
           sendToHost({type:"qx:rpc",id:id,rid:rid,op:op,payload:payload||{}});
         });
       };
+      // The last revision this window has seen, for saves that do not name one. A STALE error never updates it.
+      var rev=null,saves=Promise.resolve(null);
+      function seen(r){if(r&&typeof r.revision==="number")rev=Math.max(rev,r.revision);return r}
+      function commitState(a,b){
+        var keys=a&&typeof a==="object"?Object.keys(a):[];
+        var wrapped=b===undefined&&keys.indexOf("state")>=0&&(keys.indexOf("expectedRevision")>=0||(a.state&&typeof a.state==="object"&&keys.every(function(k){return k==="state"||k==="stateSchemaVersion"})));
+        var opts=wrapped?a:{state:a,expectedRevision:b};
+        if(opts.expectedRevision!=null)return rpc("commitState",opts).then(seen);
+        // Saves without a revision go one at a time, so two quick edits do not collide. The base is what the window had read when it saved.
+        var base=rev,copy=JSON.parse(JSON.stringify(opts));
+        var run=saves.then(function(own){
+          if(base!==null)copy.expectedRevision=Math.max(base,own);
+          return rpc("commitState",copy).then(seen);
+        });
+        saves=Promise.all([saves,run.catch(function(){return null})]).then(function(v){return v[1]?v[1].revision:v[0]});
+        return run;
+      }
       window.quixote={
         id:id,
         get data(){return data},
@@ -176,8 +193,8 @@ public static partial class HtmlWindowFrameRenderer
             sendToHost({type:"qx:request_internet",id:id,reason:typeof reason==="string"?reason.slice(0,240):""});
           });
         },
-        getState:function(){return rpc("getState")},
-        commitState:function(a,b){var opts=(b!==undefined||!a||typeof a!=="object"||!Object.prototype.hasOwnProperty.call(a,"expectedRevision"))?{state:a,expectedRevision:b}:a;return rpc("commitState",opts)},
+        getState:function(){return rpc("getState").then(seen)},
+        commitState:commitState,
         registerTools:function(tools){return rpc("registerTools",{tools:Array.isArray(tools)?tools:[]}).then(function(r){var g=r&&(typeof r.registrationGeneration==="number"?r.registrationGeneration:r.generation);if(typeof g==="number")gen=g;return r})},
         onToolCall:function(fn){toolHandler=typeof fn==="function"?fn:null},
         openLink:function(url){return rpc("openLink",{url:url})},
@@ -185,7 +202,8 @@ public static partial class HtmlWindowFrameRenderer
       };
       window.addEventListener("message",function(e){
         var m=e&&e.data;if(!m||typeof m!=="object")return;
-        if(m.type==="qx:data"){data=m.data;dCbs.forEach(function(fn){fn(data)})}
+        if(m.type==="qx:revision"){if(rev!==null)seen(m)}
+        else if(m.type==="qx:data"){data=m.data;dCbs.forEach(function(fn){fn(data)})}
         else if(m.type==="qx:agent"){agent=m.agent;aCbs.forEach(function(fn){fn(agent)})}
         else if(m.type==="qx:internet_result"){
           var approved=Boolean(m.approved);if(approved)hasInternet=true;
