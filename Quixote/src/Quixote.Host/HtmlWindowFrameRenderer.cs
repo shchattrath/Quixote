@@ -174,11 +174,10 @@ public static partial class HtmlWindowFrameRenderer
         var keys=a&&typeof a==="object"?Object.keys(a):[];
         var wrapped=b===undefined&&keys.indexOf("state")>=0&&(keys.indexOf("expectedRevision")>=0||(a.state&&typeof a.state==="object"&&keys.every(function(k){return k==="state"||k==="stateSchemaVersion"})));
         var opts=wrapped?a:{state:a,expectedRevision:b};
-        if(opts.expectedRevision!=null)return commit(opts);
-        // Saves without a revision go one at a time, so two quick edits do not collide. The base is what the window had read when it saved.
-        var base=rev,copy=JSON.parse(JSON.stringify(opts));
+        // Saves go one at a time, so two quick edits do not collide. A save without a revision uses what the window had read when it saved.
+        var named=opts.expectedRevision!=null,base=rev,copy=JSON.parse(JSON.stringify(opts));
         var run=saves.then(function(own){
-          if(base!==null)copy.expectedRevision=Math.max(base,own);
+          if(!named&&base!==null)copy.expectedRevision=Math.max(base,own);
           return commit(copy);
         });
         saves=Promise.all([saves,run.catch(function(){return null})]).then(function(v){return v[1]?v[1].revision:v[0]});
