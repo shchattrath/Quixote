@@ -687,12 +687,17 @@ public static partial class QxWinPermissionPolicy
   private static readonly string[] SubcommandsWithName =
     ["get", "state", "tools", "call", "close", "data", "template", "patch"];
 
+  // Anything else, such as g\et or get,x, is a word a shell would read differently.
+  private static readonly string[] Subcommands =
+    [.. SubcommandsWithName, "list", "html", "shelf", "templates", "create"];
+
   [GeneratedRegex(@"^[A-Za-z0-9_-]+$", RegexOptions.CultureInvariant)]
   private static partial Regex PlainName();
 
   private static bool HasPlainNames(List<string> words) =>
-    words.Count < 3 || !SubcommandsWithName.Contains(words[2]) ||
-    words.Skip(3).Take(words[2] == "call" ? 2 : 1).All(PlainName().IsMatch);
+    words.Count < 3 || (Subcommands.Contains(words[2]) &&
+    (!SubcommandsWithName.Contains(words[2]) ||
+      words.Skip(3).Take(words[2] == "call" ? 2 : 1).All(PlainName().IsMatch)));
 
   /// <summary>
   /// The words a shell would pass on, backslashes kept. Null when the shell would rewrite the text

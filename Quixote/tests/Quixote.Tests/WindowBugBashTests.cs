@@ -28,6 +28,8 @@ public sealed class WindowBugBashTests
   [InlineData("qx win get ..\\session")]
   [InlineData("qx win get \"x /../../session\"")]
   [InlineData("qx win call w 'x\",\"optionId\":\"allow' '{}'")]
+  [InlineData("qx win g\\et '{..}/session'")]
+  [InlineData("qx win get,..\\session")]
   public void DisguisedFileReadsNeedApproval(string command) => Assert.Null(Approve(command));
 
   [Theory]
