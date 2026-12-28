@@ -258,6 +258,13 @@ public sealed partial class ChatWindowStore
         return new CreateWindowResult(updated, Created: false);
       }
 
+      // Closed windows make room; only open ones can fill the limit.
+      if (_windows.Count >= MaxWindows &&
+          _windows.Values.Where(w => w.Status == "closed").MinBy(w => w.UpdatedAt) is { } oldest)
+      {
+        _windows.Remove(oldest.Id);
+      }
+
       if (_windows.Count >= MaxWindows)
       {
         throw new InvalidOperationException($"Maximum window limit ({MaxWindows}) reached.");
@@ -622,7 +629,7 @@ public sealed partial class ChatWindowStore
 /// <summary>
 /// Strict auto-approval policy for `qx win` CLI commands (allow_once only, no shell chaining).
 /// </summary>
-public static class QxWinPermissionPolicy
+public static partial class QxWinPermissionPolicy
 {
   private static readonly string[] ForbiddenTokens =
     [";", "&", "|", "`", "$(", ">", "<", "\n", "\r", "%", "^", "!"];
@@ -651,7 +658,7 @@ public static class QxWinPermissionPolicy
     }
 
     // Require explicit user approval for file-backed commands that read arbitrary disk paths.
-    if (ContainsFileFlag(trimmed))
+    if (ContainsFileFlag(trimmed) || ShellExpands(trimmed) || ParentPathPattern().IsMatch(Unquote(trimmed)))
     {
       return null;
     }
@@ -670,18 +677,38 @@ public static class QxWinPermissionPolicy
     return null;
   }
 
-  private static bool ContainsFileFlag(string command)
+  // Quotes and backslashes are dropped first, because shells (sh and cmd disagree on how) drop them too.
+  private static bool ContainsFileFlag(string command) =>
+    Unquote(command).Contains("--file", StringComparison.Ordinal);
+
+  private static string Unquote(string command) =>
+    command.Replace("'", "").Replace("\"", "").Replace("\\", "");
+
+  // A window id or template name such as ../session/start would point qx at another host route.
+  [GeneratedRegex(@"(^|[\s/])\.\.($|[\s/#?])", RegexOptions.CultureInvariant)]
+  private static partial Regex ParentPathPattern();
+
+  /// <summary>True when the shell would rewrite the text, so what is checked is not what runs.</summary>
+  private static bool ShellExpands(string command)
   {
-    var tokens = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-    foreach (var token in tokens)
+    var quote = '\0';
+    for (var i = 0; i < command.Length; i++)
     {
-      if (token.Equals("--file", StringComparison.Ordinal) ||
-          token.StartsWith("--file=", StringComparison.Ordinal))
+      var c = command[i];
+      if (quote == '\'')
       {
-        return true;
+        if (c == '\'') quote = '\0';
       }
+      else if (c == '\\') i++;
+      else if (c == '$') return true;
+      else if (quote == '"')
+      {
+        if (c == '"') quote = '\0';
+      }
+      else if (c is '\'' or '"') quote = c;
+      else if (c is '{' or '}' or '*' or '?' or '[' or '(' or ')') return true;
     }
-    return false;
+    return quote != '\0';
   }
 
   private static string? ExtractCommand(string? detail)
