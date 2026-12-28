@@ -357,11 +357,23 @@ function buildCspForRequest(url, allowedOrigin, resourceType, hasExistingCsp = f
   return null;
 }
 
+/** The one page the UI may open as a second window: its own pop-out shell. */
+function isPopoutUrl(url, allowedOrigin) {
+  if (!allowedOrigin || typeof url !== "string") return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.origin === allowedOrigin && parsed.pathname === "/popout.html";
+  } catch {
+    return false;
+  }
+}
+
 module.exports = {
   RunnerSupervisor,
   buildCspForRequest,
   buildRuntimeEnvironment,
   isAllowedExternalUrl,
+  isPopoutUrl,
   resolveRuntimePaths,
   validateReadyMessage,
 };

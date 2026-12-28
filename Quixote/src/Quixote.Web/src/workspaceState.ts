@@ -24,8 +24,6 @@ export interface WorkspaceWindowPayload {
 export interface WorkspaceState {
   windows: WorkspaceWindow[];
   activeWindowId: string;
-  splitView: boolean;
-  splitRatio: number;
 }
 
 export const CHAT_WINDOW_ID = "chat";
@@ -43,8 +41,6 @@ export function createInitialWorkspaceState(): WorkspaceState {
       },
     ],
     activeWindowId: CHAT_WINDOW_ID,
-    splitView: false,
-    splitRatio: 0.48,
   };
 }
 
@@ -102,16 +98,10 @@ export function closeWorkspaceWindow(state: WorkspaceState, id: string): Workspa
     state.activeWindowId === id
       ? nextWindows[nextWindows.length - 1]?.id ?? CHAT_WINDOW_ID
       : state.activeWindowId;
-  const hasSubwindows = nextWindows.some((w) => w.id !== CHAT_WINDOW_ID);
 
   return {
     ...state,
     windows: nextWindows,
     activeWindowId: nextActive,
-    splitView: hasSubwindows ? state.splitView : false,
   };
-}
-
-export function clampSplitRatio(ratio: number): number {
-  return Math.min(0.75, Math.max(0.25, ratio));
 }

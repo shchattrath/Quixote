@@ -11,7 +11,7 @@
     "package": "node scripts/stage-resources.mjs && electron-forge package",
     "make": "node scripts/stage-resources.mjs && electron-forge make",
     "test:unit": "node --test tests/runner.test.mjs",
-    "test:smoke": "node tests/electron.smoke.mjs",
+    "test:smoke": "node tests/electron-popout.test.mjs && node tests/electron.smoke.mjs",
     "test": "npm run test:unit && npm run test:smoke"
   },
   "devDependencies": {

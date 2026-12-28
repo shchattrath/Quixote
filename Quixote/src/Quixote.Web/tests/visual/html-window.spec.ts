@@ -145,7 +145,7 @@ test("type: html window supports live qx:data patch without reload, theme sync, 
   await page.goto("/");
 
   const iframe = page.getByTestId("html-frame:win-html");
-  await expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
+  await expect(iframe).toHaveAttribute("sandbox", "allow-scripts allow-forms allow-downloads allow-modals");
   await expect(iframe).toHaveAttribute("src", /token=tok-html-1/);
 
   // Regression: .chat-window must not be crushed by flex-shrink inside an overflowing transcript

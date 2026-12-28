@@ -1,0 +1,44 @@
+/* Quixote's look on top of the flexlayout light theme. Global names, so popped-out windows get it too. */
+:root {
+  --flexlayout-color-text: var(--ink);
+  --flexlayout-color-background: var(--canvas);
+  --flexlayout-color-tabset-background: var(--rail);
+  --flexlayout-color-tabset-background-selected: var(--rail);
+  --flexlayout-color-tabset-background-maximized: var(--rail);
+  --flexlayout-color-tab-selected: var(--ink);
+  --flexlayout-color-tab-selected-background: var(--surface);
+  --flexlayout-color-tab-unselected: var(--muted);
+  --flexlayout-color-tab-unselected-background: transparent;
+  --flexlayout-color-splitter: var(--line);
+  --flexlayout-color-splitter-hover: var(--sage-dark);
+  --flexlayout-color-splitter-drag: var(--sage-dark);
+  --flexlayout-color-drag1: var(--sage-dark);
+  --flexlayout-color-drag1-background: rgba(107, 117, 102, 0.15);
+  --flexlayout-color-focus: var(--sage-dark);
+  /* Hover and menu shades: without these dark mode gets the light theme's near-white greys. */
+  --flexlayout-color-1: var(--canvas);
+  --flexlayout-color-2: var(--rail);
+  --flexlayout-color-3: var(--line);
+  --flexlayout-color-4: var(--line);
+  --flexlayout-color-5: var(--line);
+  --flexlayout-color-6: var(--line);
+  --flexlayout-color-icon: var(--ink);
+  --flexlayout-color-popup-selected-background: var(--line);
+  --flexlayout-color-toolbar-button-hover: var(--line);
+  --flexlayout-font-size: 12px;
+  --flexlayout-font-family: inherit;
+}
+.dock-host { position: relative; flex: 1; min-height: 0; }
+.dock-host.is-single .flexlayout__tabset_tabbar_outer { display: none; }
+.flexlayout__tabset_tabbar_outer { border-bottom: 1px solid var(--line); background: var(--rail); min-height: 38px; align-items: center; }
+.flexlayout__tab_button { border-radius: 8px; border: 1px solid transparent; padding: 3px 8px; font-weight: 500; }
+.flexlayout__tab_button--selected { border-color: var(--line); }
+.flexlayout__tab { background: var(--canvas); overflow: hidden; }
+.dock-pane { display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; min-height: 0; position: relative; }
+.dock-pane .chat-thread { flex: 1 1 0; min-height: 0; overflow-y: auto; }
+.flexlayout__floating_window_content { position: absolute; inset: 0; background: var(--canvas); color: var(--ink); font-family: var(--sans); }
+/* In split view a pane can be narrow on a wide screen: keep the composer clear of the settings button. */
+.dock-host:has(.flexlayout__splitter) .workspace-chat-pane .composer { padding-left: max(56px, calc((100% - 720px) / 2)); }
+/* The keyboard hint does not fit a narrow pane and pushed the send button out of the box. */
+.workspace-chat-pane { container-type: inline-size; }
+@container (max-width: 420px) { .workspace-chat-pane .composer-hint { display: none; } }
