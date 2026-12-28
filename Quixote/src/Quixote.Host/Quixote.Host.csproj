@@ -17,5 +17,8 @@
   <ItemGroup>
     <None Include="scripts\qx" CopyToOutputDirectory="PreserveNewest" />
     <None Include="scripts\qx.cmd" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="fonts\LICENSE-*.txt" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="fonts\*.woff2" LogicalName="fonts/%(Filename)%(Extension)" />
+    <None Include="templates\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

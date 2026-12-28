@@ -1,0 +1,1 @@
+{"title":"Release","steps":[{"label":"Build","status":"done","time":"42s"},{"label":"Screen tests","status":"failed","detail":"Send button too small"},{"label":"Package","status":"todo"}],"actions":[{"id":"fix","label":"Fix it","primary":true}]}

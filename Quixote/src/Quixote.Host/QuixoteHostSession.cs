@@ -16,16 +16,19 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 {
   public const int MaxWindowBodyBytes = 512 * 1024;
   public const string DefaultAgentFraming = """
-    [Quixote Interactive Windows] Render self-contained HTML/CSS/JS mini-apps via `qx win` (use CSS vars `--canvas`, `--surface`, `--ink`, `--muted`, `--sans`, `--mono`).
+    [Quixote Interactive Windows] Render self-contained HTML/CSS/JS mini-apps via `qx win` (use CSS vars `--canvas`, `--surface`, `--ink`, `--muted`). Quixote's fonts are the default (h1-h3 and `.serif` serif, `code` and `.mono` monospace, else sans); keep them unless the user or the design calls for another. External and icon fonts do not load, so use inline SVG icons.
     Allowed inside windows: HTML `<form>` submit handlers (always call `e.preventDefault()` — native `form-action` navigation is blocked), file downloads (`<a download>` with Blob/data URLs), and `confirm()` / `alert()` / `prompt()` dialogs.
     Blocked inside windows: `localStorage`, `sessionStorage`, `IndexedDB`, popups/top navigation, and any direct access to Quixote's local API or loopback (`127.0.0.1`, `localhost`, `[::1]`).
-    Internet access: off by default (`connect-src 'none'`). If the app genuinely needs external HTTPS data (`fetch()`, `<img>`, `<audio>`, fonts), check `window.quixote.hasInternet` and call `await window.quixote.requestInternet("brief reason")`. The Quixote app UI prompts the user once per window; approving reloads the frame with HTTPS-only internet enabled (`connect-src https:`; external `<script>` tags remain blocked, and a new HTML version resets approval and asks again).
+    Internet access: off by default (`connect-src 'none'`). If the app genuinely needs external HTTPS data (`fetch()`, `<img>`, `<audio>`), check `window.quixote.hasInternet` and call `await window.quixote.requestInternet("brief reason")`. The Quixote app UI prompts the user once per window; approving reloads the frame with HTTPS-only internet enabled (`connect-src https:`; external `<script>` tags remain blocked, and a new HTML version resets approval and asks again).
+    Ready-made windows first (macOS/Linux): run `qx win templates "<what the user needs>"`, then `qx win template <name>` for its sample data, then `qx win template <name> --id <id> --title "<Title>" --json '{...}'`. To update a template window, run the same `qx win template` command with its id and the full new data. Read a button choice with `qx win state <id>`. Write your own HTML only when nothing fits.
     1. Create/update: `qx win html --id <id> --title "<Title>" --file <path.html>` (optional `--height <px>`, `--bump`). Close: `qx win close <id>`.
     2. Durable state (0 LLM calls): load on mount with `const { state, revision } = await window.quixote.getState()` and save local edits (sliders, drags, checkboxes, drawing, forms) with `await window.quixote.commitState({ state: nextState, expectedRevision: revision })` (or `commitState(nextState, revision)`). Show non-blocking inline save status (`Saving…` / `Saved` / error), keep local edits intact on failure, and on `err.code === "STALE_REVISION"` re-read `getState()` to merge before retrying `commitState`.
     3. Agent-steerable tools: call `await window.quixote.registerTools([{ name, description, inputSchema, mutatesState }])` and handle calls in `window.quixote.onToolCall(async ({ tool, args, expectedRevision }) => ({ result, nextState, expectedRevision }))`. Inspect/call via `qx win state <id>`, `qx win tools <id>`, `qx win call <id> <tool> '<json>'`, `qx win data <id> --json '{}'`.
     4. Open-ended AI controls: embed natural-language inputs directly inside native controls (e.g. a dropdown or pill) and call `await window.quixote.send(action, input, summary)` only when the user explicitly requests AI help — each window has its own persistent subagent, so avoid gimmicky third-person "Ask AI" buttons.
     """;
   private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+  private static readonly Lazy<WindowTemplates> Templates =
+    new(() => new WindowTemplates(Path.Combine(AppContext.BaseDirectory, "templates")));
 
   private readonly HttpListener _listener;
   private readonly AgentThreadService _thread;
@@ -367,6 +370,12 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         return;
       }
 
+      if (path == "/api/templates" || path.StartsWith("/api/templates/", StringComparison.Ordinal))
+      {
+        await HandleTemplateRouteAsync(req, res, path).ConfigureAwait(false);
+        return;
+      }
+
       if (req.HttpMethod == "GET" && _wwwRoot is not null)
       {
         await ServeStaticAsync(res, path).ConfigureAwait(false);
@@ -471,6 +480,48 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     ".ico" => "image/x-icon",
     _ => "application/octet-stream"
   };
+
+  private async Task HandleTemplateRouteAsync(HttpListenerRequest req, HttpListenerResponse res, string path)
+  {
+    if (!IsAuthorized(req))
+    {
+      await WriteJsonAsync(res, 401, new { error = "Unauthorized." }).ConfigureAwait(false);
+      return;
+    }
+
+    var name = Uri.UnescapeDataString(path["/api/templates".Length..].Trim('/'));
+    if (name.Length == 0 && req.HttpMethod == "GET")
+    {
+      // HttpListener decodes QueryString with the request's charset, so read the raw UTF-8 query.
+      var query = req.Url!.Query.TrimStart('?').Split('&').FirstOrDefault(p => p.StartsWith("q=", StringComparison.Ordinal));
+      var words = query is null ? null : Uri.UnescapeDataString(query[2..].Replace('+', ' '));
+      await WriteJsonAsync(res, 200, Templates.Value.Search(words)).ConfigureAwait(false);
+      return;
+    }
+
+    if (req.HttpMethod == "GET")
+    {
+      var (card, required, example) = Templates.Value.Describe(name);
+      await WriteJsonAsync(res, 200, new { card.Name, card.UseWhen, required, example }).ConfigureAwait(false);
+      return;
+    }
+
+    if (req.HttpMethod == "POST")
+    {
+      var data = await ReadJsonObjectAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
+      var window = _thread.UpsertHtmlWindow(
+        Templates.Value.Compose(name, data),
+        GetWindowMeta(req, "id", "X-Quixote-Id"),
+        GetWindowMeta(req, "title", "X-Quixote-Title"),
+        bump: ParseOptionalBool(GetWindowMeta(req, "bump", "X-Quixote-Bump"), "bump"),
+        data: data,
+        template: name);
+      await WriteJsonAsync(res, 200, new { window.Id, window.Title, window.Version }).ConfigureAwait(false);
+      return;
+    }
+
+    await WriteJsonAsync(res, 404, new { error = "Not found." }).ConfigureAwait(false);
+  }
 
   private async Task HandleWindowRouteAsync(HttpListenerRequest req, HttpListenerResponse res, string path)
   {

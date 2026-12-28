@@ -1,0 +1,17 @@
+<main></main>
+<script>
+qxt.render(function (d) {
+  var h = qxt.h, marks = { done: "✓", failed: "✕", current: "●", todo: "○" };
+  var steps = qxt.list(d.steps);
+  return [
+    d.title ? h("h1", {}, d.title) : null,
+    qxt.actions(d.actions),
+    h("ol", { class: steps.length <= 6 ? "wide" : undefined }, steps.map(function (s) {
+      var status = marks[s.status] ? s.status : "todo";
+      return h("li", { class: status },
+        h("span", { class: "dot", role: "img", "aria-label": status }, marks[status]),
+        h("div", {}, h("div", {}, s.label), s.detail ? h("div", { class: "sub" }, s.detail) : null, s.time ? h("div", { class: "sub" }, s.time) : null));
+    }))
+  ];
+});
+</script>
