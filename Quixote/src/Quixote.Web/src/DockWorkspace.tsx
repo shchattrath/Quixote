@@ -48,7 +48,7 @@ function connectPopout(popout: Window, doc: Document) {
   copyTheme();
   const observer = new MutationObserver(copyTheme);
   observer.observe(main, { attributes: true, attributeFilter: ["data-theme"] });
-  popout.addEventListener("unload", () => observer.disconnect());
+  popout.addEventListener("pagehide", () => observer.disconnect());
 }
 
 interface Props {
@@ -96,8 +96,23 @@ export function DockWorkspace({ windows, activeWindowId, onSelectWindow, onClose
     }
   }, [model, windows, activeWindowId]);
 
+  // Panes keep 320px while they fit; in a smaller window they shrink instead of pushing one off screen.
+  const host = useRef<HTMLDivElement>(null);
   const docked = tabs(model, Model.MAIN_LAYOUT_ID);
-  const isSplit = new Set(docked.map((tab) => tab.getParent()!.getId())).size > 1;
+  const groups = new Set(docked.map((tab) => tab.getParent()!.getId())).size;
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    observer.observe(host.current!);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!width || !groups) return;
+    const min = Math.min(320, Math.floor(width / groups) - 10); // 10: room for a splitter
+    model.doAction(Actions.updateModelAttributes({ tabSetMinWidth: min }));
+  }, [model, width, groups]);
+
+  const isSplit = groups > 1;
 
   const toggleSplit = () => {
     const chatGroup = groupOf(model, CHAT_WINDOW_ID);
@@ -117,7 +132,7 @@ export function DockWorkspace({ windows, activeWindowId, onSelectWindow, onClose
   };
 
   return (
-    <div className={`dock-host${windows.length === 1 ? " is-single" : ""}`} data-testid="dock-host">
+    <div ref={host} className={`dock-host${windows.length === 1 ? " is-single" : ""}`} data-testid="dock-host">
       <Layout
         model={model}
         popoutURL="popout.html"

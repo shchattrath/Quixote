@@ -69,3 +69,24 @@ test("a popped-out window can save, follows the theme, and comes back when close
   await expect(page.locator(".flexlayout__float_window, .flexlayout__floating_window")).toHaveCount(0);
   await expect(page.frameLocator('[data-testid="subwindow-iframe-a"]').getByRole("button", { name: "Save" })).toBeVisible();
 });
+
+test("three panes in a small window all stay on screen, with the send button inside the message box", async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  const { open } = await openApp(page);
+  await open("a");
+  await open("b");
+  await page.getByTestId("toggle-split-view").click();
+  // Drag the second tab of the right-hand group to that group's far edge, making a third column.
+  const tab = page.getByRole("tab", { name: "Report a" });
+  await tab.hover();
+  await page.mouse.down();
+  await page.mouse.move(1000, 400, { steps: 5 });
+  await page.mouse.move(1180, 400, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.locator(".flexlayout__splitter")).toHaveCount(2);
+  await page.setViewportSize({ width: 700, height: 600 });
+  await expect.poll(async () => Math.max(...(await page.locator(".flexlayout__tabset").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().right))))).toBeLessThanOrEqual(701);
+  const card = (await page.locator(".composer-card").boundingBox())!;
+  const send = (await page.getByRole("button", { name: "Send" }).boundingBox())!;
+  expect(send.x + send.width).toBeLessThanOrEqual(card.x + card.width);
+});

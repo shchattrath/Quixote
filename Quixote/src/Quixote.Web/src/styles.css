@@ -2260,6 +2260,7 @@ select.input { width: auto; cursor: pointer; }
 }
 
 .chat-window-head {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
