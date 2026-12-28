@@ -2664,6 +2664,11 @@ select.input { width: auto; cursor: pointer; }
 .agent-button.tone-needs .agent-dot { background: var(--warning); }
 .agent-button.tone-failed .agent-dot { background: var(--danger); }
 .agent-panel { width: min(380px, 45%); display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); background: var(--canvas); }
+.tab-agent-status { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--terracotta); vertical-align: middle; }
+.tab-agent-status.tone-needs { width: 9px; height: 9px; background: var(--warning); box-shadow: 0 0 0 3px var(--warning-soft); }
+.tab-agent-status.tone-failed { background: var(--danger); }
+.html-window-agent-bar { display: flex; justify-content: flex-end; padding: 6px 8px; }
+.html-window-shell .agent-panel { width: auto; height: 420px; border-left: 0; border-top: 1px solid var(--line); }
 .agent-window-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-panel .chat-thread { padding: 14px; gap: 10px; }
 .agent-panel .bubble.user { padding: 9px 12px; font-size: 13.5px; }

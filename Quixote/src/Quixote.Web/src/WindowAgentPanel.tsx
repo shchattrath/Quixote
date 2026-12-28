@@ -1,6 +1,6 @@
 // What a window's own agent is doing, and a way to talk to it. Quixote draws this; window code cannot remove it.
 import { MessageSquare, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityStack, ThinkingIndicator } from "./ActivityStack";
 import { api } from "./api";
 import { ComposerSendButton, MessageItem, PermissionCard } from "./ChatParts";
@@ -81,6 +81,29 @@ export function WindowAgentButton({ agent, open, onToggle }: { agent: WindowAgen
       <span aria-live="polite">{label}</span>
     </button>
   );
+}
+
+/** What a place that shows a window needs for that window's agent. */
+export function useWindowAgentUi(windowId: string, frameSrc: string | undefined) {
+  const agent = useWindowAgent(windowId);
+  const [open, setOpen] = useState(false);
+  // The page that asked to draw the agent itself; a reloaded or replaced page has to ask again.
+  const [inlineFrame, setInlineFrame] = useState<string | null>(null);
+  const inline = frameSrc !== undefined && inlineFrame === frameSrc;
+  const activity = useMemo(() => (inline ? agentActivity(agent ?? NO_AGENT) : null), [inline, agent]);
+  const onSubscribe = useCallback(() => setInlineFrame(frameSrc ?? null), [frameSrc]);
+  const openChat = useCallback(() => setOpen(true), []);
+  // A window that shows its own agent hides the button, except when the user has to act.
+  const showButton = agent?.hasAgent && (!inline || open || agent.pendingPermissions.length > 0 || (!agent.working && !!agent.error));
+  return { agent, open, setOpen, activity, onSubscribe, openChat, showButton };
+}
+
+/** Marks a window's tab when its agent needs the user, so it shows from any other tab. */
+export function TabAgentStatus({ windowId }: { windowId: string }) {
+  const agent = useWindowAgent(windowId);
+  if (!agent?.hasAgent) return null;
+  const { tone, label } = status(agent);
+  return tone === "idle" ? null : <span className={`tab-agent-status tone-${tone}`} data-testid={`tab-agent-status-${windowId}`} role="img" aria-label={label} title={label} />;
 }
 
 // Requests made by the window itself arrive as "[Window Action: ...] summary" followed by JSON.

@@ -1,8 +1,8 @@
 import { Check, Copy, Globe, RotateCw, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, useMemo } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { SandboxedHtmlFrame } from "./SandboxedHtmlFrame";
-import { agentActivity, NO_AGENT, useWindowAgent, WindowAgentButton, WindowAgentPanel } from "./WindowAgentPanel";
+import { useWindowAgentUi, WindowAgentButton, WindowAgentPanel } from "./WindowAgentPanel";
 import type { WorkspaceWindow } from "./workspaceState";
 
 interface SubwindowRunnerProps {
@@ -20,21 +20,8 @@ export function SubwindowRunner({ window: win, theme = "light", onClose }: Subwi
   const [internetDecision, setInternetDecision] = useState<{ seq: number; approved: boolean } | null>(null);
   const deniedContentRef = useRef<string | null>(null);
   const prevContentRef = useRef<string>(win.content);
-  const agent = useWindowAgent(win.id);
-  const [agentOpen, setAgentOpen] = useState(false);
   const frameSrc = win.frameUrl ? `${win.frameUrl}${win.frameUrl.includes("?") ? "&" : "?"}v=${reloadKey}&theme=${theme}` : undefined;
-  // The page that asked to draw the agent itself; a reloaded or replaced page has to ask again.
-  const [inlineFrame, setInlineFrame] = useState<string | null>(null);
-  const inline = frameSrc !== undefined && inlineFrame === frameSrc;
-  const activity = useMemo(
-    () => (inline ? agentActivity(agent ?? NO_AGENT) : null),
-    [inline, agent],
-  );
-  const onAgentSubscribe = useCallback(() => setInlineFrame(frameSrc ?? null), [frameSrc]);
-  const openChat = useCallback(() => setAgentOpen(true), []);
-  // A window that shows its own agent hides the button, except when the user has to act.
-  const showAgentButton =
-    agent?.hasAgent && (!inline || agentOpen || agent.pendingPermissions.length > 0 || (!agent.working && !!agent.error));
+  const { agent, open: agentOpen, setOpen: setAgentOpen, activity, onSubscribe, openChat, showButton } = useWindowAgentUi(win.id, frameSrc);
 
   useEffect(() => {
     if (prevContentRef.current !== win.content) {
@@ -111,7 +98,7 @@ export function SubwindowRunner({ window: win, theme = "light", onClose }: Subwi
           </span>
         </div>
         <div className="subwindow-toolbar-actions">
-          {showAgentButton && agent && <WindowAgentButton agent={agent} open={agentOpen} onToggle={() => setAgentOpen((o) => !o)} />}
+          {showButton && agent && <WindowAgentButton agent={agent} open={agentOpen} onToggle={() => setAgentOpen((o) => !o)} />}
           {win.frameUrl && (
             <button
               type="button"
@@ -209,7 +196,7 @@ export function SubwindowRunner({ window: win, theme = "light", onClose }: Subwi
             html={win.content}
             src={frameSrc}
             agentActivity={activity}
-            onAgentSubscribe={onAgentSubscribe}
+            onAgentSubscribe={onSubscribe}
             onOpenChat={openChat}
             windowId={win.id}
             theme={theme}

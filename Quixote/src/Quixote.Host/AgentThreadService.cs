@@ -181,6 +181,14 @@ public sealed class AgentThreadService : IAsyncDisposable
     }
   }
 
+  public void AddSystemNote(string text)
+  {
+    lock (_gate)
+    {
+      _messages.Add(new ThreadMessage(Guid.NewGuid().ToString("N"), "system", text, DateTimeOffset.UtcNow));
+    }
+  }
+
   public async Task<TurnResult> SendPromptAsync(IReadOnlyList<PromptBlock> blocks, CancellationToken ct = default)
   {
     if (blocks.Count == 0)
