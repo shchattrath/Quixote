@@ -7,18 +7,12 @@ namespace Quixote.Host;
 /// </summary>
 internal static class WindowFonts
 {
-  // Important rules in the first cascade layer beat a window's stylesheets, even their !important (only an inline
-  // !important still wins). Private family names stop a window's own @font-face from replacing the glyphs. Literal stacks, so
-  // redefining --sans/--serif/--mono changes nothing. The :where defaults match the app and stay overridable.
-  private const string Lock = """
-    @layer quixote-fonts {
-      *, ::before, ::after, ::placeholder { font-family: inherit !important; }
-      html, body { font-family: "QX Sans", system-ui, sans-serif !important; }
-      h1, h2, h3, .serif { font-family: "QX Serif", Georgia, serif !important; }
-      code, pre, kbd, samp, .mono { font-family: "QX Mono", Consolas, monospace !important; }
-    }
+  // Defaults only: :where() has no specificity, so any rule in the window wins.
+  private const string Defaults = """
+    :where(h1, h2, h3, .serif) { font-family: var(--serif); font-weight: 500; }
+    :where(code, pre, kbd, samp, .mono) { font-family: var(--mono); }
+    :where(button, input, select, textarea) { font-family: inherit; }
     :where(body) { font-size: 14px; line-height: 1.5; }
-    :where(h1, h2, h3) { font-weight: 500; }
     """;
 
   private static readonly Lazy<string> Css = new(Build);
@@ -33,9 +27,9 @@ internal static class WindowFonts
     var css = new StringBuilder("<style data-quixote-fonts>\n");
     foreach (var (file, family, weights) in new[]
     {
-      ("inter", "QX Sans", new[] { 400, 500, 600 }),
-      ("source-serif-4", "QX Serif", new[] { 400, 500, 600 }),
-      ("jetbrains-mono", "QX Mono", new[] { 400, 500 })
+      ("inter", "Inter", new[] { 400, 500, 600 }),
+      ("source-serif-4", "Source Serif 4", new[] { 400, 500, 600 }),
+      ("jetbrains-mono", "JetBrains Mono", new[] { 400, 500 })
     })
     {
       foreach (var weight in weights)
@@ -51,6 +45,6 @@ internal static class WindowFonts
       }
     }
 
-    return css.Append(Lock).Append("\n</style>").ToString();
+    return css.Append(Defaults).Append("\n</style>").ToString();
   }
 }
