@@ -1,0 +1,35 @@
+:root{--line:#ddd6c8;--strong:#fbf9f4;--soft:#4f4a41;--sage:#535d4f;--sagebg:#e5e8df;--rust:#9a5147;--rustbg:#f2dfda;--amber:#6f5843;--amberbg:#f1e7d3;--sub:#6f685c}
+:root[data-theme="dark"]{--line:#3a312a;--strong:#2e2621;--soft:#d4c9bc;--sage:#a9b8a1;--sagebg:#2c3329;--rust:#e2a49b;--rustbg:#3b2421;--amber:#e2c59a;--amberbg:#362b1d;--sub:#a99c8d}
+*{box-sizing:border-box}
+body{font:13px/1.45 var(--sans);overflow-wrap:anywhere}
+main{padding:14px;display:flex;flex-direction:column;gap:10px;background:var(--surface)}
+h1{margin:0;font:500 19px/1.25 var(--serif)}
+p{margin:0}
+.sub{color:var(--sub)}
+.row{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid var(--line)}
+.actions{display:flex;flex-wrap:wrap;gap:8px}
+button{font:500 13px var(--sans);color:var(--ink);background:var(--strong);border:1px solid var(--line);border-radius:8px;padding:6px 13px;min-height:32px;cursor:pointer;text-align:left}
+button.primary{background:var(--sage);border-color:var(--sage);color:var(--surface)}
+button[aria-pressed="true"]{outline:2px solid var(--sage);outline-offset:1px}
+button:focus-visible{outline:3px solid var(--sage);outline-offset:3px}
+.status:not(:empty){padding:0 14px 12px}
+button.primary .sub{color:inherit}
+button[aria-pressed="true"]::before{content:"✓ "}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+th,td{text-align:left;vertical-align:top;padding:5px 6px;border-bottom:1px solid var(--line)}
+th{font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--sub)}
+ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+li{display:flex;gap:10px;align-items:flex-start}
+.dot{flex:none;width:22px;height:22px;border-radius:99px;display:grid;place-items:center;background:var(--amberbg);color:var(--amber)}
+.done .dot{background:var(--sagebg);color:var(--sage)}
+.failed .dot{background:var(--rustbg);color:var(--rust)}
+@media (max-width:419px){main{padding:12px;gap:8px}}
+/* Narrow tables stack into one block per row: columns are never hidden. */
+@media (max-width:419px){table.cols-3{display:block}.cols-3 thead{display:none}.cols-3 tbody,.cols-3 tr,.cols-3 td{display:block}.cols-3 tr{border-top:1px solid var(--line);padding:6px 0}.cols-3 td{border:0;padding:1px 0}.cols-3 td[data-label]::before{content:attr(data-label) ": ";color:var(--sub)}.cols-3 td:first-child{font-weight:600}}
+@media (max-width:599px){table.cols-4{display:block}.cols-4 thead{display:none}.cols-4 tbody,.cols-4 tr,.cols-4 td{display:block}.cols-4 tr{border-top:1px solid var(--line);padding:6px 0}.cols-4 td{border:0;padding:1px 0}.cols-4 td[data-label]::before{content:attr(data-label) ": ";color:var(--sub)}.cols-4 td:first-child{font-weight:600}}
+@media (min-width:600px){
+  main{padding:20px;gap:14px}
+  h1{font-size:24px}
+  ol.wide{flex-direction:row}
+  ol.wide li{flex:1;min-width:0;flex-direction:column;gap:6px}
+}

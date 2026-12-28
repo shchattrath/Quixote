@@ -1,0 +1,1 @@
+{"title":"Checks","columns":["Check","State","Time","Owner"],"actions":[{"id":"rerun","label":"Run again"}],"rows":[["Screen tests","Failed","2m 04s","Frontend"],["Build","Passed","42s","Frontend"]]}
