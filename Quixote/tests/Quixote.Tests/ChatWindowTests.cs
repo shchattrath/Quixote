@@ -212,6 +212,33 @@ public sealed class ChatWindowTests
   }
 
   [Fact]
+  public async Task EmptyHtmlCannotCreateAChatCardOrOverwriteAWindow()
+  {
+    await using var host = await QuixoteHostSession.StartAsync(new QuixoteHostOptions { RequireWebUi = false });
+    using var client = new HttpClient { BaseAddress = new Uri(host.WebUiUrl) };
+    client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", host.SessionToken);
+
+    using var empty = await client.PostAsync("/api/windows", new StringContent("", Encoding.UTF8, "text/html"));
+    Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
+    Assert.Contains("HTML", await empty.Content.ReadAsStringAsync());
+    var initial = await client.GetFromJsonAsync<SessionSnapshot>("/api/session");
+    Assert.Empty(initial!.Windows);
+    Assert.DoesNotContain(initial.Messages, message => message.Role == "window");
+
+    const string html = "<p>Saved note</p>";
+    const string url = "/api/windows?id=note";
+    using var valid = await client.PostAsync(url, new StringContent(html, Encoding.UTF8, "text/html"));
+    valid.EnsureSuccessStatusCode();
+    using var blank = await client.PostAsync(url, new StringContent(" \n\t", Encoding.UTF8, "text/html"));
+    Assert.Equal(HttpStatusCode.BadRequest, blank.StatusCode);
+    var after = await client.GetFromJsonAsync<SessionSnapshot>("/api/session");
+    var window = Assert.Single(after!.Windows).Value;
+    Assert.Equal(1, window.Version);
+    Assert.Equal(html, window.Payload.GetProperty("html").GetString());
+    Assert.Single(after.Messages, message => message.WindowId == "note");
+  }
+
+  [Fact]
   public async Task HtmlWindow_TextHtmlUpsert_FrameEndpoint_And_PreservesData()
   {
     await using var host = await QuixoteHostSession.StartAsync(

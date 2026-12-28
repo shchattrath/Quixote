@@ -304,6 +304,11 @@ public sealed partial class ChatWindowStore
     bool keepState = false,
     IReadOnlyList<string>? libs = null)
   {
+    if (string.IsNullOrWhiteSpace(html))
+    {
+      throw new ArgumentException("Provide non-empty HTML via a file or standard input.");
+    }
+
     if (height is < 1 or > 10000)
     {
       throw new ArgumentException("Window 'height' must be between 1 and 10000.");
