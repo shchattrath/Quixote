@@ -159,3 +159,32 @@ test("a popped-out tab dragged back still takes clicks", async ({ page }) => {
   await expect.poll(() => page.evaluate(() => [...document.querySelectorAll("iframe")].map((f) => f.style.pointerEvents).includes("none"))).toBe(false);
   await page.frameLocator('iframe[title="Report b"]').getByRole("button", { name: "Save" }).click({ timeout: 3000 });
 });
+
+test("open tabs come back after the page reloads", async ({ page }) => {
+  const host = await mockHost(page, "Ready");
+  const report = (id: string, status = "ready") => ({ id, title: `Report ${id}`, type: "code", status, version: 1, payload: { code: "x" } });
+  Object.assign(host.world.session, { windows: { a: report("a"), b: report("b") } });
+  await page.reload();
+  await page.getByTestId("connection-status").and(page.locator('[data-state="Ready"]')).waitFor();
+  for (const id of ["a", "b"]) await host.emit("window.open", { id, title: `Report ${id}`, kind: "app", content: "<p>x</p>" });
+  await page.getByRole("tab", { name: "Report a" }).click();
+  await expect(page.getByTestId("subwindow-runner-a")).toBeVisible();
+
+  Object.assign(host.world.session, { windows: { a: report("a"), b: report("b", "closed") } });
+  await page.reload();
+
+  await expect(page.getByTestId("subwindow-runner-a")).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Report b" })).toHaveCount(0);
+});
+
+test("switching light and dark does not reload a tab", async ({ page }) => {
+  const { open } = await openApp(page);
+  await open("a");
+  const frame = page.getByTestId("subwindow-iframe-a");
+  const before = await frame.getAttribute("src");
+  const theme = await page.locator("html").getAttribute("data-theme");
+  await page.getByTestId("settings-button").click();
+  await page.getByTestId("theme-toggle").click();
+  await expect(page.locator("html")).not.toHaveAttribute("data-theme", theme!);
+  expect(await frame.getAttribute("src")).toBe(before);
+});

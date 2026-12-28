@@ -22,7 +22,13 @@ export function SubwindowRunner({ window: win, theme = "light", onClose }: Subwi
   const prevContentRef = useRef<string>(win.content);
   const agent = useWindowAgent(win.id);
   const [agentOpen, setAgentOpen] = useState(false);
-  const frameSrc = win.frameUrl ? `${win.frameUrl}${win.frameUrl.includes("?") ? "&" : "?"}v=${reloadKey}&theme=${theme}` : undefined;
+  // The theme is only for the first paint; a later switch is sent as a message, so typed text survives it.
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+  const frameSrc = useMemo(
+    () => (win.frameUrl ? `${win.frameUrl}${win.frameUrl.includes("?") ? "&" : "?"}v=${reloadKey}&theme=${themeRef.current}` : undefined),
+    [win.frameUrl, reloadKey],
+  );
   // The page that asked to draw the agent itself; a reloaded or replaced page has to ask again.
   const [inlineFrame, setInlineFrame] = useState<string | null>(null);
   const inline = frameSrc !== undefined && inlineFrame === frameSrc;
