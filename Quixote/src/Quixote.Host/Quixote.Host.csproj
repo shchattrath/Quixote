@@ -17,5 +17,6 @@
   <ItemGroup>
     <None Include="scripts\qx" CopyToOutputDirectory="PreserveNewest" />
     <None Include="scripts\qx.cmd" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="templates\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,16 @@
+<main></main>
+<script>
+qxt.render(function (d) {
+  var h = qxt.h;
+  var columns = qxt.list(d.columns);
+  var row = function (tag, cells) {
+    return h("tr", {}, qxt.list(cells).map(function (c, i) { return h(tag, { "data-label": tag === "td" && i ? columns[i] : undefined }, c); }));
+  };
+  return [
+    d.title ? h("h1", {}, d.title) : null,
+    qxt.actions(d.actions),
+    h("table", { class: columns.length > 3 ? "cols-4" : columns.length === 3 ? "cols-3" : undefined }, h("thead", {}, row("th", columns)), h("tbody", {}, qxt.list(d.rows).map(function (r) { return row("td", r); }))),
+    qxt.list(d.rows).length ? null : h("p", { class: "sub" }, "Nothing to show.")
+  ];
+});
+</script>
