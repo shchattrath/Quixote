@@ -221,7 +221,7 @@ public static partial class HtmlWindowFrameRenderer
       // What the user typed or picked is reported to Quixote, so it survives the window moving to a tab and back.
       var touched={},sent="{}";
       var fields=function(fn){Array.prototype.forEach.call(document.querySelectorAll("input,textarea,select"),function(el,i){
-        if(!/^(password|file|hidden|submit|button|reset|image)$/.test(el.type))fn(el,(el.id||el.name||"#"+i)+":"+el.type+(el.type==="radio"?":"+el.value:""));
+        if(!/^(password|file|hidden|submit|button|reset|image)$/.test(el.type))fn(el,i+":"+el.type+":"+(el.id||el.name));
       })};
       var report=function(){
         var out={};fields(function(el,k){if(!touched[k])return;out[k]=el.type==="checkbox"||el.type==="radio"?el.checked:el.multiple?Array.prototype.map.call(el.selectedOptions,function(o){return o.value}):el.value});
@@ -238,14 +238,16 @@ public static partial class HtmlWindowFrameRenderer
       var restore=function(saved){fields(function(el,k){
         if(touched[k]||!Object.prototype.hasOwnProperty.call(saved,k))return;
         var v=saved[k];
-        if(el.type==="checkbox"||el.type==="radio")el.checked=v===true;
-        else if(el.multiple)Array.prototype.forEach.call(el.options,function(o){o.selected=Array.isArray(v)&&v.indexOf(o.value)>=0});
-        else Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),"value").set.call(el,v); // the native setter, so React notices
         touched[k]=true;
+        // A real click, so React notices; it fires input and change itself.
+        if(el.type==="checkbox"||el.type==="radio"){if(el.checked!==(v===true)&&(v===true||el.type==="checkbox"))el.click();return}
+        if(el.multiple)Array.prototype.forEach.call(el.options,function(o){o.selected=Array.isArray(v)&&v.indexOf(o.value)>=0});
+        else Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),"value").set.call(el,v); // the native setter, so React notices
         el.dispatchEvent(new Event("input",{bubbles:true}));el.dispatchEvent(new Event("change",{bubbles:true}));
       })};
       window.addEventListener("message",function(e){
-        var m=e&&e.data;if(!m||m.type!=="qx:form_restore"||!m.fields)return; // from a pop-out this comes from the main window, not parent
+        // Other windows are sandboxed (origin "null"); only Quixote may fill fields. From a pop-out it is not `parent`.
+        var m=e&&e.data;if(e.origin==="null"||!m||m.type!=="qx:form_restore"||!m.fields)return;
         // Some windows build their fields a moment after loading.
         [0,100,600].forEach(function(ms){setTimeout(function(){restore(m.fields)},ms)});
       });

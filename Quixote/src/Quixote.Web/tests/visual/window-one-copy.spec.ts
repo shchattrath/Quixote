@@ -9,6 +9,7 @@ const bridge = source
   .replace(/\{\{\{[\s\S]*?\}\}\}/g, "null");
 
 const form = `<input id="note"><input id="secret" type="password"><input id="done" type="checkbox"><select id="pick"><option>a</option><option>b</option></select>
+  <input type="checkbox" name="fruit" class="apple"><input type="checkbox" name="fruit" class="pear"><input type="radio" name="size" class="small"><input type="radio" name="size" class="big">
   <input id="quick" onkeydown="if(event.key==='Enter')this.value=''">`;
 
 async function openWindow(page: Page) {
@@ -31,6 +32,8 @@ test("what you typed stays when you switch tabs and follows the window into a ta
   await inline.locator("#secret").fill("hunter2");
   await inline.locator("#done").check();
   await inline.locator("#pick").selectOption("b");
+  await inline.locator(".apple").check();
+  await inline.locator(".big").check();
   await inline.locator("#quick").fill("gone soon");
   await inline.locator("#quick").press("Enter"); // the window clears it itself
 
@@ -39,6 +42,9 @@ test("what you typed stays when you switch tabs and follows the window into a ta
   await expect(tab.locator("#done")).toBeChecked();
   await expect(tab.locator("#pick")).toHaveValue("b");
   await expect(tab.locator("#secret")).toHaveValue("");
+  await expect(tab.locator(".apple")).toBeChecked();
+  await expect(tab.locator(".pear")).not.toBeChecked();
+  await expect(tab.locator(".big")).toBeChecked();
   await expect(tab.locator("#quick")).toHaveValue("");
 
   // One copy: the card points at the tab instead of running a second one.
