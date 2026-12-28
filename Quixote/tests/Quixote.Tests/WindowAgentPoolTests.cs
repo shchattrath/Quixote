@@ -135,11 +135,11 @@ public sealed class WindowAgentPoolTests
     await using var pool = new WindowAgentPool(() => runtime);
     var opts = new RuntimeStartOptions("copilot");
 
-    await pool.SendActionAsync("win_a", "turn 1", ".", opts, "frame", CancellationToken.None);
+    await pool.SendActionAsync("win_a", "turn 1", ".", opts, "frame", CancellationToken.None, out _);
     Assert.DoesNotContain(pool.View("win_a").Messages, m => m.Role == "system");
 
     runtime.Die();
-    await pool.SendActionAsync("win_a", "turn 2", ".", opts, "frame", CancellationToken.None);
+    await pool.SendActionAsync("win_a", "turn 2", ".", opts, "frame", CancellationToken.None, out _);
 
     var roles = pool.View("win_a").Messages.Select(m => (m.Role, m.Text)).ToList();
     var note = roles.FindIndex(m => m.Role == "system" && m.Text.Contains("does not remember"));
