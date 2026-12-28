@@ -140,7 +140,7 @@ function configureSecurityPolicies() {
     ) {
       try {
         const parsed = new URL(details.url);
-        if (parsed.origin === allowedOrigin && /^\/api\/windows\/[^/]+\/(internet|agent\/(message|stop|permissions\/[^/]+))$/.test(parsed.pathname)) {
+        if (parsed.origin === allowedOrigin && /^\/api\/(windows\/[^/]+\/(internet|agent\/(message|stop|permissions\/[^/]+))|session\/(start|stop|prompt|cancel|config|model|permissions\/[^/]+))$/.test(parsed.pathname)) {
           callback({
             requestHeaders: {
               ...details.requestHeaders,

@@ -72,6 +72,8 @@ public sealed class QuixoteHostSession : IAsyncDisposable
   public string WebUiUrl { get; }
   internal string SessionToken { get; }
   internal string UiApprovalToken { get; private set; }
+  // Set once the desktop app hands over its token; a plain browser has none to send.
+  private volatile bool _desktopAttached;
 
   public void SetUiApprovalToken(string token)
   {
@@ -85,6 +87,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     {
       UiApprovalToken = token.Trim();
       _uiApprovalTokenBytes = bytes;
+      _desktopAttached = true;
     }
   }
 
@@ -245,6 +248,14 @@ public sealed class QuixoteHostSession : IAsyncDisposable
             supportsConfigOptions = p.SupportsConfigOptions
           })
         }).ConfigureAwait(false);
+        return;
+      }
+
+      // Under the desktop app only the user drives the session, or an agent could approve itself.
+      if (_desktopAttached && req.HttpMethod == "POST" &&
+          path.StartsWith("/api/session/", StringComparison.Ordinal) && !HasValidUiApprovalToken(req))
+      {
+        await WriteJsonAsync(res, 403, new { error = "Only the Quixote app window can do this." }).ConfigureAwait(false);
         return;
       }
 
