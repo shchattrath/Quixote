@@ -1158,7 +1158,8 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         await WriteJsonAsync(res, 200, new
         {
           ok = true,
-          revision = commit?.Revision
+          // Only a save that happened; a refused one must not move the window on to a revision it never read.
+          revision = commit is { Ok: true } ? commit.Revision : (int?)null
         }).ConfigureAwait(false);
         return true;
       }
