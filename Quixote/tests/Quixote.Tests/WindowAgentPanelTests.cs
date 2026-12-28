@@ -135,7 +135,7 @@ public sealed class WindowAgentPanelTests
       return runtime;
     }, maxConcurrentAgents: 1);
     var options = new RuntimeStartOptions("claude");
-    Task<TurnResult> Send(string window) => pool.SendActionAsync(window, "go", ".", options, null, CancellationToken.None);
+    Task<TurnResult> Send(string window) => pool.SendActionAsync(window, "go", ".", options, null, CancellationToken.None, out _);
 
     // Stop pressed before the provider has even started still ends the turn.
     var early = Send("a");

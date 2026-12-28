@@ -29,6 +29,8 @@ internal sealed class WindowAgentPool : IAsyncDisposable
     /// <summary>Turns running or waiting for the gate.</summary>
     public int Pending;
     public string? Error { get; set; }
+    /// <summary>What the running provider was started with.</summary>
+    public (string? ProviderId, string? Model) StartedWith;
     /// <summary>Replaced on Stop, so queued turns are dropped and later ones run.</summary>
     public CancellationTokenSource Stop { get; set; } = new();
   }
@@ -57,7 +59,8 @@ internal sealed class WindowAgentPool : IAsyncDisposable
     string cwd,
     RuntimeStartOptions startOptions,
     string? windowFraming,
-    CancellationToken ct)
+    CancellationToken ct,
+    out bool queued)
   {
     WindowAgentEntry entry;
     WindowAgentEntry? evicted;
@@ -65,7 +68,7 @@ internal sealed class WindowAgentPool : IAsyncDisposable
     lock (_poolGate)
     {
       (entry, evicted) = GetOrCreateEntry(windowId, windowFraming);
-      entry.Pending++;
+      queued = entry.Pending++ > 0;
       stop = entry.Stop.Token;
     }
 
@@ -96,13 +99,18 @@ internal sealed class WindowAgentPool : IAsyncDisposable
         entry.LastUsedAt = DateTimeOffset.UtcNow;
         entry.Error = null;
         var state = entry.Thread.GetSnapshot().State;
-        if (state is RuntimeConnectionState.Offline or RuntimeConnectionState.Error or RuntimeConnectionState.AuthRequired)
+        // A null model means the main chat is stopped, not that the user picked another one.
+        var switched = entry.StartedWith.ProviderId != startOptions.ProviderId ||
+          (startOptions.Model is not null && entry.StartedWith.Model != startOptions.Model);
+        if (switched || state is RuntimeConnectionState.Offline or RuntimeConnectionState.Error or RuntimeConnectionState.AuthRequired)
         {
           await entry.Thread.StartAsync(cwd, mcpServers: null, startOptions, ct: linked.Token).ConfigureAwait(false);
           if (entry.Thread.GetSnapshot().State == RuntimeConnectionState.AuthRequired)
           {
             throw new InvalidOperationException("This agent needs you to sign in to its provider. Sign in, then send again.");
           }
+
+          entry.StartedWith = (startOptions.ProviderId, startOptions.Model);
         }
 
         linked.Token.ThrowIfCancellationRequested();
@@ -182,6 +190,20 @@ internal sealed class WindowAgentPool : IAsyncDisposable
     stop.Cancel();
     await entry.Thread.CancelTurnAsync(ct).ConfigureAwait(false);
   }
+
+  /// <summary>Stops every window's turns; one provider failing to cancel does not spare the others.</summary>
+  public Task StopAllTurnsAsync(CancellationToken ct = default) =>
+    Task.WhenAll(_entries.Keys.Select(async id =>
+    {
+      try
+      {
+        await StopTurnsAsync(id, ct).ConfigureAwait(false);
+      }
+      catch (Exception)
+      {
+        // Its queued turns are already dropped.
+      }
+    }).ToArray());
 
   public Task RespondPermissionAsync(string windowId, string requestId, string? optionId, CancellationToken ct = default) =>
     _entries.TryGetValue(windowId, out var entry)

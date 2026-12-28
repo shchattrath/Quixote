@@ -294,7 +294,10 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
       if (path == "/api/session/stop" && req.HttpMethod == "POST")
       {
+        // Together, so a window provider slow to cancel does not delay the main stop.
+        var windows = _windowAgents.StopAllTurnsAsync(_stop.Token);
         var snapshot = await _thread.StopAsync(_stop.Token).ConfigureAwait(false);
+        await windows.ConfigureAwait(false);
         await WriteJsonAsync(res, 200, snapshot).ConfigureAwait(false);
         return;
       }
@@ -794,7 +797,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     await WriteJsonAsync(res, 404, new { error = "Not found." }).ConfigureAwait(false);
   }
 
-  private void RunWindowAgent(string id, string promptText)
+  private bool RunWindowAgent(string id, string promptText)
   {
     var mainSnap = _thread.GetSnapshot();
     var providerId = !string.IsNullOrWhiteSpace(mainSnap.ProviderId)
@@ -819,8 +822,9 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       $"You are a dedicated subagent for Quixote interactive window '{id}'. " +
       $"Inspect state with `qx win state {id}`, list tools with `qx win tools {id}`, and mutate via `qx win call {id} <tool> '<json>'`.";
 
-    var turn = _windowAgents.SendActionAsync(id, promptText, cwd, startOptions, windowFraming, _stop.Token);
+    var turn = _windowAgents.SendActionAsync(id, promptText, cwd, startOptions, windowFraming, _stop.Token, out var queued);
     _ = ReportWindowAgentAsync(id, turn);
+    return queued;
   }
 
   private async Task ReportWindowAgentAsync(string id, Task turn)
@@ -1156,7 +1160,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         {
           throw new WindowBridgeException("INVALID_ARGS", "Field 'action' (non-empty string) is required.", 400);
         }
-        var queued = _thread.CheckWindowSendAllowed(id);
+        _thread.CheckWindowSendAllowed(id);
 
         var snap = _thread.GetWindowState(id);
         var inputJson = body.TryGetPropertyValue("input", out var inputNode) && inputNode is not null
@@ -1167,7 +1171,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
           ? $"[Window Action: windowId={id}, action={action}, revision={snap.Revision}]\n{inputJson}"
           : $"[Window Action: windowId={id}, action={action}, revision={snap.Revision}] {summary}\n{inputJson}";
 
-        RunWindowAgent(id, promptText);
+        var queued = RunWindowAgent(id, promptText);
 
         await WriteJsonAsync(res, 202, new
         {
@@ -1264,7 +1268,21 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     }
 
     var headerVal = req.Headers[headerName];
-    return string.IsNullOrWhiteSpace(headerVal) ? null : headerVal;
+    return string.IsNullOrWhiteSpace(headerVal) ? null : Utf8Header(headerVal);
+  }
+
+  // curl sends headers as UTF-8, but HttpListener reads each byte as one Latin-1 character.
+  private static string Utf8Header(string value)
+  {
+    if (value.Any(c => c > 0xFF)) return value;
+    try
+    {
+      return new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(Encoding.Latin1.GetBytes(value));
+    }
+    catch (DecoderFallbackException)
+    {
+      return value;
+    }
   }
 
   private static bool IsValidFrameToken(string? providedToken, string expectedToken)

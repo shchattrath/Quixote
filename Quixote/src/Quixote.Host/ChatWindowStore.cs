@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -256,6 +257,13 @@ public sealed partial class ChatWindowStore
         updated = DropForeignState(existing, updated);
         _windows[id] = updated;
         return new CreateWindowResult(updated, Created: false);
+      }
+
+      // Closed windows make room; only open ones can fill the limit.
+      if (_windows.Count >= MaxWindows &&
+          _windows.Values.Where(w => w.Status == "closed").MinBy(w => w.UpdatedAt) is { } oldest)
+      {
+        _windows.Remove(oldest.Id);
       }
 
       if (_windows.Count >= MaxWindows)
@@ -622,7 +630,7 @@ public sealed partial class ChatWindowStore
 /// <summary>
 /// Strict auto-approval policy for `qx win` CLI commands (allow_once only, no shell chaining).
 /// </summary>
-public static class QxWinPermissionPolicy
+public static partial class QxWinPermissionPolicy
 {
   private static readonly string[] ForbiddenTokens =
     [";", "&", "|", "`", "$(", ">", "<", "\n", "\r", "%", "^", "!"];
@@ -651,7 +659,7 @@ public static class QxWinPermissionPolicy
     }
 
     // Require explicit user approval for file-backed commands that read arbitrary disk paths.
-    if (ContainsFileFlag(trimmed))
+    if (ContainsFileFlag(trimmed) || SplitWords(trimmed) is not { } words || !HasPlainNames(words))
     {
       return null;
     }
@@ -670,18 +678,66 @@ public static class QxWinPermissionPolicy
     return null;
   }
 
-  private static bool ContainsFileFlag(string command)
+  // Quotes and backslashes are dropped first, because shells (sh and cmd disagree on how) drop them too.
+  private static bool ContainsFileFlag(string command) =>
+    command.Replace("'", "").Replace("\"", "").Replace("\\", "").Contains("--file", StringComparison.Ordinal);
+
+  // qx puts these arguments into a URL (and a tool name into JSON), where ../, {..} or a quote
+  // would reach another host route, so only plain names are approved.
+  private static readonly string[] SubcommandsWithName =
+    ["get", "state", "tools", "call", "close", "data", "template", "patch"];
+
+  // Anything else, such as g\et or get,x, is a word a shell would read differently.
+  private static readonly string[] Subcommands =
+    [.. SubcommandsWithName, "list", "html", "shelf", "templates", "create"];
+
+  [GeneratedRegex(@"^[A-Za-z0-9_-]+$", RegexOptions.CultureInvariant)]
+  private static partial Regex PlainName();
+
+  private static bool HasPlainNames(List<string> words) =>
+    words.Count < 3 || (Subcommands.Contains(words[2]) &&
+    (!SubcommandsWithName.Contains(words[2]) ||
+      words.Skip(3).Take(words[2] == "call" ? 2 : 1).All(PlainName().IsMatch)));
+
+  /// <summary>
+  /// The words a shell would pass on, backslashes kept. Null when the shell would rewrite the text
+  /// (variables, globs, open quotes), so what is checked is not what runs.
+  /// </summary>
+  private static List<string>? SplitWords(string command)
   {
-    var tokens = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-    foreach (var token in tokens)
+    var words = new List<string>();
+    var word = new StringBuilder();
+    var started = false;
+    var quote = '\0';
+    for (var i = 0; i < command.Length; i++)
     {
-      if (token.Equals("--file", StringComparison.Ordinal) ||
-          token.StartsWith("--file=", StringComparison.Ordinal))
+      var c = command[i];
+      if (quote == '\0' && c is ' ' or '\t')
       {
-        return true;
+        if (started) words.Add(word.ToString());
+        word.Clear();
+        started = false;
+        continue;
       }
+
+      started = true;
+      if (quote != '\0' && c == quote) quote = '\0';
+      else if (quote == '\'') word.Append(c);
+      else if (c == '\\')
+      {
+        word.Append(c);
+        if (++i < command.Length) word.Append(command[i]);
+      }
+      else if (c == '$') return null;
+      else if (quote == '"') word.Append(c);
+      else if (c is '\'' or '"') quote = c;
+      else if (c is '{' or '}' or '*' or '?' or '[' or '(' or ')') return null;
+      else word.Append(c);
     }
-    return false;
+
+    if (quote != '\0') return null;
+    if (started) words.Add(word.ToString());
+    return words;
   }
 
   private static string? ExtractCommand(string? detail)

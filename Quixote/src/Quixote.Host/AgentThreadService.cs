@@ -603,7 +603,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     return commit;
   }
 
-  public bool CheckWindowSendAllowed(string id)
+  public void CheckWindowSendAllowed(string id)
   {
     var window = _windows.Get(id)
       ?? throw new WindowBridgeException("WINDOW_NOT_FOUND", $"Window '{id}' not found.", 404);
@@ -611,8 +611,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     {
       throw new WindowBridgeException("WINDOW_CLOSED", $"Window '{id}' is closed.", 409);
     }
-    var turnInFlight = _runtime.State is RuntimeConnectionState.Working or RuntimeConnectionState.Starting;
-    return _bridge.CheckSendAllowed(id, turnInFlight);
+    _bridge.CheckSendAllowed(id, turnInFlight: false);
   }
 
   public async Task<SessionSnapshot> StopAsync(CancellationToken ct = default)

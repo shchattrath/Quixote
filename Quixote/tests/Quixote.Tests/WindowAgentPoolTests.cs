@@ -106,8 +106,8 @@ public sealed class WindowAgentPoolTests
     var opts = new RuntimeStartOptions("copilot");
 
     // Two turns on win_a reuse the exact same persistent ACP subagent
-    await pool.SendActionAsync("win_a", "turn 1", ".", opts, "frame A", CancellationToken.None);
-    await pool.SendActionAsync("win_a", "turn 2", ".", opts, "frame A", CancellationToken.None);
+    await pool.SendActionAsync("win_a", "turn 1", ".", opts, "frame A", CancellationToken.None, out _);
+    await pool.SendActionAsync("win_a", "turn 2", ".", opts, "frame A", CancellationToken.None, out _);
 
     Assert.Equal(1, pool.ActiveCount);
     Assert.Single(created);
@@ -116,7 +116,7 @@ public sealed class WindowAgentPoolTests
     Assert.Equal(2, rtA.ReceivedPrompts.Count);
 
     // Separate window win_b gets its own independent subagent
-    await pool.SendActionAsync("win_b", "turn b1", ".", opts, "frame B", CancellationToken.None);
+    await pool.SendActionAsync("win_b", "turn b1", ".", opts, "frame B", CancellationToken.None, out _);
     Assert.Equal(2, pool.ActiveCount);
     Assert.Equal(2, created.Count);
 
