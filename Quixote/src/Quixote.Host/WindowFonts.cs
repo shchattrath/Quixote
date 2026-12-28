@@ -7,14 +7,15 @@ namespace Quixote.Host;
 /// </summary>
 internal static class WindowFonts
 {
-  // Important rules in the first cascade layer beat a window's own CSS, even its !important. Literal stacks, so
+  // Important rules in the first cascade layer beat a window's stylesheets, even their !important (only an inline
+  // !important still wins). Private family names stop a window's own @font-face from replacing the glyphs. Literal stacks, so
   // redefining --sans/--serif/--mono changes nothing. The :where defaults match the app and stay overridable.
   private const string Lock = """
     @layer quixote-fonts {
       *, ::before, ::after, ::placeholder { font-family: inherit !important; }
-      html, body { font-family: "Inter", system-ui, sans-serif !important; }
-      h1, h2, h3, .serif { font-family: "Source Serif 4", Georgia, serif !important; }
-      code, pre, kbd, samp, .mono { font-family: "JetBrains Mono", Consolas, monospace !important; }
+      html, body { font-family: "QX Sans", system-ui, sans-serif !important; }
+      h1, h2, h3, .serif { font-family: "QX Serif", Georgia, serif !important; }
+      code, pre, kbd, samp, .mono { font-family: "QX Mono", Consolas, monospace !important; }
     }
     :where(body) { font-size: 14px; line-height: 1.5; }
     :where(h1, h2, h3) { font-weight: 500; }
@@ -32,9 +33,9 @@ internal static class WindowFonts
     var css = new StringBuilder("<style data-quixote-fonts>\n");
     foreach (var (file, family, weights) in new[]
     {
-      ("inter", "Inter", new[] { 400, 500, 600 }),
-      ("source-serif-4", "Source Serif 4", new[] { 400, 500, 600 }),
-      ("jetbrains-mono", "JetBrains Mono", new[] { 400, 500 })
+      ("inter", "QX Sans", new[] { 400, 500, 600 }),
+      ("source-serif-4", "QX Serif", new[] { 400, 500, 600 }),
+      ("jetbrains-mono", "QX Mono", new[] { 400, 500 })
     })
     {
       foreach (var weight in weights)

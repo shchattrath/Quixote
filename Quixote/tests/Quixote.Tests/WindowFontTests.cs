@@ -11,7 +11,7 @@ public sealed class WindowFontTests
     var window = new ChatWindowStore().UpsertHtml("<html><body><h1 style=\"font-family:Comic Sans MS\">Hi</h1></body></html>", "w").Window;
     var html = HtmlWindowFrameRenderer.Render(window);
 
-    foreach (var family in new[] { "Inter", "Source Serif 4", "JetBrains Mono" })
+    foreach (var family in new[] { "QX Sans", "QX Serif", "QX Mono" })
     {
       Assert.Contains($"@font-face{{font-family:\"{family}\"", html);
     }

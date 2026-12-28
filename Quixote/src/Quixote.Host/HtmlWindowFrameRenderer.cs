@@ -38,9 +38,9 @@ public static partial class HtmlWindowFrameRenderer
       --syn-function: #6c5a74;
       --syn-number: #8e7040;
       --syn-comment: #6f7574;
-      --sans: "Inter", system-ui, sans-serif;
-      --serif: "Source Serif 4", Georgia, serif;
-      --mono: "JetBrains Mono", Consolas, monospace;
+      --sans: "QX Sans", "Inter", system-ui, sans-serif;
+      --serif: "QX Serif", "Source Serif 4", Georgia, serif;
+      --mono: "QX Mono", "JetBrains Mono", Consolas, monospace;
       color-scheme: light;
     }
     :root[data-theme="dark"] {
@@ -56,9 +56,9 @@ public static partial class HtmlWindowFrameRenderer
       --syn-function: #b29dba;
       --syn-number: #cca970;
       --syn-comment: #8a908f;
-      --sans: "Inter", system-ui, sans-serif;
-      --serif: "Source Serif 4", Georgia, serif;
-      --mono: "JetBrains Mono", Consolas, monospace;
+      --sans: "QX Sans", "Inter", system-ui, sans-serif;
+      --serif: "QX Serif", "Source Serif 4", Georgia, serif;
+      --mono: "QX Mono", "JetBrains Mono", Consolas, monospace;
       color-scheme: dark;
     }
     html, body {
