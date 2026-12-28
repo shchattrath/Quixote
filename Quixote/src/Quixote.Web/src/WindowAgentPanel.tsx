@@ -7,9 +7,9 @@ import { ComposerSendButton, MessageItem, PermissionCard } from "./ChatParts";
 import { groupTranscriptItems } from "./sessionState";
 import type { WindowAgentView } from "./types";
 
-export const NO_AGENT: WindowAgentView = { hasAgent: false, working: false, queued: 0, error: null, messages: [], pendingPermissions: [] };
+const NO_AGENT: WindowAgentView = { hasAgent: false, working: false, queued: 0, error: null, messages: [], pendingPermissions: [] };
 
-export function useWindowAgent(windowId: string): WindowAgentView | null {
+function useWindowAgent(windowId: string): WindowAgentView | null {
   const [view, setView] = useState<WindowAgentView | null>(null);
   useEffect(() => {
     let live = true;
@@ -58,7 +58,7 @@ function status(agent: WindowAgentView) {
 }
 
 // What the window itself may see: this turn's progress, never the approval requests.
-export function agentActivity(agent: WindowAgentView) {
+function agentActivity(agent: WindowAgentView) {
   const turn = agent.messages.slice(agent.messages.map((m) => m.role).lastIndexOf("user") + 1);
   const last = (role: string) => [...turn].reverse().find((m) => m.role === role)?.text ?? "";
   const tone = status(agent).tone;
@@ -103,7 +103,7 @@ export function TabAgentStatus({ windowId }: { windowId: string }) {
   const agent = useWindowAgent(windowId);
   if (!agent?.hasAgent) return null;
   const { tone, label } = status(agent);
-  return tone === "idle" ? null : <span className={`tab-agent-status tone-${tone}`} data-testid={`tab-agent-status-${windowId}`} role="img" aria-label={label} title={label} />;
+  return tone === "idle" ? null : <span className={`tab-agent-status tone-${tone}`} role="img" aria-label={label} title={label} />;
 }
 
 // Requests made by the window itself arrive as "[Window Action: ...] summary" followed by JSON.
@@ -169,7 +169,11 @@ export function WindowAgentPanel({ windowId, title, agent, onHide }: { windowId:
   };
 
   return (
-    <aside className="agent-panel" data-testid="window-agent-panel" aria-label={`Chat for ${title}`} onKeyDown={(e) => e.key === "Escape" && onHide()}>
+    <aside className="agent-panel" data-testid="window-agent-panel" aria-label={`Chat for ${title}`} onKeyDown={(e) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation(); // hide only the chat, not a fullscreen window behind it
+      onHide();
+    }}>
       <header className="subwindow-toolbar">
         <span className="subwindow-title">Chat</span>
         <span className="muted small agent-window-name">{title}</span>

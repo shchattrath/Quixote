@@ -104,7 +104,7 @@ internal sealed class WindowAgentPool : IAsyncDisposable
           (startOptions.Model is not null && entry.StartedWith.Model != startOptions.Model);
         if (switched || state is RuntimeConnectionState.Offline or RuntimeConnectionState.Error or RuntimeConnectionState.AuthRequired)
         {
-          var hadHistory = entry.Thread.GetSnapshot().Messages.Count > 0;
+          var history = entry.Thread.GetSnapshot().Messages.Count;
           await entry.Thread.StartAsync(cwd, mcpServers: null, startOptions, ct: linked.Token).ConfigureAwait(false);
           if (entry.Thread.GetSnapshot().State == RuntimeConnectionState.AuthRequired)
           {
@@ -113,7 +113,8 @@ internal sealed class WindowAgentPool : IAsyncDisposable
 
           entry.StartedWith = (startOptions.ProviderId, startOptions.Model);
 
-          if (hadHistory)
+          // A provider switch already leaves its own note.
+          if (history > 0 && entry.Thread.GetSnapshot().Messages.Count == history)
           {
             entry.Thread.AddSystemNote("This agent restarted. It does not remember the messages above.");
           }
