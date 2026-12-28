@@ -247,16 +247,3 @@ test("after an error, a new message restarts the session even with one queued", 
   await expect.poll(host.prompts).toEqual(["restart"]);
   await expect(page.getByTestId("queued-item")).toContainText("waiting");
 });
-
-test("a message a window asked to send queues while working and sends when idle", async ({ page }) => {
-  const chat = await openChat(page);
-  const ask = (text: string) => page.evaluate((t) => window.dispatchEvent(new CustomEvent("quixote:ask-agent", { detail: { text: t } })), text);
-  await ask("From a window");
-  await expect(queued(page)).toHaveCount(1);
-  expect(chat.host.sent).toEqual([]);
-  await chat.finishTurn();
-  await expect.poll(() => chat.host.sent).toEqual(["From a window"]);
-  await chat.setState("Ready");
-  await ask("While idle");
-  await expect.poll(() => chat.host.sent).toEqual(["From a window", "While idle"]);
-});

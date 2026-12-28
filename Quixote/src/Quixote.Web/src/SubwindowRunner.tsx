@@ -3,23 +3,27 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { SandboxedHtmlFrame } from "./SandboxedHtmlFrame";
 import { useWindowAgentUi, WindowAgentButton, WindowAgentPanel } from "./WindowAgentPanel";
+import type { ChatWindow } from "./types";
 import type { WorkspaceWindow } from "./workspaceState";
 
 interface SubwindowRunnerProps {
   window: WorkspaceWindow;
+  /** The same window as the host has it now; the tab itself is only a copy from when it was opened. */
+  live?: ChatWindow;
   theme?: "light" | "dark";
   onClose?: (id: string) => void;
 }
 
-export function SubwindowRunner({ window: win, theme = "light", onClose }: SubwindowRunnerProps) {
+export function SubwindowRunner({ window: win, live, theme = "light", onClose }: SubwindowRunnerProps) {
   const [reloadKey, setReloadKey] = useState(0);
   const [copied, setCopied] = useState(false);
   const [internetApproved, setInternetApproved] = useState(false);
   const [internetPrompt, setInternetPrompt] = useState<{ reason: string } | null>(null);
   const [internetBusy, setInternetBusy] = useState(false);
   const [internetDecision, setInternetDecision] = useState<{ seq: number; approved: boolean } | null>(null);
+  const content = typeof live?.payload?.html === "string" ? live.payload.html : win.content;
   const deniedContentRef = useRef<string | null>(null);
-  const prevContentRef = useRef<string>(win.content);
+  const prevContentRef = useRef<string>(content);
   // The theme is only for the first paint; a later switch is sent as a message, so typed text survives it.
   const themeRef = useRef(theme);
   themeRef.current = theme;
@@ -30,25 +34,26 @@ export function SubwindowRunner({ window: win, theme = "light", onClose }: Subwi
   const { agent, open: agentOpen, setOpen: setAgentOpen, activity, onSubscribe, openChat, showButton } = useWindowAgentUi(win.id, frameSrc);
 
   useEffect(() => {
-    if (prevContentRef.current !== win.content) {
-      prevContentRef.current = win.content;
+    if (prevContentRef.current !== content) {
+      prevContentRef.current = content;
+      setReloadKey((k) => k + 1); // a served page only changes when it is fetched again
       deniedContentRef.current = null;
       setInternetApproved(false);
       setInternetPrompt(null);
     }
-  }, [win.content]);
+  }, [content]);
 
   const handleRequestInternet = useCallback((reason: string) => {
     if (internetApproved) {
       setInternetDecision((d) => ({ seq: (d?.seq ?? 0) + 1, approved: true }));
       return;
     }
-    if (deniedContentRef.current === win.content) {
+    if (deniedContentRef.current === content) {
       setInternetDecision((d) => ({ seq: (d?.seq ?? 0) + 1, approved: false }));
       return;
     }
     setInternetPrompt({ reason });
-  }, [internetApproved, win.content]);
+  }, [internetApproved, content]);
 
   const applyInternetApproval = useCallback(async (approved: boolean) => {
     if (!win.frameUrl) {
@@ -62,7 +67,7 @@ export function SubwindowRunner({ window: win, theme = "light", onClose }: Subwi
       setInternetApproved(approved);
       setInternetPrompt(null);
       if (!approved) {
-        deniedContentRef.current = win.content;
+        deniedContentRef.current = content;
       } else {
         deniedContentRef.current = null;
       }
@@ -70,19 +75,19 @@ export function SubwindowRunner({ window: win, theme = "light", onClose }: Subwi
     } finally {
       setInternetBusy(false);
     }
-  }, [win.id, win.frameUrl, win.content]);
+  }, [win.id, win.frameUrl, content]);
 
   const handleDenyPrompt = useCallback(() => {
-    deniedContentRef.current = win.content;
+    deniedContentRef.current = content;
     setInternetPrompt(null);
     setInternetDecision((d) => ({ seq: (d?.seq ?? 0) + 1, approved: false }));
-  }, [win.content]);
+  }, [content]);
 
   const handleCopy = async (event: React.MouseEvent<HTMLElement>) => {
     // A popped-out window has its own clipboard permission.
     const view = event.currentTarget.ownerDocument.defaultView ?? window;
     try {
-      await view.navigator.clipboard.writeText(win.content);
+      await view.navigator.clipboard.writeText(content);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
@@ -199,7 +204,8 @@ export function SubwindowRunner({ window: win, theme = "light", onClose }: Subwi
         <div className="subwindow-stage">
           <SandboxedHtmlFrame
             title={win.title}
-            html={win.content}
+            html={content}
+            data={live?.payload?.data}
             src={frameSrc}
             agentActivity={activity}
             onAgentSubscribe={onSubscribe}

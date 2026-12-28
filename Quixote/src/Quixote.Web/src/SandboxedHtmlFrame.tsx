@@ -16,6 +16,8 @@ export interface SandboxedHtmlFrameProps {
   windowId?: string;
   frameToken?: string;
   theme?: "light" | "dark";
+  /** The window's latest data, pushed in without reloading the page. */
+  data?: unknown;
   className?: string;
   testId?: string;
   reloadKey?: number;
@@ -45,6 +47,7 @@ export function SandboxedHtmlFrame({
   windowId,
   frameToken,
   theme = "light",
+  data,
   className = "subwindow-iframe",
   testId,
   reloadKey = 0,
@@ -90,6 +93,11 @@ export function SandboxedHtmlFrame({
     sendTheme();
   }, [sendTheme]);
 
+  const sendData = useCallback(() => {
+    if (data !== undefined) iframeRef.current?.contentWindow?.postMessage({ type: "qx:data", data }, "*");
+  }, [data]);
+  useEffect(sendData, [sendData]);
+
   const blobUrl = useMemo(() => {
     if (src) return "";
     const blob = new Blob([withThemeBase(html, theme)], { type: "text/html" });
@@ -112,7 +120,7 @@ export function SandboxedHtmlFrame({
       title={title}
       sandbox={WINDOW_SANDBOX}
       src={src || blobUrl}
-      onLoad={sendTheme}
+      onLoad={() => { sendTheme(); sendData(); }}
     />
   );
 }

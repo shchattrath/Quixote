@@ -550,6 +550,7 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
 .chat-id { gap: 12px; }
 
 .chat-thread {
+  position: relative; /* keeps hidden absolute labels inside the thread, or the whole pane scrolls past the input */
   display: flex;
   flex: 1;
   flex-direction: column;

@@ -9,7 +9,7 @@ const example = () => ({ ...JSON.parse(read("agent-tracker/example.json")), upda
 const proofs = process.env.PROOF_DIR;
 
 // Mock agent and host: `push` is the agent writing data, `saved` is the window state.
-async function open(page: Page, data: unknown = example(), width = 420, height = 900, theme = "light") {
+async function open(page: Page, data: unknown = example(), width = 420, height = 900, theme = "light", agent?: object) {
   await page.setViewportSize({ width, height });
   const tokens = theme === "dark"
     ? "--canvas:#191512;--surface:#211c18;--ink:#eee7dc;--muted:#a99c8d"
@@ -17,6 +17,7 @@ async function open(page: Page, data: unknown = example(), width = 420, height =
   const bridge = `<script>
     window.saved = null; window.revision = 0; window.fail = []; window.links = [];
     window.quixote = {
+      ${agent ? `onAgent: function (cb) { cb(${JSON.stringify(agent)}); },` : ""}
       onData: function (cb) { window.push = cb; cb(${JSON.stringify(data).replace(/</g, "\\u003c")}); },
       getState: async function () { return { state: window.saved, revision: window.revision }; },
       commitState: async function (state, revision) {
@@ -304,19 +305,45 @@ test("Enter in the spec adds the item and closes the form, Shift+Enter is a new 
   expect((await ops(page))[0]).toMatchObject({ op: "add", label: "Write docs", spec: "one\ntwo" });
 });
 
-test("Start asks the agent to begin a queued task", async ({ page }) => {
+test("Start hands a queued task to the window's own agent", async ({ page }) => {
   await open(page);
   await expect(page.getByRole("button", { name: /^Start / })).toHaveCount(0); // older hosts
   await page.evaluate(() => {
-    (window as any).asked = [];
-    (window as any).quixote.askAgent = async (text: string) => ((window as any).asked.push(text), { sent: true, result: "sent" });
+    const q = (window as any).quixote;
+    q.id = "tr1";
+    q.send = async (...args: unknown[]) => (((window as any).sent ??= []).push(args), { ok: true, queued: false });
   });
-  const data = example();
+  const data = { ...example(), now: null };
   await push(page, data);
-  await page.getByRole("button", { name: `Start ${data.upNext[0].label}` }).click();
-  await expect.poll(() => page.evaluate(() => (window as any).asked.length)).toBe(1);
-  expect(await page.evaluate(() => (window as any).asked[0])).toContain(data.upNext[0].label);
-  await expect(page.getByRole("button", { name: `Sent ${data.upNext[0].label}` })).toBeDisabled();
-  await page.setViewportSize({ width: 280, height: 700 });
+  const label = data.upNext[0].label;
+  await page.getByRole("button", { name: `Start ${label}` }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).sent?.length)).toBe(1);
+  const [action, input, instructions] = await page.evaluate(() => (window as any).sent[0]);
+  expect(action).toBe("start");
+  expect(input).toMatchObject({ label });
+  expect(instructions).toContain("qx win data tr1 --json");
+  // It moves to Now at once, before the agent has written anything.
+  await expect(page.locator(".now")).toContainText(label);
   expect(await overflow(page)).toEqual({ wide: 0, clipped: [] });
+});
+
+test("steps written with title and done still show their names", async ({ page }) => {
+  const data = example();
+  data.now.steps = [{ title: "Draft it", done: true }, { title: "Save it", done: false }] as any;
+  await open(page, data);
+  await expect(page.locator(".step")).toHaveText(["✓Draft it", "○Save it"]);
+});
+
+test("a task left in the queue by the agent is not shown twice", async ({ page }) => {
+  const data = example();
+  data.upNext = [{ id: data.now.id, label: data.now.label }, ...data.upNext];
+  await open(page, data);
+  expect(await titles(page, "upNext")).not.toContain(data.now.label);
+});
+
+test("an agent that stopped early is not reported as working", async ({ page }) => {
+  const data = example();
+  data.now.steps = [{ id: "1", label: "Draft", status: "working" }] as any;
+  await open(page, data, 420, 900, "light", { status: "idle", reply: "done", thoughts: [], actions: [] });
+  await expect(page.getByRole("status")).toHaveText("Paused");
 });

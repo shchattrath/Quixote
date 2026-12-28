@@ -26,7 +26,6 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     3. Agent-steerable tools: call `await window.quixote.registerTools([{ name, description, inputSchema, mutatesState }])` and handle calls in `window.quixote.onToolCall(async ({ tool, args, expectedRevision }) => ({ result, nextState, expectedRevision }))`. Inspect/call via `qx win state <id>`, `qx win tools <id>`, `qx win call <id> <tool> '<json>'`, `qx win data <id> --json '{}'`.
     4. Open-ended AI controls: embed natural-language inputs directly inside native controls (e.g. a dropdown or pill) and call `await window.quixote.send(action, input, summary)` only when the user explicitly requests AI help — each window has its own persistent subagent, so avoid gimmicky third-person "Ask AI" buttons.
     5. Showing your agent inside the window (optional): `window.quixote.onAgent(({ status, thought, thoughts, actions, reply, queued, error }) => ...)` gives live progress of this window's subagent; `thoughts` is the last few, oldest first, for a "Show more"; `status` is `idle`, `working`, `needs_approval` or `failed`. Draw it where it belongs (for example under the current work item) and call `window.quixote.openChat()` from an expand control to open the full chat. Using `onAgent` hides Quixote's toolbar Chat button (it returns only for approvals and failures), so use it only when the user wants the window itself to report on the agent (its thinking, or that it is waiting or failed), and then keep an always-visible control that calls `openChat()`. For an ordinary spinner or status line, do not call `onAgent`. Approvals are answered in Quixote's chat, never in the window. Without `onAgent`, the Chat button is there automatically.
-    6. Asking you to do work (a "Start" button): `await window.quixote.askAgent(text)` (only from a click; up to 1200 characters and 15 lines) sends `text` to the main chat after the user confirms it; resolves `{ sent, result }`, where result is `sent`, `queued`, `drafted` (left in the chat box) or `cancelled`. Use `send` for help inside the window, `askAgent` when you should do the work.
     """;
   private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
   private static readonly Lazy<WindowTemplates> Templates =
@@ -831,7 +830,8 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       PrependPathDirectory: _scriptsDirectory);
     var windowFraming =
       $"You are a dedicated subagent for Quixote interactive window '{id}'. " +
-      $"Inspect state with `qx win state {id}`, list tools with `qx win tools {id}`, and mutate via `qx win call {id} <tool> '<json>'`.";
+      $"Inspect state with `qx win state {id}`, list tools with `qx win tools {id}`, and mutate via `qx win call {id} <tool> '<json>'`. " +
+      $"Read the window with `qx win get {id}` and change what it shows with `qx win data {id} --json '<json>'`.";
 
     var turn = _windowAgents.SendActionAsync(id, promptText, cwd, startOptions, windowFraming, _stop.Token, out var queued);
     _ = ReportWindowAgentAsync(id, turn);

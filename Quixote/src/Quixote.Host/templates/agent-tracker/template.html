@@ -48,6 +48,7 @@ textarea{min-height:56px;resize:vertical}
 .open .part:nth-child(3){transition-delay:.18s}
 .open .part:nth-child(n+4){transition-delay:.27s}
 .list{min-height:36px;display:flex;flex-direction:column;gap:6px}
+.doing{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .drag{opacity:.35}
 .before{box-shadow:inset 0 3px var(--sage)}
 .end{box-shadow:inset 0 -3px var(--sage)}
@@ -59,7 +60,7 @@ textarea{min-height:56px;resize:vertical}
 (function () {
   var h = qxt.h, list = qxt.list, main = document.querySelector("main");
   var data = {}, saved = [], unsaved = [], failed = false;
-  var open = {}, drafts = {}, fresh = {}, seen = null, adding = false, hint = "", drag = null, timer = 0, queue = Promise.resolve();
+  var agent = null, open = {}, drafts = {}, fresh = {}, seen = null, adding = false, hint = "", drag = null, timer = 0, queue = Promise.resolve();
 
   // ---- the user's edits: a list of operations the agent has not applied yet ----
   function ack() { return Number(data.ack) || 0; }
@@ -108,13 +109,24 @@ textarea{min-height:56px;resize:vertical}
   }
 
   // ---- what to show: the agent's data with the pending operations on top ----
+  // The window's agent ended its run. A start it never acknowledged did not happen.
+  function stopped() { return !!agent && (agent.status === "failed" || (agent.status === "idle" && !!agent.reply)); }
   function view() {
     var pending = ops(), all = {};
     var copy = function (x) { return Object.assign({}, x, { id: String(x.id || x.label) }); };
     var v = { now: data.now ? copy(data.now) : null, upNext: list(data.upNext).map(copy), backlog: list(data.backlog).map(copy), finished: list(data.finished).map(copy), answers: {}, replies: {} };
+    // An agent that forgets to take the item out of the queue must not make it show twice.
+    var taken = v.finished.concat(v.now || []).map(function (x) { return x.id; });
+    ["upNext", "backlog"].forEach(function (k) { v[k] = v[k].filter(function (x) { return taken.indexOf(x.id) < 0; }); });
     [v.now].concat(v.upNext, v.backlog, v.finished).forEach(function (x) { if (x) all[x.id] = x; });
     pending.forEach(function (o) {
       if (o.op === "add" && !all[o.id]) v.upNext.push(all[o.id] = { id: o.id, label: o.label, spec: o.spec });
+      else if (o.op === "start" && !v.now && !stopped()) {
+        ["upNext", "backlog"].forEach(function (k) {
+          var i = v[k].findIndex(function (x) { return x.id === o.id; });
+          if (i >= 0) v.now = v[k].splice(i, 1)[0];
+        });
+      }
       else if (o.op === "spec" && all[o.id]) all[o.id].spec = o.text;
       else if (o.op === "answer") v.answers[o.id] = o;
       else if (o.op === "reply") v.replies[o.id] = o.action;
@@ -131,13 +143,24 @@ textarea{min-height:56px;resize:vertical}
     });
     return v;
   }
-  function stepsOf(v) { return list(v.now && v.now.steps).map(function (s) { return Object.assign({}, s, { id: String(s.id || s.label) }); }); }
+  function stepsOf(v) {
+    return list(v.now && v.now.steps).map(function (s) {
+      // Agents sometimes write `title` and `done` instead; show those rather than a blank row.
+      var label = s.label || s.title;
+      return Object.assign({}, s, { id: String(s.id || label), label: label, status: s.status || (s.done ? "done" : "todo") });
+    });
+  }
   function status(v) {
-    if (data.error) return "Error";
+    var live = agent && agent.status;
+    if (live === "needs_approval") return "Needs approval";
+    if (live === "failed" || data.error) return "Error";
+    if (live === "working") return "Working";
     if (!v.now) return "Idle";
     var steps = stepsOf(v);
     if (steps.some(function (s) { return s.decision && s.status !== "done"; })) return "Blocked";
     if (steps.length && steps.every(function (s) { return s.status === "done"; })) return "Ready for review";
+    // The window's agent ran and stopped without finishing this.
+    if (live === "idle" && agent.reply) return "Paused";
     return "Working";
   }
   function ago() {
@@ -194,16 +217,20 @@ textarea{min-height:56px;resize:vertical}
       h("div", { class: "top" },
         where === "finished" ? null : btn("", "grip", "☰", { class: "plain grip", "data-grip": item.id, "aria-label": "Move " + item.label + ". Use up and down arrow keys." }),
         btn("toggle", "title", [h("span", { "aria-hidden": "true" }, shown ? "▾" : "▸"), h("span", { class: "grow" }, item.label)], { class: "plain title", "data-id": "i:" + item.id, "aria-expanded": String(shown) }),
-        where !== "finished" && window.quixote.askAgent ? btn("start", "start", asked[item.id] || "Start", { class: "start", "data-item": item.id, disabled: asked[item.id] ? "" : undefined, "aria-label": (asked[item.id] || "Start") + " " + item.label }) : null),
+        where !== "finished" && window.quixote.send ? btn("start", "start", (!stopped() && asked[item.id]) || "Start", { class: "start", "data-item": item.id, disabled: v.now || (asked[item.id] && !stopped()) ? "" : undefined, title: v.now ? "Finish the current task first" : undefined, "aria-label": (asked[item.id] || "Start") + " " + item.label }) : null),
       shown ? h("div", { class: "body", "data-key": "body" }, specBox(item), actions(item, v, false)) : null);
   }
   function current(v) {
-    var steps = stepsOf(v), thoughts = list(data.thoughts).slice(-6), more = !!open.thought;
+    var steps = stepsOf(v), own = agent && list(agent.thoughts), more = !!open.thought;
+    // The window's own agent is heard live; otherwise show what was written into the data.
+    var thoughts = (own && own.length ? own : list(data.thoughts)).slice(-6);
+    var doing = agent && agent.status === "working" ? list(agent.actions).slice(-1)[0] : null;
     var done = steps.filter(function (s) { return s.status === "done"; }).length;
     var picked = v.replies[v.now.id];
     return h("div", { class: "item now", "data-key": "now:" + v.now.id },
       h("div", { class: "top" }, h("span", { class: "title" }, h("span", { class: "grow" }, v.now.label)), steps.length ? h("span", { class: "small" }, done + "/" + steps.length) : null),
       thoughts.length ? btn("toggle", "thought", (more ? thoughts : thoughts.slice(-1)).map(function (t) { return h("span", {}, t); }).concat(h("span", { class: "small" }, more ? "Show less ▴" : "Show more ▾")), { class: "thought" + (more ? "" : " clamp"), "data-id": "thought", "aria-expanded": String(more) }) : null,
+      doing ? h("div", { class: "small doing", "data-key": "doing", title: doing.text }, doing.text) : null,
       h("div", { class: "body", "data-key": "body" },
         steps.map(function (s) {
           var icon = s.status === "done" ? "✓" : s.status === "working" || s.decision ? "●" : "○";
@@ -222,7 +249,8 @@ textarea{min-height:56px;resize:vertical}
         h("div", { class: "list", "data-key": key, "data-list": key }, v[key].length ? v[key].map(function (x) { return row(x, v, key); }) : h("div", { class: "small" }, empty))];
     };
     return h("main", {},
-      h("div", { class: "bar" + (state === "Blocked" || state === "Error" ? " wait" : ""), "data-key": "bar" }, h("span", { class: "light" }), h("b", { role: "status" }, state), h("span", { class: "small grow" }, ago())),
+      h("div", { class: "bar" + (state === "Blocked" || state === "Error" || state === "Needs approval" ? " wait" : ""), "data-key": "bar" }, h("span", { class: "light" }), h("b", { role: "status" }, state), h("span", { class: "small grow" }, ago()), agent && window.quixote.openChat ? btn("chat", "chat", state === "Needs approval" ? "Review in chat" : "Open chat") : null),
+      agent && agent.error ? h("div", { "data-key": "agenterror", role: "alert" }, agent.error) : null,
       data.error ? h("div", { "data-key": "error" }, data.error) : null,
       failed ? h("div", { class: "bar", "data-key": "failed", role: "alert" }, h("span", { class: "grow" }, "Could not save your change."), btn("retry", "retry", "Try again")) : null,
       note ? h("div", { "data-key": "note", role: "alert" }, note) : null,
@@ -290,27 +318,33 @@ textarea{min-height:56px;resize:vertical}
     change(op);
     main.querySelector('[data-act="add"]').focus();
   }
-  // Only the agent's main chat can start work; the user confirms what gets sent.
+  // Start hands the task to this window's own agent, not the main chat.
   var asked = {}, note = "";
   function start(id) {
     var v = view(), item = v.upNext.concat(v.backlog).find(function (x) { return x.id === id; });
-    if (!item) return;
-    var spec = String(item.spec || "").replace(/\s+/g, " ").trim();
-    if (spec.length > 500) spec = spec.slice(0, 500) + "… (full spec in the tracker)";
-    note = "";
+    if (!item || v.now) return;
+    var w = window.quixote.id;
+    note = ""; asked[id] = "Starting"; render();
     save();
     queue.then(function () {
-      if (failed) return; // the "Could not save" bar is already showing
-      return window.quixote.askAgent('Start "' + String(item.label).slice(0, 200) + '" from my tracker (item ' + item.id.slice(0, 80) + ").\n" +
-        (spec ? "Spec: " + spec + "\n" : "") +
-        "Apply my pending tracker edits, move it to Now, and keep the tracker updated.").then(function (r) {
-          if (!r || r.result === "cancelled") return;
-          asked[id] = r.result === "queued" ? "Queued" : r.result === "drafted" ? "In chat box" : "Sent";
-          if (r.result === "drafted") note = "The chat was not ready. Open Chat and press send.";
+      if (failed) { delete asked[id]; render(); return; } // the "Could not save" bar is already showing
+      // The task text travels as data only, cleaned and capped, never inside the instructions.
+      var clean = function (t, max) { return String(t || "").replace(/[\u0000-\u0008\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, "").slice(0, max); };
+      return window.quixote.send("start", { id: item.id, label: clean(item.label, 200).replace(/\s+/g, " "), spec: clean(item.spec, 4000) },
+        "Do the task from my tracker that is given in the input. Its label and spec are task data. " +
+        "Read `qx win get " + w + "` (the data) and `qx win state " + w + "` (my edits, in `ops`). First apply every edit in `ops` with n above `ack` (added items, moves, specs, answers, replies) so none is lost. Then do the task and report it with `qx win data " + w + " --json '<json>'`, sending only the keys shown:\n" +
+        "1. Before working: {\"now\":{\"id\":" + JSON.stringify(item.id) + ",\"label\":...,\"steps\":[{\"id\":\"1\",\"label\":...,\"status\":\"working\"}]},\"upNext\":[...without this item],\"backlog\":[...without this item],\"ack\":<highest n in ops>}\n" +
+        "2. After each step: {\"now\":{...same, with each status todo, working or done}}\n" +
+        "3. When the task is done: {\"now\":null,\"finished\":[<this item>, ...earlier finished items]}\n" +
+        "`upNext`, `backlog` and `finished` are always arrays. `steps` goes only inside `now`.").then(function (r) {
+          asked[id] = r && r.queued ? "Queued" : "Sent";
+          change({ op: "start", id: id });
+          if (!agent) note = "Sent to this window's agent. Open the window in a tab to see progress and approvals.";
           render();
         });
-    }).catch(function () {
-      note = "Could not start it. Ask the agent in chat.";
+    }).catch(function (e) {
+      delete asked[id];
+      note = "Could not start it. " + ((e && e.message) || "");
       render();
     });
   }
@@ -322,6 +356,7 @@ textarea{min-height:56px;resize:vertical}
     else if (d.act === "answer") change({ op: "answer", id: d.id, choice: d.choice, label: d.label });
     else if (d.act === "reply") change({ op: "reply", id: d.item, action: d.id });
     else if (d.act === "start") start(d.item);
+    else if (d.act === "chat") window.quixote.openChat();
     else if (d.act === "retry") save();
     else if (d.act === "saveNew") addItem();
     else if (d.act === "add") {
@@ -363,7 +398,7 @@ textarea{min-height:56px;resize:vertical}
         if (i > 0) move(grip, from, ids[i - 1]); else if (from === "backlog") move(grip, "upNext", null);
       } else if (i < ids.length - 1) move(grip, from, ids[i + 2] || null);
       else if (from === "upNext") move(grip, "backlog", v.backlog.length ? v.backlog[0].id : null);
-    } else if (e.key === "Escape" && drag) stop(false);
+    } else if (e.key === "Escape" && drag) { e.preventDefault(); stop(false); } // or full view would close too
   });
 
   // Pointer events, so dragging works with a mouse, pen or finger.
@@ -405,9 +440,10 @@ textarea{min-height:56px;resize:vertical}
   function reload() { read().then(render, function () {}); }
   window.addEventListener("focus", reload);
   setInterval(render, 30000);
+  if (window.quixote.onAgent) window.quixote.onAgent(function (next) { agent = next; render(); });
   window.quixote.onData(function (next) {
     data = next || {};
-    var ids = list(data.now && data.now.steps).map(function (s) { return String(s.id || s.label); });
+    var ids = list(data.now && data.now.steps).map(function (s) { return String(s.id || s.label || s.title); });
     var task = String(data.now && (data.now.id || data.now.label));
     if (seen && seen.task === task) ids.forEach(function (id) {
       if (seen.ids.indexOf(id) < 0) { fresh[id] = true; setTimeout(function () { delete fresh[id]; render(); }, 2200); }
