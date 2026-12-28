@@ -21,7 +21,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     Blocked inside windows: `localStorage`, `sessionStorage`, `IndexedDB`, popups/top navigation, and any direct access to Quixote's local API or loopback (`127.0.0.1`, `localhost`, `[::1]`).
     Internet access: off by default (`connect-src 'none'`). If the app genuinely needs external HTTPS data (`fetch()`, `<img>`, `<audio>`), check `window.quixote.hasInternet` and call `await window.quixote.requestInternet("brief reason")`. The Quixote app UI prompts the user once per window; approving reloads the frame with HTTPS-only internet enabled (`connect-src https:`; external `<script>` tags remain blocked, and a new HTML version resets approval and asks again).
     Ready-made windows first (macOS/Linux): run `qx win templates "<what the user needs>"`, then `qx win template <name>` for its sample data, then `qx win template <name> --id <id> --title "<Title>" --json '{...}'`. To update a template window, run the same `qx win template` command with its id and the full new data (agent-tracker: use `qx win data` instead). Read a button choice with `qx win state <id>`. Write your own HTML only when nothing fits.
-    1. Create/update: `qx win html --id <id> --title "<Title>" --file <path.html>` (optional `--height <px>`, `--bump`). Close: `qx win close <id>`.
+    1. Create/update: `qx win html --id <id> --title "<Title>" --file <path.html>` (optional `--height <px>`, `--bump`, repeatable `--lib <name>`). Local library shelf: run `qx win shelf "<keywords>"` to find offline libraries (`preact-htm`, `chartjs`, `lucide-icons`, `quixote-ui`) instead of inlining large libraries. Close: `qx win close <id>`.
     2. Durable state (0 LLM calls): load on mount with `const { state, revision } = await window.quixote.getState()` and save local edits (sliders, drags, checkboxes, drawing, forms) with `await window.quixote.commitState({ state: nextState, expectedRevision: revision })` (or `commitState(nextState, revision)`). Show non-blocking inline save status (`Saving…` / `Saved` / error), keep local edits intact on failure, and on `err.code === "STALE_REVISION"` re-read `getState()` to merge before retrying `commitState`.
     3. Agent-steerable tools: call `await window.quixote.registerTools([{ name, description, inputSchema, mutatesState }])` and handle calls in `window.quixote.onToolCall(async ({ tool, args, expectedRevision }) => ({ result, nextState, expectedRevision }))`. Inspect/call via `qx win state <id>`, `qx win tools <id>`, `qx win call <id> <tool> '<json>'`, `qx win data <id> --json '{}'`.
     4. Open-ended AI controls: embed natural-language inputs directly inside native controls (e.g. a dropdown or pill) and call `await window.quixote.send(action, input, summary)` only when the user explicitly requests AI help — each window has its own persistent subagent, so avoid gimmicky third-person "Ask AI" buttons.
@@ -31,6 +31,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
   private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
   private static readonly Lazy<WindowTemplates> Templates =
     new(() => new WindowTemplates(Path.Combine(AppContext.BaseDirectory, "templates")));
+  private static readonly Lazy<WindowShelf> Shelf = new(WindowShelf.LoadDefault);
 
   private readonly HttpListener _listener;
   private readonly AgentThreadService _thread;
@@ -394,6 +395,12 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         return;
       }
 
+      if (path == "/api/shelf" || path.StartsWith("/api/shelf/", StringComparison.Ordinal))
+      {
+        await HandleShelfRouteAsync(req, res, path).ConfigureAwait(false);
+        return;
+      }
+
       if (req.HttpMethod == "GET" && _wwwRoot is not null)
       {
         await ServeStaticAsync(res, path).ConfigureAwait(false);
@@ -401,6 +408,10 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       }
 
       await WriteJsonAsync(res, 404, new { error = "Not found." }).ConfigureAwait(false);
+    }
+    catch (ShelfItemException error)
+    {
+      await WriteJsonAsync(res, 400, error.ToErrorPayload()).ConfigureAwait(false);
     }
     catch (PayloadTooLargeException error)
     {
@@ -499,6 +510,38 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     _ => "application/octet-stream"
   };
 
+  private async Task HandleShelfRouteAsync(HttpListenerRequest req, HttpListenerResponse res, string path)
+  {
+    if (!IsAuthorized(req))
+    {
+      await WriteJsonAsync(res, 401, new { error = "Unauthorized." }).ConfigureAwait(false);
+      return;
+    }
+
+    var name = Uri.UnescapeDataString(path["/api/shelf".Length..].Trim('/'));
+    if (name.Length == 0 && req.HttpMethod == "GET")
+    {
+      var query = req.Url!.Query.TrimStart('?').Split('&').FirstOrDefault(p => p.StartsWith("q=", StringComparison.Ordinal));
+      var words = query is null ? null : Uri.UnescapeDataString(query[2..].Replace('+', ' '));
+      await WriteJsonAsync(res, 200, new { items = Shelf.Value.Search(words) }).ConfigureAwait(false);
+      return;
+    }
+
+    if (req.HttpMethod == "GET")
+    {
+      var item = Shelf.Value.Get(name);
+      if (item is null)
+      {
+        await WriteJsonAsync(res, 404, new { error = $"Shelf item '{name}' not found." }).ConfigureAwait(false);
+        return;
+      }
+      await WriteJsonAsync(res, 200, item).ConfigureAwait(false);
+      return;
+    }
+
+    await WriteJsonAsync(res, 404, new { error = "Not found." }).ConfigureAwait(false);
+  }
+
   private async Task HandleTemplateRouteAsync(HttpListenerRequest req, HttpListenerResponse res, string path)
   {
     if (!IsAuthorized(req))
@@ -575,7 +618,8 @@ public sealed class QuixoteHostSession : IAsyncDisposable
           return;
         }
 
-        var html = HtmlWindowFrameRenderer.Render(window, req.QueryString["theme"]);
+        var shelfHead = Shelf.Value.RenderHeadHtml(window.Libs);
+        var html = HtmlWindowFrameRenderer.Render(window, req.QueryString["theme"], shelfHead);
         await WriteHtmlAsync(res, 200, html, HtmlWindowFrameRenderer.GetContentSecurityPolicy(window)).ConfigureAwait(false);
         return;
       }
@@ -672,12 +716,43 @@ public sealed class QuixoteHostSession : IAsyncDisposable
             height = parsedHeight;
           }
 
-          var htmlWindow = _thread.UpsertHtmlWindow(html, id, title, placement, height, status, bump);
+          var libsRaw = GetWindowMeta(req, "libs", "X-Quixote-Libs");
+          IReadOnlyList<string>? resolvedLibs = null;
+          if (!string.IsNullOrWhiteSpace(libsRaw))
+          {
+            var requestedLibs = libsRaw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            resolvedLibs = Shelf.Value.Resolve(requestedLibs);
+          }
+
+          var htmlWindow = _thread.UpsertHtmlWindow(html, id, title, placement, height, status, bump, libs: resolvedLibs);
           await WriteJsonAsync(res, 200, htmlWindow).ConfigureAwait(false);
           return;
         }
 
         var body = await ReadJsonObjectAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
+        if (body.TryGetPropertyValue("libs", out var libsNode) && libsNode is not null)
+        {
+          if (libsNode is not JsonArray libsArray)
+          {
+            throw new ArgumentException("Field 'libs' must be an array of strings.");
+          }
+          var requestedLibs = new List<string>(libsArray.Count);
+          foreach (var item in libsArray)
+          {
+            if (item is not JsonValue val || !val.TryGetValue<string>(out var s))
+            {
+              throw new ArgumentException("Field 'libs' must contain only strings.");
+            }
+            requestedLibs.Add(s);
+          }
+          var resolved = Shelf.Value.Resolve(requestedLibs);
+          var normalized = new JsonArray();
+          foreach (var r in resolved)
+          {
+            normalized.Add(r);
+          }
+          body["libs"] = normalized;
+        }
         var window = _thread.CreateOrUpsertWindow(body, bump);
         await WriteJsonAsync(res, 200, window).ConfigureAwait(false);
         return;

@@ -1,0 +1,32 @@
+{
+  "packages": [
+    {
+      "name": "chartjs",
+      "version": "4.4.7",
+      "kind": "lib",
+      "license": "MIT",
+      "description": "Offline HTML5 canvas charts (bar, line, pie, doughnut, radar, scatter)."
+    },
+    {
+      "name": "lucide-icons",
+      "version": "0.468.0",
+      "kind": "icons",
+      "license": "ISC",
+      "description": "Crisp SVG icon set rendered offline via data-lucide attributes."
+    },
+    {
+      "name": "preact-htm",
+      "version": "10.25.4+htm-3.1.1",
+      "kind": "lib",
+      "license": "MIT",
+      "description": "Tiny React-compatible UI library (Preact + Hooks + htm tagged templates, no build step)."
+    },
+    {
+      "name": "quixote-ui",
+      "version": "1.0.0",
+      "kind": "style",
+      "license": "MIT",
+      "description": "Lightweight Japandi utility CSS (.qx-card, .qx-btn, .qx-input, .qx-table, .qx-badge) matched to Quixote Light/Dark tokens."
+    }
+  ]
+}

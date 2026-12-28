@@ -1,0 +1,15 @@
+{
+  "name": "preact-htm",
+  "version": "10.25.4+htm-3.1.1",
+  "kind": "lib",
+  "description": "Tiny React-compatible UI library (Preact + Hooks + htm tagged templates, no build step).",
+  "keywords": ["react", "preact", "htm", "ui", "components", "hooks", "state", "jsx"],
+  "global": "window.preact, window.preactHooks, window.htm",
+  "usage": "const { h, render } = window.preact; const { useState, useEffect } = window.preactHooks; const html = window.htm.bind(h); render(html`<button onClick=${...}>Hi</button>`, document.body);",
+  "license": "MIT",
+  "files": [
+    { "path": "preact.umd.js", "type": "js" },
+    { "path": "hooks.umd.js", "type": "js" },
+    { "path": "htm.umd.js", "type": "js" }
+  ]
+}

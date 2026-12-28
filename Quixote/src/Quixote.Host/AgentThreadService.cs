@@ -377,9 +377,10 @@ public sealed class AgentThreadService : IAsyncDisposable
     bool bump = false,
     JsonObject? data = null,
     string? template = null,
-    bool keepState = false)
+    bool keepState = false,
+    IReadOnlyList<string>? libs = null)
   {
-    var result = _windows.UpsertHtml(html, id, title, placement, height, status, data, template, keepState);
+    var result = _windows.UpsertHtml(html, id, title, placement, height, status, data, template, keepState, libs);
     return PublishUpsertedWindow(result, bump);
   }
 
