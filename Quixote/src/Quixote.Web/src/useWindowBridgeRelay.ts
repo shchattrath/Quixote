@@ -21,6 +21,7 @@ export function useWindowBridgeRelay({ iframeRef, windowId, frameToken }: Bridge
   useEffect(() => {
     if (!windowId || !frameToken) return;
 
+    let lastErrorSent = 0;
     const handleMessage = async (event: MessageEvent) => {
       const iframeWin = iframeRef.current?.contentWindow;
       if (!iframeWin || event.source !== iframeWin) return;
@@ -66,6 +67,13 @@ export function useWindowBridgeRelay({ iframeRef, windowId, frameToken }: Bridge
       };
 
       try {
+        // So the agent can see a crash. At most one a second: a timer can throw forever.
+        if (msg.type === "qx:error" && typeof msg.message === "string" && Date.now() - lastErrorSent >= 1000) {
+          lastErrorSent = Date.now();
+          await fetch(`/api/windows/${encId}/error`, { method: "POST", headers, body: JSON.stringify({ message: msg.message.slice(0, 500) }) });
+          return;
+        }
+
         if (msg.type === "qx:rpc") {
           const rid = typeof msg.rid === "string" ? msg.rid : undefined;
           const payload = (msg.payload && typeof msg.payload === "object" ? msg.payload : {}) as Record<string, unknown>;
