@@ -83,7 +83,7 @@ public static partial class HtmlWindowFrameRenderer
     var idJson = JsonSerializer.Serialize(window.Id);
     var themeJson = JsonSerializer.Serialize(theme);
 
-    var headInject = $"{ThemeStyles}\n{BuildBridgeScript(idJson, themeJson, initialDataJson, window.InternetApproved)}";
+    var headInject = $"{ThemeStyles}\n{WindowFonts.Style}\n{BuildBridgeScript(idJson, themeJson, initialDataJson, window.InternetApproved)}";
 
     // If the agent authored a full HTML document, inject tokens + bridge into <head>
     // and stamp data-theme on <html> so we never produce nested <html> documents.
