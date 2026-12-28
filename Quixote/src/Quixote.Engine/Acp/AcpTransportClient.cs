@@ -19,7 +19,7 @@ public sealed record AcpNewSessionResult(
 
 public sealed class AcpTransportClient(TextReader reader, TextWriter writer) : IAsyncDisposable
 {
-  private const int MaxDetailChars = 1000;
+  private const int MaxDetailChars = 20_000; // long enough to show a whole file change before allowing it
   private static readonly TimeSpan ShutdownWait = TimeSpan.FromMilliseconds(250);
 
   private readonly SemaphoreSlim _writeGate = new(1, 1);

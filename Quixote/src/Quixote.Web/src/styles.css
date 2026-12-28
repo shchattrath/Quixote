@@ -706,6 +706,11 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
   overflow-wrap: anywhere;
 }
 
+.perm-note {
+  margin: 0;
+  font-weight: 600;
+}
+
 .perm-head b:focus-visible,
 .perm-detail:focus-visible {
   outline: 2px solid var(--sage);
