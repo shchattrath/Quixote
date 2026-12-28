@@ -424,30 +424,6 @@ export default function App() {
     sendPrompt(text, () => setDraft((current) => (current ? `${text}\n${current}` : text)));
   };
 
-  // A window asked, and the user agreed. Same path as typing it in the chat.
-  const askAgentRef = useRef<(text: string) => string>(() => "drafted");
-  askAgentRef.current = (text) => {
-    const keep = () => setDraft((current) => (current ? `${current}\n${text}` : text));
-    if (canCompose && willQueue) {
-      queue.add(text);
-      return "queued";
-    }
-    if (canSend && !busy) {
-      sendPrompt(text, keep);
-      return "sent";
-    }
-    keep();
-    return "drafted";
-  };
-  useEffect(() => {
-    const onAsk = (event: Event) => {
-      const { detail } = event as CustomEvent<{ text: string; result: string }>;
-      detail.result = askAgentRef.current(detail.text);
-    };
-    window.addEventListener("quixote:ask-agent", onAsk);
-    return () => window.removeEventListener("quixote:ask-agent", onAsk);
-  }, []);
-
   const handleCancel = () =>
     void runAction(async () => {
       queue.pause("turn cancelled");
@@ -798,7 +774,7 @@ export default function App() {
           onSelectWindow={handleSelectWorkspaceWindow}
           onCloseWindow={handleCloseWorkspaceWindow}
           chat={chatPane}
-          renderWindow={(win) => <SubwindowRunner window={win} theme={theme} onClose={handleCloseWorkspaceWindow} />}
+          renderWindow={(win) => <SubwindowRunner window={win} live={session.windows?.[win.id]} theme={theme} onClose={handleCloseWorkspaceWindow} />}
         />
       </div>
 

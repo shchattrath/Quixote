@@ -78,3 +78,22 @@ test("a window shown inside the chat gets the same agent status and chat panel",
   await expect(page.getByTestId("window-agent-panel")).toContainText("Match the themes");
   await page.screenshot({ path: "test-results/agent-inline-card.png", animations: "disabled" });
 });
+
+test("a window open in a tab follows the agent's changes", async ({ page }) => {
+  const host = await mockHost(page, "Ready");
+  const body = () => `<!doctype html><head>${bridge}</head><body><p id="line"></p><input id="typed">
+<script>window.quixote.onData(d => line.textContent = d.line || "empty");</script></body>`;
+  await page.route("**/api/windows/w2/frame**", (route) => route.fulfill({ contentType: "text/html", body: body() }));
+  await host.emit("window.open", { id: "w2", title: "Tracker", kind: "app", content: "old", frameUrl: "/api/windows/w2/frame?token=t" });
+  const frame = page.getByTestId("subwindow-iframe-w2").contentFrame();
+  await expect(frame.locator("#line")).toHaveText("empty");
+  await frame.locator("#typed").fill("still here");
+
+  // The event the real host sends when an agent runs `qx win data`.
+  const patched = (version: number, line: string) => ({ id: "w2", type: "html", title: "Tracker", status: "ready", version, updatedAt: "2026-12-27T10:00:00Z", payload: { html: "old", data: { line } } });
+  await host.emit("window_patched", patched(2, "step one"));
+  await expect(frame.locator("#line")).toHaveText("step one");
+  await host.emit("window_patched", patched(3, "step two"));
+  await expect(frame.locator("#line")).toHaveText("step two");
+  await expect(frame.locator("#typed")).toHaveValue("still here"); // no reload
+});

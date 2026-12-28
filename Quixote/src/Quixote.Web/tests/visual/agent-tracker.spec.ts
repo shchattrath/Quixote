@@ -304,19 +304,24 @@ test("Enter in the spec adds the item and closes the form, Shift+Enter is a new 
   expect((await ops(page))[0]).toMatchObject({ op: "add", label: "Write docs", spec: "one\ntwo" });
 });
 
-test("Start asks the agent to begin a queued task", async ({ page }) => {
+test("Start hands a queued task to the window's own agent", async ({ page }) => {
   await open(page);
   await expect(page.getByRole("button", { name: /^Start / })).toHaveCount(0); // older hosts
   await page.evaluate(() => {
-    (window as any).asked = [];
-    (window as any).quixote.askAgent = async (text: string) => ((window as any).asked.push(text), { sent: true, result: "sent" });
+    const q = (window as any).quixote;
+    q.id = "tr1";
+    q.send = async (...args: unknown[]) => (((window as any).sent ??= []).push(args), { ok: true, queued: false });
   });
-  const data = example();
+  const data = { ...example(), now: null };
   await push(page, data);
-  await page.getByRole("button", { name: `Start ${data.upNext[0].label}` }).click();
-  await expect.poll(() => page.evaluate(() => (window as any).asked.length)).toBe(1);
-  expect(await page.evaluate(() => (window as any).asked[0])).toContain(data.upNext[0].label);
-  await expect(page.getByRole("button", { name: `Sent ${data.upNext[0].label}` })).toBeDisabled();
-  await page.setViewportSize({ width: 280, height: 700 });
+  const label = data.upNext[0].label;
+  await page.getByRole("button", { name: `Start ${label}` }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).sent?.length)).toBe(1);
+  const [action, input, instructions] = await page.evaluate(() => (window as any).sent[0]);
+  expect(action).toBe("start");
+  expect(input).toMatchObject({ label });
+  expect(instructions).toContain("qx win data tr1 --json");
+  // It moves to Now at once, before the agent has written anything.
+  await expect(page.locator(".now")).toContainText(label);
   expect(await overflow(page)).toEqual({ wide: 0, clipped: [] });
 });
