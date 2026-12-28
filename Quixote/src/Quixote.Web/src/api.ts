@@ -12,6 +12,7 @@ import type {
   StateEvent,
   ToolUpdateEvent,
   TurnCompletedEvent,
+  WindowAgentView,
   WindowClosedEvent,
   WindowCreatedEvent,
 } from "./types";
@@ -125,12 +126,22 @@ export const api = {
     if (handlers.onWindowUpdate) {
       listen<import("./workspaceState").WorkspaceWindowPayload>("window.update", handlers.onWindowUpdate);
     }
+    listen<{ windowId: string }>("window_agent", (data) => {
+      window.dispatchEvent(new CustomEvent("quixote:window_agent", { detail: data }));
+    });
     listen<Record<string, unknown>>("window_tool_call", (data) => {
       window.dispatchEvent(new CustomEvent("quixote:window_tool_call", { detail: data }));
     });
 
     return () => source.close();
   },
+
+  windowAgent: (windowId: string) => call<WindowAgentView>("GET", `/api/windows/${enc(windowId)}/agent`),
+  messageWindowAgent: (windowId: string, text: string) =>
+    call<{ ok: boolean }>("POST", `/api/windows/${enc(windowId)}/agent/message`, { text }),
+  stopWindowAgent: (windowId: string) => call<{ ok: boolean }>("POST", `/api/windows/${enc(windowId)}/agent/stop`, {}),
+  answerWindowAgent: (windowId: string, requestId: string, optionId: string) =>
+    call<{ ok: boolean }>("POST", `/api/windows/${enc(windowId)}/agent/permissions/${enc(requestId)}`, { optionId }),
 
   setWindowInternetApproved(windowId: string, approved: boolean) {
     return call<{ ok: boolean; internetApproved: boolean }>(

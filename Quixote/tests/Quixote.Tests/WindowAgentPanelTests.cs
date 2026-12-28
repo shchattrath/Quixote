@@ -1,0 +1,126 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using Quixote.Engine;
+using Quixote.Host;
+using Xunit;
+
+namespace Quixote.Tests;
+
+public sealed class WindowAgentPanelTests
+{
+  // Every turn thinks, asks for permission, then stays running until it is cancelled.
+  private sealed class HeldRuntime : IProviderRuntime
+  {
+    public readonly List<string> Prompts = [];
+    public string? Answered;
+    private readonly TaskCompletionSource _cancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public RuntimeConnectionState State { get; private set; } = RuntimeConnectionState.Offline;
+    public string? ProviderId => "claude";
+    public string? Cwd => ".";
+    public string? SessionId => "held";
+    public IReadOnlyList<ModelOption> AvailableModels => [];
+    public string? CurrentModelId => null;
+
+#pragma warning disable CS0067
+    public event Action<RuntimeConnectionState, string?>? OnStateChanged;
+    public event Action<string>? OnTextChunk;
+    public event Action<string>? OnThoughtChunk;
+    public event Action<string?>? OnPlanUpdated;
+    public event Action<ToolUpdate>? OnToolUpdate;
+    public event Action<PermissionRequest>? OnPermissionRequested;
+    public event Action<TurnResult>? OnTurnCompleted;
+#pragma warning restore CS0067
+
+    public Task<string> StartAsync(string cwd, IReadOnlyList<McpServerConfig>? mcpServers, RuntimeStartOptions options, CancellationToken ct = default)
+    {
+      State = RuntimeConnectionState.Ready;
+      return Task.FromResult("held");
+    }
+
+    public async Task<TurnResult> SendPromptAsync(IReadOnlyList<PromptBlock> blocks, CancellationToken ct = default)
+    {
+      lock (Prompts) Prompts.Add(string.Join("\n", blocks.Select(b => b.Text ?? "")));
+      OnThoughtChunk?.Invoke("checking the files");
+      OnPermissionRequested?.Invoke(new PermissionRequest("p1", null, "Run a command", "rm build", [new PermissionOption("allow", "Allow", "allow_once")]));
+      await _cancelled.Task.WaitAsync(ct);
+      return new TurnResult("cancelled");
+    }
+
+    public Task CancelTurnAsync(CancellationToken ct = default)
+    {
+      _cancelled.TrySetResult();
+      return Task.CompletedTask;
+    }
+    public Task RespondPermissionAsync(string requestId, string? optionId, CancellationToken ct = default)
+    {
+      Answered = optionId;
+      return Task.CompletedTask;
+    }
+    public Task SetConfigOptionAsync(string key, string value, CancellationToken ct = default) => Task.CompletedTask;
+    public Task SetModelAsync(string modelId, CancellationToken ct = default) => Task.CompletedTask;
+    public Task StopAsync(CancellationToken ct = default) => Task.CompletedTask;
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+  }
+
+  private static async Task<JsonElement> UntilAsync(HttpClient client, Func<JsonElement, bool> done)
+  {
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+    while (true)
+    {
+      using var doc = JsonDocument.Parse(await client.GetStringAsync("/api/windows/w_agent/agent", timeout.Token));
+      if (done(doc.RootElement)) return doc.RootElement.Clone();
+      await Task.Delay(20, timeout.Token);
+    }
+  }
+
+  [Fact]
+  public async Task OnlyTheUserCanSteerAWindowAgent_AndStopDropsQueuedMessages()
+  {
+    var runtimes = new List<HeldRuntime>();
+    await using var host = await QuixoteHostSession.StartAsync(new QuixoteHostOptions
+    {
+      RequireWebUi = false,
+      RuntimeFactory = () =>
+      {
+        var runtime = new HeldRuntime();
+        runtimes.Add(runtime);
+        return runtime;
+      }
+    });
+    using var client = new HttpClient { BaseAddress = new Uri(host.WebUiUrl) };
+
+    using var create = new HttpRequestMessage(HttpMethod.Post, "/api/windows") { Content = new StringContent("<p>x</p>", Encoding.UTF8, "text/html") };
+    create.Headers.Authorization = new AuthenticationHeaderValue("Bearer", host.SessionToken);
+    create.Headers.Add("X-Quixote-Id", "w_agent");
+    (await client.SendAsync(create)).EnsureSuccessStatusCode();
+
+    Task<HttpResponseMessage> Post(string path, string body, bool asUser)
+    {
+      var request = new HttpRequestMessage(HttpMethod.Post, $"/api/windows/w_agent/agent/{path}") { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+      request.Headers.Add("Origin", host.WebUiUrl.TrimEnd('/'));
+      if (asUser) request.Headers.Add("X-Quixote-Ui-Token", host.UiApprovalToken);
+      else request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", host.SessionToken);
+      return client.SendAsync(request);
+    }
+
+    foreach (var path in new[] { "message", "stop", "permissions/p1" })
+      Assert.Equal(HttpStatusCode.Forbidden, (await Post(path, """{"text":"hi","optionId":"allow"}""", asUser: false)).StatusCode);
+
+    Assert.True((await Post("message", """{"text":"first"}""", asUser: true)).IsSuccessStatusCode);
+    var waiting = await UntilAsync(client, v => v.GetProperty("pendingPermissions").GetArrayLength() == 1);
+    Assert.True(waiting.GetProperty("working").GetBoolean());
+    Assert.Contains("checking the files", waiting.GetProperty("messages").ToString());
+
+    var agent = runtimes[^1];
+    Assert.True((await Post("permissions/p1", """{"optionId":"allow"}""", asUser: true)).IsSuccessStatusCode);
+    Assert.Equal("allow", agent.Answered);
+
+    Assert.True((await Post("message", """{"text":"second"}""", asUser: true)).IsSuccessStatusCode);
+    await UntilAsync(client, v => v.GetProperty("queued").GetInt32() == 1);
+    Assert.True((await Post("stop", "{}", asUser: true)).IsSuccessStatusCode);
+    await UntilAsync(client, v => !v.GetProperty("working").GetBoolean() && v.GetProperty("queued").GetInt32() == 0);
+    Assert.Single(agent.Prompts);
+  }
+}

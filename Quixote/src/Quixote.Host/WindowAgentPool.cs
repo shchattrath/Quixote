@@ -3,6 +3,18 @@ using Quixote.Engine;
 
 namespace Quixote.Host;
 
+/// <summary>What the app shows about one window's agent.</summary>
+public sealed record WindowAgentView(
+  bool HasAgent,
+  bool Working,
+  int Queued,
+  string? Error,
+  IReadOnlyList<ThreadMessage> Messages,
+  IReadOnlyList<PermissionRequest> PendingPermissions)
+{
+  public static readonly WindowAgentView None = new(false, false, 0, null, [], []);
+}
+
 /// <summary>
 /// Manages lazy-spawned per-window ACP subagents so interactive window actions
 /// run in parallel without blocking the main chat thread.
@@ -14,6 +26,11 @@ internal sealed class WindowAgentPool : IAsyncDisposable
     public required AgentThreadService Thread { get; init; }
     public SemaphoreSlim Gate { get; } = new(1, 1);
     public DateTimeOffset LastUsedAt { get; set; } = DateTimeOffset.UtcNow;
+    /// <summary>Turns running or waiting for the gate.</summary>
+    public int Pending;
+    public string? Error { get; set; }
+    /// <summary>Replaced on Stop, so queued turns are dropped and later ones run.</summary>
+    public CancellationTokenSource Stop { get; set; } = new();
   }
 
   private readonly Func<IProviderRuntime> _runtimeFactory;
@@ -21,9 +38,11 @@ internal sealed class WindowAgentPool : IAsyncDisposable
   private readonly ConcurrentDictionary<string, WindowAgentEntry> _entries = new(StringComparer.Ordinal);
   private readonly object _poolGate = new();
   private bool _disposed;
+  private readonly Action<string>? _onChanged;
 
-  public WindowAgentPool(Func<IProviderRuntime> runtimeFactory, int maxConcurrentAgents = 4)
+  public WindowAgentPool(Func<IProviderRuntime> runtimeFactory, int maxConcurrentAgents = 4, Action<string>? onChanged = null)
   {
+    _onChanged = onChanged;
     _runtimeFactory = runtimeFactory ?? throw new ArgumentNullException(nameof(runtimeFactory));
     _maxConcurrentAgents = Math.Max(1, maxConcurrentAgents);
   }
@@ -44,22 +63,94 @@ internal sealed class WindowAgentPool : IAsyncDisposable
       _ = DisposeEntrySafeAsync(evicted);
     }
 
-    await entry.Gate.WaitAsync(ct).ConfigureAwait(false);
+    var stop = entry.Stop.Token;
+    using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, stop);
+    Interlocked.Increment(ref entry.Pending);
+    _onChanged?.Invoke(windowId);
     try
     {
-      entry.LastUsedAt = DateTimeOffset.UtcNow;
-      var state = entry.Thread.GetSnapshot().State;
-      if (state is RuntimeConnectionState.Offline or RuntimeConnectionState.Error)
+      await entry.Gate.WaitAsync(linked.Token).ConfigureAwait(false);
+      try
       {
-        await entry.Thread.StartAsync(cwd, mcpServers: null, startOptions, ct: ct).ConfigureAwait(false);
-      }
+        entry.LastUsedAt = DateTimeOffset.UtcNow;
+        entry.Error = null;
+        var state = entry.Thread.GetSnapshot().State;
+        if (state is RuntimeConnectionState.Offline or RuntimeConnectionState.Error)
+        {
+          await entry.Thread.StartAsync(cwd, mcpServers: null, startOptions, ct: linked.Token).ConfigureAwait(false);
+        }
 
-      return await entry.Thread.SendPromptAsync([new PromptBlock("text", promptText)], ct).ConfigureAwait(false);
+        linked.Token.ThrowIfCancellationRequested();
+        var result = await entry.Thread.SendPromptAsync([new PromptBlock("text", promptText)], ct).ConfigureAwait(false);
+        entry.Error = stop.IsCancellationRequested ? null : result.Error;
+        return result;
+      }
+      catch (Exception error) when (error is not OperationCanceledException)
+      {
+        entry.Error = error.Message;
+        throw;
+      }
+      finally
+      {
+        entry.LastUsedAt = DateTimeOffset.UtcNow;
+        entry.Gate.Release();
+      }
     }
     finally
     {
-      entry.LastUsedAt = DateTimeOffset.UtcNow;
-      entry.Gate.Release();
+      Interlocked.Decrement(ref entry.Pending);
+      _onChanged?.Invoke(windowId);
+    }
+  }
+
+  public WindowAgentView View(string windowId)
+  {
+    if (!_entries.TryGetValue(windowId, out var entry))
+    {
+      return WindowAgentView.None;
+    }
+
+    var snapshot = entry.Thread.GetSnapshot();
+    var pending = Volatile.Read(ref entry.Pending);
+    return new WindowAgentView(
+      true,
+      pending > 0,
+      Math.Max(0, pending - 1),
+      entry.Error,
+      [.. snapshot.Messages.TakeLast(100)],
+      snapshot.PendingPermissions);
+  }
+
+  public async Task StopTurnsAsync(string windowId, CancellationToken ct = default)
+  {
+    if (!_entries.TryGetValue(windowId, out var entry))
+    {
+      return;
+    }
+
+    var stop = entry.Stop;
+    entry.Stop = new CancellationTokenSource();
+    stop.Cancel();
+    await entry.Thread.CancelTurnAsync(ct).ConfigureAwait(false);
+  }
+
+  public Task RespondPermissionAsync(string windowId, string requestId, string? optionId, CancellationToken ct = default) =>
+    _entries.TryGetValue(windowId, out var entry)
+      ? entry.Thread.RespondPermissionAsync(requestId, optionId, ct)
+      : throw new KeyNotFoundException($"Window '{windowId}' has no agent.");
+
+  // Says "something changed" at most every 150 ms, so a chatty agent cannot crowd the app's event stream.
+  private async Task WatchAsync(string windowId, AgentThreadService thread)
+  {
+    var (_, reader) = thread.Subscribe();
+    while (await reader.WaitToReadAsync().ConfigureAwait(false))
+    {
+      while (reader.TryRead(out _))
+      {
+      }
+
+      _onChanged?.Invoke(windowId);
+      await Task.Delay(150).ConfigureAwait(false);
     }
   }
 
@@ -129,6 +220,11 @@ internal sealed class WindowAgentPool : IAsyncDisposable
         LastUsedAt = DateTimeOffset.UtcNow
       };
       _entries[windowId] = created;
+      if (_onChanged is not null)
+      {
+        _ = WatchAsync(windowId, created.Thread);
+      }
+
       return (created, evicted);
     }
   }

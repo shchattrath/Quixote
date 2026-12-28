@@ -20,6 +20,10 @@ export interface SandboxedHtmlFrameProps {
   reloadKey?: number;
   onRequestInternet?: (reason: string) => void;
   internetDecision?: { seq: number; approved: boolean } | null;
+  /** Sent to the window once it has asked for it with quixote.onAgent. */
+  agentActivity?: object | null;
+  onAgentSubscribe?: () => void;
+  onOpenChat?: () => void;
 }
 
 function withThemeBase(html: string, theme: "light" | "dark"): string {
@@ -45,6 +49,9 @@ export function SandboxedHtmlFrame({
   reloadKey = 0,
   onRequestInternet,
   internetDecision,
+  agentActivity,
+  onAgentSubscribe,
+  onOpenChat,
 }: SandboxedHtmlFrameProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const resolvedToken = frameToken ?? extractFrameToken(src);
@@ -63,6 +70,21 @@ export function SandboxedHtmlFrame({
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [onRequestInternet]);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return;
+      const type = (event.data as { type?: unknown } | null)?.type;
+      if (type === "qx:agent_subscribe") onAgentSubscribe?.();
+      if (type === "qx:open_chat") onOpenChat?.();
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [onAgentSubscribe, onOpenChat]);
+
+  useEffect(() => {
+    if (agentActivity) iframeRef.current?.contentWindow?.postMessage({ type: "qx:agent", agent: agentActivity }, "*");
+  }, [agentActivity]);
 
   useEffect(() => {
     if (!internetDecision) return;

@@ -1,7 +1,8 @@
 import { Check, Copy, Globe, RotateCw, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useMemo } from "react";
 import { api } from "./api";
 import { SandboxedHtmlFrame } from "./SandboxedHtmlFrame";
+import { agentActivity, useWindowAgent, WindowAgentButton, WindowAgentPanel } from "./WindowAgentPanel";
 import type { WorkspaceWindow } from "./workspaceState";
 
 interface SubwindowRunnerProps {
@@ -19,6 +20,22 @@ export function SubwindowRunner({ window: win, theme = "light", onClose }: Subwi
   const [internetDecision, setInternetDecision] = useState<{ seq: number; approved: boolean } | null>(null);
   const deniedContentRef = useRef<string | null>(null);
   const prevContentRef = useRef<string>(win.content);
+  const agent = useWindowAgent(win.id);
+  const [agentOpen, setAgentOpen] = useState(false);
+  const frameSrc = win.frameUrl ? `${win.frameUrl}${win.frameUrl.includes("?") ? "&" : "?"}v=${reloadKey}&theme=${theme}` : undefined;
+  // The page that asked to draw the agent itself; a reloaded or replaced page has to ask again.
+  const [inlineFrame, setInlineFrame] = useState<string | null>(null);
+  const inline = frameSrc !== undefined && inlineFrame === frameSrc;
+  const activity = useMemo(
+    () =>
+      !inline ? null : agent ? agentActivity(agent) : { status: "idle", thought: "", thoughts: [], reply: "", actions: [], queued: 0, error: null },
+    [inline, agent],
+  );
+  const onAgentSubscribe = useCallback(() => setInlineFrame(frameSrc ?? null), [frameSrc]);
+  const openChat = useCallback(() => setAgentOpen(true), []);
+  // A window that shows its own agent hides the button, except when the user has to act.
+  const showAgentButton =
+    agent?.hasAgent && (!inline || agentOpen || agent.pendingPermissions.length > 0 || (!agent.working && !!agent.error));
 
   useEffect(() => {
     if (prevContentRef.current !== win.content) {
@@ -95,6 +112,7 @@ export function SubwindowRunner({ window: win, theme = "light", onClose }: Subwi
           </span>
         </div>
         <div className="subwindow-toolbar-actions">
+          {showAgentButton && agent && <WindowAgentButton agent={agent} open={agentOpen} onToggle={() => setAgentOpen((o) => !o)} />}
           {win.frameUrl && (
             <button
               type="button"
@@ -184,18 +202,27 @@ export function SubwindowRunner({ window: win, theme = "light", onClose }: Subwi
         </div>
       )}
 
-      <SandboxedHtmlFrame
-        title={win.title}
-        html={win.content}
-        src={win.frameUrl ? `${win.frameUrl}${win.frameUrl.includes("?") ? "&" : "?"}v=${reloadKey}&theme=${theme}` : undefined}
-        windowId={win.id}
-        theme={theme}
-        className="subwindow-iframe"
-        testId={`subwindow-iframe-${win.id}`}
-        reloadKey={reloadKey}
-        onRequestInternet={handleRequestInternet}
-        internetDecision={internetDecision}
-      />
+      {/* The frame keeps its place in the tree, so opening the panel does not reload the window. */}
+      <div className="subwindow-body">
+        <div className="subwindow-stage">
+          <SandboxedHtmlFrame
+            title={win.title}
+            html={win.content}
+            src={frameSrc}
+            agentActivity={activity}
+            onAgentSubscribe={onAgentSubscribe}
+            onOpenChat={openChat}
+            windowId={win.id}
+            theme={theme}
+            className="subwindow-iframe"
+            testId={`subwindow-iframe-${win.id}`}
+            reloadKey={reloadKey}
+            onRequestInternet={handleRequestInternet}
+            internetDecision={internetDecision}
+          />
+        </div>
+        {agentOpen && agent?.hasAgent && <WindowAgentPanel windowId={win.id} title={win.title} agent={agent} onHide={() => setAgentOpen(false)} />}
+      </div>
     </section>
   );
 }
