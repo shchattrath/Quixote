@@ -37,16 +37,15 @@ window.qxt = (function () {
     var next = { choice: id, label: label, for: key };
     try {
       var result;
-      try { result = await window.quixote.commitState(next, revision); }
-      catch (e) {
-        if (e.code !== "STALE_REVISION") throw e;
-        await load();
-        result = await window.quixote.commitState(next, revision);
-      }
+      result = await window.quixote.commitState(next, revision);
       saved = next; revision = result.revision;
       paint();
     } catch (e) {
-      status.textContent = "Could not save. Please try again.";
+      // Never resend: the choice was made on what is now out of date.
+      if (e.code === "STALE_REVISION") {
+        await load().then(paint).catch(function () {});
+        status.textContent = "This window changed. Please choose again.";
+      } else status.textContent = "Could not save. Please try again.";
     }
   }
 
@@ -65,8 +64,13 @@ window.qxt = (function () {
     var main = document.querySelector("main");
     window.quixote.onData(function (data) {
       var focused = document.activeElement && document.activeElement.dataset.choice;
-      key = hash(JSON.stringify(data || {}));
-      main.replaceChildren.apply(main, view(data || {}).filter(Boolean).concat(status));
+      var next = hash(JSON.stringify(data || {}));
+      var changed = key !== "" && key !== next;
+      key = next;
+      main.replaceChildren.apply(main, view(data || {}).filter(Boolean));
+      // The status line stays in the page so screen readers hear it change.
+      if (!status.isConnected) main.after(status);
+      if (changed) { saved = null; load().then(paint).catch(function () {}); }
       paint();
       if (focused) main.querySelectorAll("button[data-choice]").forEach(function (b) { if (b.dataset.choice === focused) b.focus(); });
     });

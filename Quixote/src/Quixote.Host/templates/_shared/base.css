@@ -12,7 +12,9 @@ button{font:500 13px var(--sans);color:var(--ink);background:var(--strong);borde
 button.primary{background:var(--sage);border-color:var(--sage);color:var(--surface)}
 button[aria-pressed="true"]{outline:2px solid var(--sage);outline-offset:1px}
 button:focus-visible{outline:3px solid var(--sage);outline-offset:3px}
-.status:empty{display:none}
+.status:not(:empty){padding:0 14px 12px}
+button.primary .sub{color:inherit}
+button[aria-pressed="true"]::before{content:"✓ "}
 table{width:100%;border-collapse:collapse;table-layout:fixed}
 th,td{text-align:left;vertical-align:top;padding:5px 6px;border-bottom:1px solid var(--line)}
 th{font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--sub)}

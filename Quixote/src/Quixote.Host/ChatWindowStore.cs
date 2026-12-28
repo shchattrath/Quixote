@@ -260,7 +260,8 @@ public sealed partial class ChatWindowStore
     string? placement = null,
     int? height = null,
     string? status = null,
-    JsonObject? data = null)
+    JsonObject? data = null,
+    string? template = null)
   {
     if (height is < 1 or > 10000)
     {
@@ -328,6 +329,7 @@ public sealed partial class ChatWindowStore
           (ExtractHtml(existing.Payload) != html ||
            !JsonNode.DeepEquals(JsonNode.Parse(existing.Payload.GetRawText())?["data"], data));
         payloadObj["data"] = data.DeepClone();
+        payloadObj["template"] = template;
       }
 
       var body = new JsonObject
@@ -341,7 +343,8 @@ public sealed partial class ChatWindowStore
       };
 
       var result = CreateOrUpsert(body);
-      if (replaced && result.Window.State is not null)
+      // Bumped even without a choice, so a click still in flight on the old content is refused.
+      if (replaced)
       {
         var cleared = result.Window with { State = null, Revision = result.Window.Revision + 1 };
         _windows[resolvedId] = cleared;
@@ -431,6 +434,15 @@ public sealed partial class ChatWindowStore
         Placement = placement,
         InternetApproved = htmlChanged ? false : existing.InternetApproved
       };
+      // The same rule when a template window's data is patched.
+      if (existing.Payload.TryGetProperty("template", out _) &&
+          !JsonNode.DeepEquals(
+            JsonNode.Parse(existing.Payload.GetRawText())?["data"],
+            JsonNode.Parse(payload.GetRawText())?["data"]))
+      {
+        updated = updated with { State = null, Revision = existing.Revision + 1 };
+      }
+
       _windows[id] = updated;
       return updated;
     }

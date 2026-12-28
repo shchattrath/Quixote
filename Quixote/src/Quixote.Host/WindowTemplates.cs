@@ -88,7 +88,8 @@ public sealed class WindowTemplates
     var entry = Find(name);
     foreach (var key in entry.Required)
     {
-      if (data[key] is null)
+      // An empty table is fine to show; a question with no choices is not.
+      if (data[key] is null || (key is not ("rows" or "columns") && data[key] is JsonArray { Count: 0 }))
       {
         throw new ArgumentException($"Template '{name}' needs '{key}'. See `qx win template {name}`.");
       }
@@ -96,6 +97,11 @@ public sealed class WindowTemplates
 
     foreach (var (key, value) in data)
     {
+      if (!entry.Example.ContainsKey(key))
+      {
+        throw new ArgumentException($"Template '{name}' has no '{key}'. See `qx win template {name}`.");
+      }
+
       if (value is not null && entry.Example[key] is { } expected)
       {
         RequireSameKind(key, expected, value);
@@ -127,6 +133,11 @@ public sealed class WindowTemplates
           }
 
           RequireSameKind($"{path}[{i}]", item, element);
+
+          if (element is JsonObject named && string.IsNullOrWhiteSpace((named["label"] ?? named["id"])?.ToString()))
+          {
+            throw new ArgumentException($"'{path}[{i}]' needs a 'label'.");
+          }
         }
 
         i++;

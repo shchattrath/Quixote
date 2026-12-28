@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "../../Quixote.Host/templates");
+const root = join(dirname(fileURLToPath(import.meta.url)), "../../../Quixote.Host/templates");
 const read = (path: string) => readFileSync(join(root, path), "utf8");
 const names = readdirSync(root).filter((name) => !name.startsWith("_"));
 
@@ -47,14 +47,21 @@ test("a narrow comparison table keeps every column", async ({ page }) => {
 
 const question = { question: "Go?", choices: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }] };
 
-test("a choice is saved by keyboard, survives a stale save, and clears on new data", async ({ page }) => {
+test("a choice is saved by keyboard, is never resent after a stale save, and clears on new data", async ({ page }) => {
   await open(page, "reply-slip", question, 360, ["STALE_REVISION"]);
   const yes = page.getByRole("button", { name: "Yes" });
   await yes.press("Enter");
+  await expect(page.getByRole("status")).toHaveText("This window changed. Please choose again.");
+  expect(await page.evaluate(() => (window as any).saved)).toBeNull();
+  await yes.press("Enter");
   await expect(yes).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("status")).toHaveText("Saved. Reply in chat to continue.");
-  await page.evaluate((next) => (window as any).push(next), { ...question, question: "Really go?" });
+  await page.evaluate((next) => { (window as any).saved = null; (window as any).push(next); }, { ...question, question: "Really go?" });
   await expect(yes).toHaveAttribute("aria-pressed", "false");
+  // Going back to the earlier question must not bring the old tick back.
+  await page.evaluate((same) => { (window as any).saved = null; (window as any).push(same); }, question);
+  await expect(yes).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByRole("status")).toHaveText("");
 });
 
 test("a failed save says so, and data is never treated as HTML", async ({ page }) => {

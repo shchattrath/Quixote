@@ -514,7 +514,8 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         GetWindowMeta(req, "id", "X-Quixote-Id"),
         GetWindowMeta(req, "title", "X-Quixote-Title"),
         bump: ParseOptionalBool(GetWindowMeta(req, "bump", "X-Quixote-Bump"), "bump"),
-        data: data);
+        data: data,
+        template: name);
       await WriteJsonAsync(res, 200, new { window.Id, window.Title, window.Version }).ConfigureAwait(false);
       return;
     }

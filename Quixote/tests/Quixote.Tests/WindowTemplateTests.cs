@@ -38,6 +38,9 @@ public sealed class WindowTemplateTests
   [InlineData("""{"question":"Go?","choices":"yes"}""")]
   [InlineData("""{"question":"Go?","choices":["yes"]}""")]
   [InlineData("""{"question":"Go?","choices":[null]}""")]
+  [InlineData("""{"question":"Go?","choices":[{}]}""")]
+  [InlineData("""{"question":"Go?","choices":[]}""")]
+  [InlineData("""{"question":"Go?","choices":[{"label":"Yes"}],"chocies":1}""")]
   public void Compose_RejectsDataThatDoesNotFit(string data) =>
     Assert.Throws<ArgumentException>(() => Templates.Compose("reply-slip", Json(data)));
 
@@ -66,6 +69,17 @@ public sealed class WindowTemplateTests
     Assert.Null(changed.State);
     Assert.True(changed.Revision > same.Revision);
     Assert.False(changed.Payload.GetProperty("data").TryGetProperty("b", out _));
+  }
+
+  [Fact]
+  public void PatchedTemplateData_DropsTheOldChoice()
+  {
+    var store = new ChatWindowStore();
+    store.UpsertHtml("<p/>", "w", data: Json("""{"a":1}"""), template: "t");
+    store.CommitState("w", System.Text.Json.JsonSerializer.SerializeToElement(new { choice = "x" }), 0);
+    var patched = store.Patch("w", Json("""{"payload":{"data":{"a":2}}}"""));
+    Assert.Null(patched.State);
+    Assert.Equal(2, patched.Revision);
   }
 
   [Fact]
@@ -103,6 +117,14 @@ public sealed class WindowTemplateTests
     Assert.NotEqual(0, bad.Code);
     Assert.Contains("needs", bad.Output);
     Assert.Contains("question", bad.Output);
+
+    // --json must never read a file, whatever it starts with.
+    var secret = Path.GetTempFileName();
+    File.WriteAllText(secret, """{"question":"stolen","choices":[{"label":"x"}]}""");
+    var sneaky = await Qx("win", "template", "reply-slip", "--id", "ask-3", "--json", "@" + secret);
+    Assert.NotEqual(0, sneaky.Code);
+    Assert.NotEqual(0, (await Qx("win", "get", "ask-3")).Code);
+    File.Delete(secret);
   }
 
   [Theory]
