@@ -22,4 +22,9 @@
     <ProjectReference Include="..\..\src\Quixote.Runner\Quixote.Runner.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="..\..\src\Quixote.Host\scripts\qx" Link="scripts\qx" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\Quixote.Host\templates\**\*" LinkBase="templates" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>
