@@ -83,6 +83,19 @@ export function useWindowBridgeRelay({ iframeRef, windowId, frameToken }: Bridge
             reply(rid, true, {});
             return;
           }
+          if (msg.op === "askAgent") {
+            // Starts work in the main chat, so the user sees the exact message and decides.
+            const text = typeof payload.text === "string" ? payload.text.trim() : "";
+            if (!text || text.length > 8000) {
+              reply(rid, false, undefined, { code: "BAD_TEXT", message: "The message must be 1 to 8000 characters." });
+              return;
+            }
+            const message = `${text}\n(From window ${windowId})`;
+            const sent = window.confirm(`Send this to the agent?\n\n${message}`);
+            if (sent) window.dispatchEvent(new CustomEvent("quixote:ask-agent", { detail: { text: message } }));
+            reply(rid, true, { sent });
+            return;
+          }
           if (msg.op === "getState") {
             await forwardRpc(rid, `/api/windows/${encId}/state`);
             return;

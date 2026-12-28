@@ -406,6 +406,20 @@ export default function App() {
     sendPrompt(text, () => setDraft((current) => (current ? `${text}\n${current}` : text)));
   };
 
+  // A window asked, and the user agreed. Same path as typing it in the chat.
+  const askAgentRef = useRef<(text: string) => void>(() => {});
+  askAgentRef.current = (text) => {
+    const keep = () => setDraft((current) => (current ? `${current}\n${text}` : text));
+    if (canCompose && willQueue) queue.add(text);
+    else if (canSend && !busy) sendPrompt(text, keep);
+    else keep();
+  };
+  useEffect(() => {
+    const onAsk = (event: Event) => askAgentRef.current((event as CustomEvent<{ text: string }>).detail.text);
+    window.addEventListener("quixote:ask-agent", onAsk);
+    return () => window.removeEventListener("quixote:ask-agent", onAsk);
+  }, []);
+
   const handleCancel = () =>
     void runAction(async () => {
       queue.pause("turn cancelled");

@@ -66,6 +66,7 @@ test("sandboxed SubwindowRunner iframe bridges getState, commitState, registerTo
             registerTools:function(tools){return rpc("registerTools",{tools:Array.isArray(tools)?tools:[]}).then(function(r){var g=r&&(typeof r.registrationGeneration==="number"?r.registrationGeneration:r.generation);if(typeof g==="number")gen=g;return r})},
             onToolCall:function(fn){toolHandler=typeof fn==="function"?fn:null},
             openLink:function(url){return rpc("openLink",{url:url})},
+            askAgent:function(text){return rpc("askAgent",{text:text})},
             send:function(a,b,c){var opts=(typeof a==="string")?{action:a,input:b,summary:c}:(a||{});return rpc("send",opts)}
           };
           window.addEventListener("message",function(e){
@@ -176,6 +177,21 @@ test("sandboxed SubwindowRunner iframe bridges getState, commitState, registerTo
   page.once("dialog", (dialog) => dialog.accept());
   await openLink("https://example.com/yes");
   expect(await page.evaluate(() => (window as any).opened)).toEqual(["https://example.com/yes"]);
+
+  // A window can ask the main agent, only after the user sees the message and agrees.
+  const ask = () => frame.locator("body").evaluate(() => (window as any).quixote.askAgent("Start the docs task"));
+  const prompts: string[] = [];
+  page.on("request", (request) => { if (request.method() === "POST" && /prompt/.test(request.url())) prompts.push(request.postData() ?? ""); });
+  page.once("dialog", (dialog) => dialog.dismiss());
+  expect(await ask()).toEqual({ sent: false });
+  expect(prompts).toEqual([]);
+  page.once("dialog", (dialog) => dialog.accept());
+  expect(await ask()).toEqual({ sent: true });
+  // This mock stream drops, so the chat keeps the text in the message box instead.
+  await page.getByRole("tab", { name: "Chat" }).click();
+  await expect(page.getByTestId("chat-input")).toHaveValue(/Start the docs task\n\(From window draw-guess\)/);
+
+  await page.getByRole("tab", { name: "Draw & Guess" }).click();
 
   // Dispatch an incoming SSE window_tool_call event and verify the iframe handles it and posts /call/{requestId}/result
   await page.evaluate(() => {

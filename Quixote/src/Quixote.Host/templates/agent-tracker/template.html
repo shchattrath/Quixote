@@ -1,6 +1,8 @@
 <style>
 main{gap:6px;color:var(--ink)}
-h2{margin:12px 0 0;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--sub)}
+h2{margin:12px 0 0;font-size:16px}
+.bar b,.now .title{font:500 15px/1.35 var(--serif)}
+.start{flex:none;font-size:11px;min-height:26px;padding:2px 10px}
 input,textarea{display:block;width:100%;min-width:0;font:inherit;color:var(--ink);background:var(--strong);border:1px solid var(--line);border-radius:8px;padding:6px 10px;min-height:32px}
 textarea{min-height:56px;resize:vertical}
 .bar,.top,.acts,.foot{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -13,7 +15,7 @@ textarea{min-height:56px;resize:vertical}
 .top{flex-wrap:nowrap;padding:4px 8px}
 .plain{border:0;background:none;padding:2px 0;min-width:0}
 .title{flex:1;display:flex;gap:6px;align-items:center}
-.now .title{font-weight:600;padding:4px 2px}
+.now .title{padding:4px 2px}
 .grip{touch-action:none;cursor:grab;color:var(--sub);padding:2px 6px}
 .body{padding:2px 10px 10px;display:flex;flex-direction:column;gap:6px}
 .thought{display:block;margin:0 10px 6px;padding:4px 10px;border:0;border-left:2px solid var(--line);border-radius:0;background:none;color:var(--sub);font-weight:400}
@@ -191,7 +193,8 @@ textarea{min-height:56px;resize:vertical}
     return h("div", { class: "item", "data-key": "i:" + item.id, "data-id": item.id },
       h("div", { class: "top" },
         where === "finished" ? null : btn("", "grip", "☰", { class: "plain grip", "data-grip": item.id, "aria-label": "Move " + item.label + ". Use up and down arrow keys." }),
-        btn("toggle", "title", [h("span", { "aria-hidden": "true" }, shown ? "▾" : "▸"), h("span", { class: "grow" }, item.label)], { class: "plain title", "data-id": "i:" + item.id, "aria-expanded": String(shown) })),
+        btn("toggle", "title", [h("span", { "aria-hidden": "true" }, shown ? "▾" : "▸"), h("span", { class: "grow" }, item.label)], { class: "plain title", "data-id": "i:" + item.id, "aria-expanded": String(shown) }),
+        where !== "finished" && window.quixote.askAgent ? btn("start", "start", "Start", { class: "start", "data-item": item.id, "aria-label": "Start " + item.label }) : null),
       shown ? h("div", { class: "body", "data-key": "body" }, specBox(item), actions(item, v, false)) : null);
   }
   function current(v) {
@@ -227,7 +230,7 @@ textarea{min-height:56px;resize:vertical}
       h("div", { class: "foot", "data-key": "addbar", style: "border:0;justify-content:flex-end" }, btn("add", "add", adding ? "Cancel" : "+ Add item")),
       adding ? h("div", { class: "item body", "data-key": "form", style: "padding-top:10px" },
         field("input", "new:title", drafts["new:title"], { placeholder: "Title", "aria-label": "Title" }),
-        field("textarea", "new:spec", drafts["new:spec"], { placeholder: "Spec (optional)", "aria-label": "Spec" }),
+        field("textarea", "new:spec", drafts["new:spec"], { placeholder: "Spec (optional). Shift+Enter for a new line", "aria-label": "Spec" }),
         hint ? h("div", { class: "small", "data-key": "hint" }, hint) : null,
         btn("saveNew", "savenew", "Add to up next", { class: "primary" })) : null,
       section("Up next", "upNext", "Drop an item here."),
@@ -286,6 +289,17 @@ textarea{min-height:56px;resize:vertical}
     change(op);
     main.querySelector('[data-act="add"]').focus();
   }
+  // Only the agent's main chat can start work; the user confirms what gets sent.
+  function start(id) {
+    var v = view(), item = v.upNext.concat(v.backlog).find(function (x) { return x.id === id; });
+    if (!item) return;
+    save();
+    queue.then(function () {
+      return window.quixote.askAgent('Start this task from my tracker now: "' + item.label + '" (id ' + item.id + ").\n" +
+        (item.spec ? "Spec: " + item.spec + "\n" : "") +
+        "First apply my pending edits from the window's state, then move the task to Now and keep the tracker updated as you work.");
+    }).catch(function () {});
+  }
   main.addEventListener("click", function (e) {
     var b = e.target.closest("button[data-act]");
     if (!b) return;
@@ -293,6 +307,7 @@ textarea{min-height:56px;resize:vertical}
     if (d.act === "toggle") { open[d.id] = !open[d.id]; render(); }
     else if (d.act === "answer") change({ op: "answer", id: d.id, choice: d.choice, label: d.label });
     else if (d.act === "reply") change({ op: "reply", id: d.item, action: d.id });
+    else if (d.act === "start") start(d.item);
     else if (d.act === "retry") save();
     else if (d.act === "saveNew") addItem();
     else if (d.act === "add") {
@@ -322,7 +337,10 @@ textarea{min-height:56px;resize:vertical}
       change({ op: "answer", id: f.slice(6), text: text });
       var warn = main.querySelector('[data-id="d:' + CSS.escape(f.slice(6)) + '"]');
       if (warn) warn.focus();
-    } else if (e.key === "Enter" && !e.isComposing && f === "new:title") addItem();
+    } else if (e.key === "Enter" && !e.isComposing && (f === "new:title" || (f === "new:spec" && !e.shiftKey))) {
+      e.preventDefault();
+      addItem();
+    }
     else if (grip && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
       e.preventDefault();
       var v = view(), from = v.upNext.some(function (x) { return x.id === grip; }) ? "upNext" : "backlog";

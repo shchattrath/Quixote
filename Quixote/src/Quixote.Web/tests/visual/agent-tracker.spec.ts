@@ -290,3 +290,32 @@ test("proof video: mock agent run", async ({ browser }) => {
   await context.close();
   await video.saveAs(`${proofs}/agent-run.webm`);
 });
+
+test("Enter in the spec adds the item and closes the form, Shift+Enter is a new line", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "+ Add item" }).click();
+  await page.getByLabel("Title", { exact: true }).fill("Write docs");
+  const spec = page.getByLabel("Spec", { exact: true });
+  await spec.fill("one");
+  await spec.press("Shift+Enter");
+  await spec.pressSequentially("two");
+  await spec.press("Enter");
+  await expect(spec).toHaveCount(0);
+  expect((await ops(page))[0]).toMatchObject({ op: "add", label: "Write docs", spec: "one\ntwo" });
+});
+
+test("Start asks the agent to begin a queued task", async ({ page }) => {
+  await open(page);
+  await expect(page.getByRole("button", { name: /^Start / })).toHaveCount(0); // older hosts
+  await page.evaluate(() => {
+    (window as any).asked = [];
+    (window as any).quixote.askAgent = async (text: string) => (window as any).asked.push(text);
+  });
+  const data = example();
+  await push(page, data);
+  await page.getByRole("button", { name: `Start ${data.upNext[0].label}` }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).asked.length)).toBe(1);
+  expect(await page.evaluate(() => (window as any).asked[0])).toContain(data.upNext[0].label);
+  await page.setViewportSize({ width: 280, height: 700 });
+  expect(await overflow(page)).toEqual({ wide: 0, clipped: [] });
+});
