@@ -22,7 +22,8 @@ public sealed record ChatWindow(
   int Revision = 0,
   int StateSchemaVersion = 1,
   bool InternetApproved = false,
-  bool KeepState = false);
+  bool KeepState = false,
+  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Libs = null);
 
 public sealed record CreateWindowResult(ChatWindow Window, bool Created);
 
@@ -122,6 +123,31 @@ public sealed partial class ChatWindowStore
     }
   }
 
+  private static IReadOnlyList<string>? GetOptionalStringList(JsonObject obj, string key)
+  {
+    if (!obj.TryGetPropertyValue(key, out var node) || node is null)
+    {
+      return null;
+    }
+
+    if (node is not JsonArray arr)
+    {
+      throw new ArgumentException($"Field '{key}' must be an array of strings.");
+    }
+
+    var list = new List<string>(arr.Count);
+    foreach (var item in arr)
+    {
+      if (item is not JsonValue val || !val.TryGetValue<string>(out var s))
+      {
+        throw new ArgumentException($"Field '{key}' must contain only strings.");
+      }
+      list.Add(s);
+    }
+
+    return list;
+  }
+
   public WindowStateSnapshot? GetState(string id)
   {
     lock (_gate)
@@ -199,6 +225,7 @@ public sealed partial class ChatWindowStore
     ValidatePlacement(placement);
 
     var error = GetOptionalString(body, "error");
+    var libs = GetOptionalStringList(body, "libs");
     var payload = body.TryGetPropertyValue("payload", out var payloadNode) && payloadNode is not null
       ? ToJsonElement(payloadNode)
       : ToJsonElement(new JsonObject());
@@ -223,7 +250,8 @@ public sealed partial class ChatWindowStore
           Error = error,
           Placement = placement,
           FrameToken = frameToken,
-          InternetApproved = htmlChanged ? false : existing.InternetApproved
+          InternetApproved = htmlChanged ? false : existing.InternetApproved,
+          Libs = libs ?? existing.Libs
         };
         updated = DropForeignState(existing, updated);
         _windows[id] = updated;
@@ -249,7 +277,8 @@ public sealed partial class ChatWindowStore
         UpdatedAt: DateTimeOffset.UtcNow,
         Error: error,
         Placement: placement,
-        FrameToken: createdToken);
+        FrameToken: createdToken,
+        Libs: libs);
       _windows[id] = created;
       return new CreateWindowResult(created, Created: true);
     }
@@ -264,7 +293,8 @@ public sealed partial class ChatWindowStore
     string? status = null,
     JsonObject? data = null,
     string? template = null,
-    bool keepState = false)
+    bool keepState = false,
+    IReadOnlyList<string>? libs = null)
   {
     if (height is < 1 or > 10000)
     {
@@ -344,6 +374,15 @@ public sealed partial class ChatWindowStore
         ["placement"] = resolvedPlacement,
         ["payload"] = payloadObj
       };
+      if (libs is not null)
+      {
+        var arr = new JsonArray();
+        foreach (var lib in libs)
+        {
+          arr.Add(lib);
+        }
+        body["libs"] = arr;
+      }
 
       var result = CreateOrUpsert(body);
       // A kept state was either kept or already dropped by CreateOrUpsert.

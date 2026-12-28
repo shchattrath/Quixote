@@ -1,0 +1,13 @@
+{
+  "name": "quixote-ui",
+  "version": "1.0.0",
+  "kind": "style",
+  "description": "Lightweight Japandi utility CSS (.qx-card, .qx-btn, .qx-input, .qx-table, .qx-badge) matched to Quixote Light/Dark tokens.",
+  "keywords": ["css", "style", "styles", "theme", "japandi", "ui", "cards", "buttons", "table"],
+  "global": "CSS classes: .qx-app, .qx-card, .qx-row, .qx-stack, .qx-btn, .qx-btn-primary, .qx-input, .qx-badge, .qx-table, .qx-muted",
+  "usage": "<div class=\"qx-app\"><div class=\"qx-card\"><button class=\"qx-btn qx-btn-primary\">Save</button></div></div>",
+  "license": "MIT",
+  "files": [
+    { "path": "quixote-ui.css", "type": "css" }
+  ]
+}

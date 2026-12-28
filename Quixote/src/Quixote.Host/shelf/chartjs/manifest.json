@@ -1,0 +1,13 @@
+{
+  "name": "chartjs",
+  "version": "4.4.7",
+  "kind": "lib",
+  "description": "Offline HTML5 canvas charts (bar, line, pie, doughnut, radar, scatter).",
+  "keywords": ["chart", "charts", "graph", "plot", "bar", "line", "pie", "canvas", "data", "visualization"],
+  "global": "window.Chart",
+  "usage": "new window.Chart(ctx, { type: 'bar', data: { labels: ['A','B'], datasets: [{ label: 'Count', data: [3, 7] }] } });",
+  "license": "MIT",
+  "files": [
+    { "path": "chart.umd.min.js", "type": "js" }
+  ]
+}
