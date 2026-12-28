@@ -165,7 +165,7 @@ export default function App() {
 
   // Which tabs are open survives a page reload. Only ids are kept: the content comes from the host again.
   useEffect(() => {
-    if (!tabsRestored) return;
+    if (!tabsRestored || !session.sessionId) return;
     const ids = workspace.windows.filter((w) => !w.isPinned).map((w) => w.id);
     try {
       window.sessionStorage.setItem(
