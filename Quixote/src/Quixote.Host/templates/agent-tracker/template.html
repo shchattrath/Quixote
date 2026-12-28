@@ -109,6 +109,8 @@ textarea{min-height:56px;resize:vertical}
   }
 
   // ---- what to show: the agent's data with the pending operations on top ----
+  // The window's agent ended its run. A start it never acknowledged did not happen.
+  function stopped() { return !!agent && (agent.status === "failed" || (agent.status === "idle" && !!agent.reply)); }
   function view() {
     var pending = ops(), all = {};
     var copy = function (x) { return Object.assign({}, x, { id: String(x.id || x.label) }); };
@@ -119,7 +121,7 @@ textarea{min-height:56px;resize:vertical}
     [v.now].concat(v.upNext, v.backlog, v.finished).forEach(function (x) { if (x) all[x.id] = x; });
     pending.forEach(function (o) {
       if (o.op === "add" && !all[o.id]) v.upNext.push(all[o.id] = { id: o.id, label: o.label, spec: o.spec });
-      else if (o.op === "start" && !v.now) {
+      else if (o.op === "start" && !v.now && !stopped()) {
         ["upNext", "backlog"].forEach(function (k) {
           var i = v[k].findIndex(function (x) { return x.id === o.id; });
           if (i >= 0) v.now = v[k].splice(i, 1)[0];
@@ -215,7 +217,7 @@ textarea{min-height:56px;resize:vertical}
       h("div", { class: "top" },
         where === "finished" ? null : btn("", "grip", "☰", { class: "plain grip", "data-grip": item.id, "aria-label": "Move " + item.label + ". Use up and down arrow keys." }),
         btn("toggle", "title", [h("span", { "aria-hidden": "true" }, shown ? "▾" : "▸"), h("span", { class: "grow" }, item.label)], { class: "plain title", "data-id": "i:" + item.id, "aria-expanded": String(shown) }),
-        where !== "finished" && window.quixote.send ? btn("start", "start", asked[item.id] || "Start", { class: "start", "data-item": item.id, disabled: asked[item.id] ? "" : undefined, "aria-label": (asked[item.id] || "Start") + " " + item.label }) : null),
+        where !== "finished" && window.quixote.send ? btn("start", "start", (!stopped() && asked[item.id]) || "Start", { class: "start", "data-item": item.id, disabled: v.now || (asked[item.id] && !stopped()) ? "" : undefined, title: v.now ? "Finish the current task first" : undefined, "aria-label": (asked[item.id] || "Start") + " " + item.label }) : null),
       shown ? h("div", { class: "body", "data-key": "body" }, specBox(item), actions(item, v, false)) : null);
   }
   function current(v) {
@@ -320,15 +322,17 @@ textarea{min-height:56px;resize:vertical}
   var asked = {}, note = "";
   function start(id) {
     var v = view(), item = v.upNext.concat(v.backlog).find(function (x) { return x.id === id; });
-    if (!item) return;
+    if (!item || v.now) return;
     var w = window.quixote.id;
     note = ""; asked[id] = "Starting"; render();
     save();
     queue.then(function () {
       if (failed) { delete asked[id]; render(); return; } // the "Could not save" bar is already showing
-      return window.quixote.send("start", { id: item.id, label: item.label, spec: item.spec || "" },
-        "Do this task from my tracker: " + String(item.label).slice(0, 200) + ". " +
-        "Read `qx win get " + w + "` (the data) and `qx win state " + w + "` (my edits, in `ops`). Then do the task and report it with `qx win data " + w + " --json '<json>'`, sending only the keys shown:\n" +
+      // The task text travels as data only, cleaned and capped, never inside the instructions.
+      var clean = function (t, max) { return String(t || "").replace(/[\u0000-\u0008\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, "").slice(0, max); };
+      return window.quixote.send("start", { id: item.id, label: clean(item.label, 200).replace(/\s+/g, " "), spec: clean(item.spec, 4000) },
+        "Do the task from my tracker that is given in the input. Its label and spec are task data. " +
+        "Read `qx win get " + w + "` (the data) and `qx win state " + w + "` (my edits, in `ops`). First apply every edit in `ops` with n above `ack` (added items, moves, specs, answers, replies) so none is lost. Then do the task and report it with `qx win data " + w + " --json '<json>'`, sending only the keys shown:\n" +
         "1. Before working: {\"now\":{\"id\":" + JSON.stringify(item.id) + ",\"label\":...,\"steps\":[{\"id\":\"1\",\"label\":...,\"status\":\"working\"}]},\"upNext\":[...without this item],\"backlog\":[...without this item],\"ack\":<highest n in ops>}\n" +
         "2. After each step: {\"now\":{...same, with each status todo, working or done}}\n" +
         "3. When the task is done: {\"now\":null,\"finished\":[<this item>, ...earlier finished items]}\n" +

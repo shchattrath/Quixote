@@ -9,7 +9,7 @@ const example = () => ({ ...JSON.parse(read("agent-tracker/example.json")), upda
 const proofs = process.env.PROOF_DIR;
 
 // Mock agent and host: `push` is the agent writing data, `saved` is the window state.
-async function open(page: Page, data: unknown = example(), width = 420, height = 900, theme = "light") {
+async function open(page: Page, data: unknown = example(), width = 420, height = 900, theme = "light", agent?: object) {
   await page.setViewportSize({ width, height });
   const tokens = theme === "dark"
     ? "--canvas:#191512;--surface:#211c18;--ink:#eee7dc;--muted:#a99c8d"
@@ -17,6 +17,7 @@ async function open(page: Page, data: unknown = example(), width = 420, height =
   const bridge = `<script>
     window.saved = null; window.revision = 0; window.fail = []; window.links = [];
     window.quixote = {
+      ${agent ? `onAgent: function (cb) { cb(${JSON.stringify(agent)}); },` : ""}
       onData: function (cb) { window.push = cb; cb(${JSON.stringify(data).replace(/</g, "\\u003c")}); },
       getState: async function () { return { state: window.saved, revision: window.revision }; },
       commitState: async function (state, revision) {
@@ -341,11 +342,8 @@ test("a task left in the queue by the agent is not shown twice", async ({ page }
 });
 
 test("an agent that stopped early is not reported as working", async ({ page }) => {
-  await open(page);
-  await page.evaluate(() => { (window as any).quixote.onAgent = undefined; });
   const data = example();
   data.now.steps = [{ id: "1", label: "Draft", status: "working" }] as any;
-  await page.setContent((await page.content()).replace("window.quixote = {", 'window.quixote = { onAgent: function (cb) { cb({ status: "idle", reply: "done", thoughts: [], actions: [] }); },'));
-  await push(page, data);
+  await open(page, data, 420, 900, "light", { status: "idle", reply: "done", thoughts: [], actions: [] });
   await expect(page.getByRole("status")).toHaveText("Paused");
 });

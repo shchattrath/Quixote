@@ -176,4 +176,32 @@ test("sandboxed SubwindowRunner iframe bridges getState, commitState, registerTo
   page.once("dialog", (dialog) => dialog.accept());
   await openLink("https://example.com/yes");
   expect(await page.evaluate(() => (window as any).opened)).toEqual(["https://example.com/yes"]);
+
+  // Dispatch an incoming SSE window_tool_call event and verify the iframe handles it and posts /call/{requestId}/result
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent("quixote:window_tool_call", {
+        detail: {
+          requestId: "req_live_99",
+          windowId: "draw-guess",
+          generation: 1,
+          tool: "get_canvas",
+          expectedRevision: 1,
+          args: { hint: "cat" },
+        },
+      }),
+    );
+  });
+
+  await expect.poll(() => calls.some((c) => c.url.includes("/call/req_live_99/result"))).toBe(true);
+  const resultCall = calls.find((c) => c.url.includes("/call/req_live_99/result"))!;
+  expect(resultCall.token).toBe("tok_e2e_123");
+  expect(resultCall.body).toMatchObject({
+    ok: true,
+    registrationGeneration: 1,
+    result: { matchedTool: true, echo: "cat" },
+    nextState: { strokes: 2 },
+    expectedRevision: 1,
+  });
+  expect(triggerSseToolCall).not.toBeNull();
 });
