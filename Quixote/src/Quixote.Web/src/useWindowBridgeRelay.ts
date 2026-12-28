@@ -70,6 +70,19 @@ export function useWindowBridgeRelay({ iframeRef, windowId, frameToken }: Bridge
           const rid = typeof msg.rid === "string" ? msg.rid : undefined;
           const payload = (msg.payload && typeof msg.payload === "object" ? msg.payload : {}) as Record<string, unknown>;
 
+          if (msg.op === "openLink") {
+            // The window cannot navigate itself; the user sees the address and decides.
+            const url = URL.canParse(String(payload.url)) ? new URL(String(payload.url)) : null;
+            if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) {
+              reply(rid, false, undefined, { code: "BAD_URL", message: "Only web links can be opened." });
+              return;
+            }
+            if (window.confirm(`Open this link in your browser?\n\n${url.href}`)) {
+              window.open(url.href, "_blank", "noopener,noreferrer");
+            }
+            reply(rid, true, {});
+            return;
+          }
           if (msg.op === "getState") {
             await forwardRpc(rid, `/api/windows/${encId}/state`);
             return;

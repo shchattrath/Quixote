@@ -1,0 +1,27 @@
+{
+  "ack": 0,
+  "updatedAt": "2026-01-01T12:00:00Z",
+  "error": "",
+  "thoughts": ["I read the window styles. Colors are set in two places.", "The old renderer is only used by inline windows now. Removing it is cleaner, but a backup makes it easy to undo."],
+  "now": {
+    "id": "themes",
+    "label": "Match window themes",
+    "spec": "Inline and tab windows use the same colors.",
+    "steps": [
+      { "id": "read", "label": "Read the window styles", "status": "done" },
+      { "id": "share", "label": "Share one renderer", "status": "working", "decision": {
+        "id": "renderer-1",
+        "question": "Keep the old renderer as a backup, or remove it?",
+        "why": "Inline windows and tabs are drawn by two separate pieces of code, so their colors do not match. I am moving both to one.",
+        "options": [
+          { "id": "remove", "label": "Remove it", "explain": "One place to fix colors from now on. Getting the old code back means undoing the change." },
+          { "id": "keep", "label": "Keep a backup", "explain": "You can switch back quickly, but someone has to delete it later." }
+        ] } },
+      { "id": "check", "label": "Check light and dark", "status": "todo" }
+    ],
+    "actions": [{ "id": "pr", "label": "Pull request", "url": "https://example.com/pull/1" }]
+  },
+  "upNext": [{ "id": "popout", "label": "Pop-out window plan", "spec": "A window can move to its own desktop window." }, { "id": "notes", "label": "Write release notes", "spec": "" }],
+  "backlog": [{ "id": "canvas", "label": "Canvas layout idea", "spec": "Arrange windows freely. Not now." }],
+  "finished": [{ "id": "filter", "label": "Filter chats in sidebar", "spec": "Sidebar lists chats only.", "actions": [{ "id": "pr", "label": "Pull request", "url": "https://example.com/pull/0" }] }]
+}

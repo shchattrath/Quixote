@@ -21,7 +21,8 @@ public sealed record ChatWindow(
   [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JsonElement? State = null,
   int Revision = 0,
   int StateSchemaVersion = 1,
-  bool InternetApproved = false);
+  bool InternetApproved = false,
+  bool KeepState = false);
 
 public sealed record CreateWindowResult(ChatWindow Window, bool Created);
 
@@ -224,6 +225,7 @@ public sealed partial class ChatWindowStore
           FrameToken = frameToken,
           InternetApproved = htmlChanged ? false : existing.InternetApproved
         };
+        updated = DropForeignState(existing, updated);
         _windows[id] = updated;
         return new CreateWindowResult(updated, Created: false);
       }
@@ -261,7 +263,8 @@ public sealed partial class ChatWindowStore
     int? height = null,
     string? status = null,
     JsonObject? data = null,
-    string? template = null)
+    string? template = null,
+    bool keepState = false)
   {
     if (height is < 1 or > 10000)
     {
@@ -343,6 +346,15 @@ public sealed partial class ChatWindowStore
       };
 
       var result = CreateOrUpsert(body);
+      // A kept state was either kept or already dropped by CreateOrUpsert.
+      replaced &= existing is not { KeepState: true };
+      var keeps = data is null ? result.Window.KeepState : keepState;
+      if (result.Window.KeepState != keeps)
+      {
+        _windows[resolvedId] = result.Window with { KeepState = keeps };
+        result = result with { Window = _windows[resolvedId] };
+      }
+
       // Bumped even without a choice, so a click still in flight on the old content is refused.
       if (replaced)
       {
@@ -435,7 +447,8 @@ public sealed partial class ChatWindowStore
         InternetApproved = htmlChanged ? false : existing.InternetApproved
       };
       // The same rule when a template window's data is patched.
-      if (existing.Payload.TryGetProperty("template", out _) &&
+      updated = DropForeignState(existing, updated);
+      if (!existing.KeepState && existing.Payload.TryGetProperty("template", out _) &&
           !JsonNode.DeepEquals(
             JsonNode.Parse(existing.Payload.GetRawText())?["data"],
             JsonNode.Parse(payload.GetRawText())?["data"]))
@@ -472,6 +485,18 @@ public sealed partial class ChatWindowStore
       return updated;
     }
   }
+
+  /// <summary>Kept state belongs to one page; a different template or HTML in the window starts clean.</summary>
+  private static ChatWindow DropForeignState(ChatWindow before, ChatWindow after) =>
+    before.KeepState &&
+    (ExtractHtml(before.Payload) != ExtractHtml(after.Payload) || TemplateName(before.Payload) != TemplateName(after.Payload))
+      ? after with { State = null, Revision = before.Revision + 1, KeepState = false }
+      : after;
+
+  private static string? TemplateName(JsonElement payload) =>
+    payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("template", out var name)
+      ? name.ToString()
+      : null;
 
   private static string? ExtractHtml(JsonElement payload) =>
     payload.ValueKind == JsonValueKind.Object &&

@@ -10,7 +10,7 @@ public sealed record TemplateCard(string Name, string UseWhen, IReadOnlyList<str
 /// </summary>
 public sealed class WindowTemplates
 {
-  private sealed record Entry(TemplateCard Card, string[] Required, JsonObject Example, string Html);
+  private sealed record Entry(TemplateCard Card, string[] Required, JsonObject Example, string Html, bool KeepState);
 
   private readonly SortedDictionary<string, Entry> _entries = new(StringComparer.Ordinal);
   private readonly string _shared = string.Empty;
@@ -41,7 +41,8 @@ public sealed class WindowTemplates
           new TemplateCard(name, card["useWhen"]!.GetValue<string>(), Strings("tags")),
           Strings("required"),
           JsonNode.Parse(File.ReadAllText(Path.Combine(folder, "example.json")))!.AsObject(),
-          File.ReadAllText(Path.Combine(folder, "template.html")));
+          File.ReadAllText(Path.Combine(folder, "template.html")),
+          card["keepState"]?.GetValue<bool>() ?? false);
       }
       catch (Exception error) when (error is IOException or JsonException or NullReferenceException or InvalidOperationException)
       {
@@ -81,6 +82,9 @@ public sealed class WindowTemplates
     var entry = Find(name);
     return (entry.Card, entry.Required, entry.Example);
   }
+
+  /// <summary>Whether the user's window state outlives data updates (the template reconciles it itself).</summary>
+  public bool KeepsState(string name) => Find(name).KeepState;
 
   /// <summary>Checks the data against the example and returns the window HTML.</summary>
   public string Compose(string name, JsonObject data)

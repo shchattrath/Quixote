@@ -20,7 +20,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     Allowed inside windows: HTML `<form>` submit handlers (always call `e.preventDefault()` — native `form-action` navigation is blocked), file downloads (`<a download>` with Blob/data URLs), and `confirm()` / `alert()` / `prompt()` dialogs.
     Blocked inside windows: `localStorage`, `sessionStorage`, `IndexedDB`, popups/top navigation, and any direct access to Quixote's local API or loopback (`127.0.0.1`, `localhost`, `[::1]`).
     Internet access: off by default (`connect-src 'none'`). If the app genuinely needs external HTTPS data (`fetch()`, `<img>`, `<audio>`), check `window.quixote.hasInternet` and call `await window.quixote.requestInternet("brief reason")`. The Quixote app UI prompts the user once per window; approving reloads the frame with HTTPS-only internet enabled (`connect-src https:`; external `<script>` tags remain blocked, and a new HTML version resets approval and asks again).
-    Ready-made windows first (macOS/Linux): run `qx win templates "<what the user needs>"`, then `qx win template <name>` for its sample data, then `qx win template <name> --id <id> --title "<Title>" --json '{...}'`. To update a template window, run the same `qx win template` command with its id and the full new data. Read a button choice with `qx win state <id>`. Write your own HTML only when nothing fits.
+    Ready-made windows first (macOS/Linux): run `qx win templates "<what the user needs>"`, then `qx win template <name>` for its sample data, then `qx win template <name> --id <id> --title "<Title>" --json '{...}'`. To update a template window, run the same `qx win template` command with its id and the full new data (agent-tracker: use `qx win data` instead). Read a button choice with `qx win state <id>`. Write your own HTML only when nothing fits.
     1. Create/update: `qx win html --id <id> --title "<Title>" --file <path.html>` (optional `--height <px>`, `--bump`). Close: `qx win close <id>`.
     2. Durable state (0 LLM calls): load on mount with `const { state, revision } = await window.quixote.getState()` and save local edits (sliders, drags, checkboxes, drawing, forms) with `await window.quixote.commitState({ state: nextState, expectedRevision: revision })` (or `commitState(nextState, revision)`). Show non-blocking inline save status (`Saving…` / `Saved` / error), keep local edits intact on failure, and on `err.code === "STALE_REVISION"` re-read `getState()` to merge before retrying `commitState`.
     3. Agent-steerable tools: call `await window.quixote.registerTools([{ name, description, inputSchema, mutatesState }])` and handle calls in `window.quixote.onToolCall(async ({ tool, args, expectedRevision }) => ({ result, nextState, expectedRevision }))`. Inspect/call via `qx win state <id>`, `qx win tools <id>`, `qx win call <id> <tool> '<json>'`, `qx win data <id> --json '{}'`.
@@ -515,7 +515,8 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         GetWindowMeta(req, "title", "X-Quixote-Title"),
         bump: ParseOptionalBool(GetWindowMeta(req, "bump", "X-Quixote-Bump"), "bump"),
         data: data,
-        template: name);
+        template: name,
+        keepState: Templates.Value.KeepsState(name));
       await WriteJsonAsync(res, 200, new { window.Id, window.Title, window.Version }).ConfigureAwait(false);
       return;
     }
