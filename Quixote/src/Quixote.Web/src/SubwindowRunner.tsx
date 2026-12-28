@@ -2,7 +2,7 @@ import { Check, Copy, Globe, RotateCw, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useMemo } from "react";
 import { api } from "./api";
 import { SandboxedHtmlFrame } from "./SandboxedHtmlFrame";
-import { agentActivity, useWindowAgent, WindowAgentButton, WindowAgentPanel } from "./WindowAgentPanel";
+import { agentActivity, NO_AGENT, useWindowAgent, WindowAgentButton, WindowAgentPanel } from "./WindowAgentPanel";
 import type { WorkspaceWindow } from "./workspaceState";
 
 interface SubwindowRunnerProps {
@@ -27,8 +27,7 @@ export function SubwindowRunner({ window: win, theme = "light", onClose }: Subwi
   const [inlineFrame, setInlineFrame] = useState<string | null>(null);
   const inline = frameSrc !== undefined && inlineFrame === frameSrc;
   const activity = useMemo(
-    () =>
-      !inline ? null : agent ? agentActivity(agent) : { status: "idle", thought: "", thoughts: [], reply: "", actions: [], queued: 0, error: null },
+    () => (inline ? agentActivity(agent ?? NO_AGENT) : null),
     [inline, agent],
   );
   const onAgentSubscribe = useCallback(() => setInlineFrame(frameSrc ?? null), [frameSrc]);

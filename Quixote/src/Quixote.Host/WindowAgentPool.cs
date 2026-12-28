@@ -49,7 +49,9 @@ internal sealed class WindowAgentPool : IAsyncDisposable
 
   public int ActiveCount => _entries.Count;
 
-  public async Task<TurnResult> SendActionAsync(
+  // Not async: the turn is registered (or refused) before this returns, so a full pool reaches the
+  // caller and a Stop pressed right afterwards covers this turn.
+  public Task<TurnResult> SendActionAsync(
     string windowId,
     string promptText,
     string cwd,
@@ -57,31 +59,60 @@ internal sealed class WindowAgentPool : IAsyncDisposable
     string? windowFraming,
     CancellationToken ct)
   {
-    var (entry, evicted) = GetOrCreateEntry(windowId, windowFraming);
+    WindowAgentEntry entry;
+    WindowAgentEntry? evicted;
+    CancellationToken stop;
+    lock (_poolGate)
+    {
+      (entry, evicted) = GetOrCreateEntry(windowId, windowFraming);
+      entry.Pending++;
+      stop = entry.Stop.Token;
+    }
+
     if (evicted is not null)
     {
       _ = DisposeEntrySafeAsync(evicted);
     }
 
-    var stop = entry.Stop.Token;
-    using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, stop);
-    Interlocked.Increment(ref entry.Pending);
     _onChanged?.Invoke(windowId);
+    return Task.Run(() => RunTurnAsync(windowId, entry, promptText, cwd, startOptions, stop, ct), CancellationToken.None);
+  }
+
+  private async Task<TurnResult> RunTurnAsync(
+    string windowId,
+    WindowAgentEntry entry,
+    string promptText,
+    string cwd,
+    RuntimeStartOptions startOptions,
+    CancellationToken stop,
+    CancellationToken ct)
+  {
     try
     {
+      using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, stop);
       await entry.Gate.WaitAsync(linked.Token).ConfigureAwait(false);
       try
       {
         entry.LastUsedAt = DateTimeOffset.UtcNow;
         entry.Error = null;
         var state = entry.Thread.GetSnapshot().State;
-        if (state is RuntimeConnectionState.Offline or RuntimeConnectionState.Error)
+        if (state is RuntimeConnectionState.Offline or RuntimeConnectionState.Error or RuntimeConnectionState.AuthRequired)
         {
           await entry.Thread.StartAsync(cwd, mcpServers: null, startOptions, ct: linked.Token).ConfigureAwait(false);
         }
 
         linked.Token.ThrowIfCancellationRequested();
-        var result = await entry.Thread.SendPromptAsync([new PromptBlock("text", promptText)], ct).ConfigureAwait(false);
+        var send = entry.Thread.SendPromptAsync([new PromptBlock("text", promptText)], ct);
+        // A Stop can arrive before the provider has begun the turn, so keep cancelling until it ends.
+        while (await Task.WhenAny(send, Task.Delay(200, CancellationToken.None)).ConfigureAwait(false) != send)
+        {
+          if (stop.IsCancellationRequested)
+          {
+            await entry.Thread.CancelTurnAsync(ct).ConfigureAwait(false);
+          }
+        }
+
+        var result = await send.ConfigureAwait(false);
         entry.Error = stop.IsCancellationRequested ? null : result.Error;
         return result;
       }
@@ -98,7 +129,7 @@ internal sealed class WindowAgentPool : IAsyncDisposable
     }
     finally
     {
-      Interlocked.Decrement(ref entry.Pending);
+      lock (_poolGate) entry.Pending--;
       _onChanged?.Invoke(windowId);
     }
   }
@@ -128,8 +159,13 @@ internal sealed class WindowAgentPool : IAsyncDisposable
       return;
     }
 
-    var stop = entry.Stop;
-    entry.Stop = new CancellationTokenSource();
+    CancellationTokenSource stop;
+    lock (_poolGate)
+    {
+      stop = entry.Stop;
+      entry.Stop = new CancellationTokenSource();
+    }
+
     stop.Cancel();
     await entry.Thread.CancelTurnAsync(ct).ConfigureAwait(false);
   }
@@ -152,11 +188,16 @@ internal sealed class WindowAgentPool : IAsyncDisposable
       _onChanged?.Invoke(windowId);
       await Task.Delay(150).ConfigureAwait(false);
     }
+
+    // The agent is gone (closed or evicted), so what the app shows for it is out of date.
+    _onChanged?.Invoke(windowId);
   }
 
   public async Task CloseWindowAsync(string windowId)
   {
-    if (_entries.TryRemove(windowId, out var entry))
+    WindowAgentEntry? entry;
+    lock (_poolGate) _entries.TryRemove(windowId, out entry);
+    if (entry is not null)
     {
       await DisposeEntrySafeAsync(entry).ConfigureAwait(false);
     }
@@ -198,7 +239,7 @@ internal sealed class WindowAgentPool : IAsyncDisposable
       if (_entries.Count >= _maxConcurrentAgents)
       {
         var lru = _entries
-          .Where(kv => kv.Value.Gate.CurrentCount > 0)
+          .Where(kv => kv.Value.Pending == 0)
           .OrderBy(kv => kv.Value.LastUsedAt)
           .FirstOrDefault();
         if (lru.Key is not null && _entries.TryRemove(lru.Key, out var removed))
@@ -233,15 +274,18 @@ internal sealed class WindowAgentPool : IAsyncDisposable
   {
     try
     {
+      // Drops queued turns and ends the running one. The gate is left for them to release.
+      await entry.Stop.CancelAsync().ConfigureAwait(false);
+      if (entry.Pending > 0)
+      {
+        await entry.Thread.CancelTurnAsync().ConfigureAwait(false);
+      }
+
       await entry.Thread.DisposeAsync().ConfigureAwait(false);
     }
     catch
     {
       // Best-effort teardown of per-window subagent.
-    }
-    finally
-    {
-      entry.Gate.Dispose();
     }
   }
 }

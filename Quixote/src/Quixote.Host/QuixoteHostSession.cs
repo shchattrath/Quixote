@@ -260,6 +260,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
           ["QUIXOTE_HOST_URL"] = WebUiUrl,
           ["QUIXOTE_SESSION_TOKEN"] = SessionToken
         };
+        var cleared = body.Reset ? _thread.ListWindows(includeClosed: true) : [];
         var snapshot = await _thread.StartAsync(
           body.Cwd,
           body.McpServers,
@@ -272,6 +273,11 @@ public sealed class QuixoteHostSession : IAsyncDisposable
             PrependPathDirectory: _scriptsDirectory),
           reset: body.Reset,
           ct: _stop.Token).ConfigureAwait(false);
+        foreach (var window in cleared)
+        {
+          _ = _windowAgents.CloseWindowAsync(window.Id);
+        }
+
         await WriteJsonAsync(res, 200, snapshot).ConfigureAwait(false);
         return;
       }
@@ -728,30 +734,32 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       $"You are a dedicated subagent for Quixote interactive window '{id}'. " +
       $"Inspect state with `qx win state {id}`, list tools with `qx win tools {id}`, and mutate via `qx win call {id} <tool> '<json>'`.";
 
-    _ = Task.Run(async () =>
+    var turn = _windowAgents.SendActionAsync(id, promptText, cwd, startOptions, windowFraming, _stop.Token);
+    _ = ReportWindowAgentAsync(id, turn);
+  }
+
+  private async Task ReportWindowAgentAsync(string id, Task turn)
+  {
+    try
     {
-      try
-      {
-        await _windowAgents.SendActionAsync(
-          id,
-          promptText,
-          cwd,
-          startOptions,
-          windowFraming,
-          ct: _stop.Token).ConfigureAwait(false);
-      }
-      catch (Exception ex) when (ex is not OperationCanceledException)
-      {
-        try
-        {
-          _thread.PatchWindow(id, new JsonObject { ["error"] = $"Window agent error: {ex.Message}" });
-        }
-        catch
-        {
-          // Window may have been closed concurrently.
-        }
-      }
-    });
+      await turn.ConfigureAwait(false);
+    }
+    catch (Exception ex) when (ex is not OperationCanceledException)
+    {
+      ReportWindowAgentError(id, ex);
+    }
+  }
+
+  private void ReportWindowAgentError(string id, Exception ex)
+  {
+    try
+    {
+      _thread.PatchWindow(id, new JsonObject { ["error"] = $"Window agent error: {ex.Message}" });
+    }
+    catch
+    {
+      // Window may have been closed concurrently.
+    }
   }
 
   // What the user sees and does about a window's own agent. Window code and agents cannot act here.

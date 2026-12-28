@@ -97,7 +97,10 @@ export const api = {
     ),
   subscribeEvents: (handlers: SessionEventHandlers): (() => void) => {
     const source = new EventSource("/api/events");
-    source.onopen = handlers.onOpen;
+    source.onopen = () => {
+      window.dispatchEvent(new CustomEvent("quixote:reconnected"));
+      handlers.onOpen();
+    };
     source.onerror = handlers.onError;
 
     const listen = <T,>(name: string, fn: (data: T) => void) => {
@@ -140,7 +143,7 @@ export const api = {
   messageWindowAgent: (windowId: string, text: string) =>
     call<{ ok: boolean }>("POST", `/api/windows/${enc(windowId)}/agent/message`, { text }),
   stopWindowAgent: (windowId: string) => call<{ ok: boolean }>("POST", `/api/windows/${enc(windowId)}/agent/stop`, {}),
-  answerWindowAgent: (windowId: string, requestId: string, optionId: string) =>
+  answerWindowAgent: (windowId: string, requestId: string, optionId: string | null) =>
     call<{ ok: boolean }>("POST", `/api/windows/${enc(windowId)}/agent/permissions/${enc(requestId)}`, { optionId }),
 
   setWindowInternetApproved(windowId: string, approved: boolean) {

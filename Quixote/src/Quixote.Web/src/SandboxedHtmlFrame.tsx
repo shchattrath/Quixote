@@ -75,13 +75,20 @@ export function SandboxedHtmlFrame({
     const onMessage = (event: MessageEvent) => {
       if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return;
       const type = (event.data as { type?: unknown } | null)?.type;
-      if (type === "qx:agent_subscribe") onAgentSubscribe?.();
-      if (type === "qx:open_chat") onOpenChat?.();
+      if (type === "qx:agent_subscribe") {
+        onAgentSubscribe?.();
+        // A page that reloaded itself has the same address, so nothing else would resend this.
+        if (activityRef.current) iframeRef.current.contentWindow?.postMessage({ type: "qx:agent", agent: activityRef.current }, "*");
+      }
+      // Only on the user's own click inside this window: a window must not open the chat by itself.
+      if (type === "qx:open_chat" && document.activeElement === iframeRef.current && navigator.userActivation?.isActive) onOpenChat?.();
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [onAgentSubscribe, onOpenChat]);
 
+  const activityRef = useRef(agentActivity);
+  activityRef.current = agentActivity;
   useEffect(() => {
     if (agentActivity) iframeRef.current?.contentWindow?.postMessage({ type: "qx:agent", agent: agentActivity }, "*");
   }, [agentActivity]);

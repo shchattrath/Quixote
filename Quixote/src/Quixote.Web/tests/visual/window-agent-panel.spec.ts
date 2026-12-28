@@ -3,10 +3,10 @@ import { mockHost } from "../simulation/mock-host";
 
 const base = { hasAgent: true, working: true, queued: 0, error: null, pendingPermissions: [] as object[] };
 const messages = [
-  { id: "1", role: "user", text: "[Window Action: windowId=w1, action=refresh, revision=1] Refresh the numbers\n{}" },
-  { id: "2", role: "thought", text: "The totals come from the sales file, so I will read it first." },
-  { id: "3", role: "tool", text: "Read sales.csv", toolStatus: "completed" },
-  { id: "4", role: "assistant", text: "Found 12 new rows. Updating the table now." },
+  { id: "1", role: "user", timestamp: "2026-01-01T10:00:00Z", text: "[Window Action: windowId=w1, action=refresh, revision=1] Refresh the numbers\n{}" },
+  { id: "2", role: "thought", timestamp: "2026-01-01T10:00:00Z", text: "The totals come from the sales file, so I will read it first." },
+  { id: "3", role: "tool", timestamp: "2026-01-01T10:00:00Z", text: "Read sales.csv", toolStatus: "completed" },
+  { id: "4", role: "assistant", timestamp: "2026-01-01T10:00:00Z", text: "Found **12 new rows**. Updating the table now." },
 ];
 
 for (const [name, width] of [["wide", 1280], ["narrow", 620]] as const) {
@@ -21,7 +21,7 @@ for (const [name, width] of [["wide", 1280], ["narrow", 620]] as const) {
       posts.push({ path: new URL(request.url()).pathname, body: request.postDataJSON() });
       return route.fulfill({ json: { ok: true } });
     });
-    await host.emit("window.open", { id: "w1", title: "Sales", kind: "app", content: "<h1>Sales report</h1><input id='note'>" });
+    await host.emit("window.open", { id: "w1", title: "Sales", kind: "app", content: "<style>body{font:14px/1.5 system-ui,sans-serif;margin:24px}input{font:inherit;padding:6px 10px;border:1px solid #cfc6b5;border-radius:8px;background:transparent;color:inherit}</style><h2>Sales report</h2><input id='note' placeholder='Add a note'>" });
 
     const button = page.getByTestId("window-agent-button");
     const panel = page.getByTestId("window-agent-panel");
@@ -29,7 +29,7 @@ for (const [name, width] of [["wide", 1280], ["narrow", 620]] as const) {
     await expect(panel).toHaveCount(0);
 
     // A permission request changes the button but never opens the panel by itself.
-    view = { ...base, messages, pendingPermissions: [{ requestId: "p1", title: "Run a command", detail: "python totals.py", options: [{ optionId: "allow", name: "Allow" }, { optionId: "deny", name: "Deny" }] }] };
+    view = { ...base, messages, pendingPermissions: [{ requestId: "p1", title: "Run a command", detail: "python totals.py", options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }] }] };
     await host.emit("window_agent", { windowId: "w1" });
     await expect(button).toHaveText("Needs your OK");
     await expect(panel).toHaveCount(0);
@@ -42,12 +42,16 @@ for (const [name, width] of [["wide", 1280], ["narrow", 620]] as const) {
     await expect(panel).toContainText("Refresh the numbers");
     await expect(panel).not.toContainText("Window Action:");
     await expect(frame.locator("#note")).toHaveValue("kept");
-    await page.screenshot({ path: `test-results/agent-panel-${name}.png` });
+    await expect(panel.locator("strong", { hasText: "12 new rows" })).toBeVisible();
+    await page.screenshot({ path: `test-results/agent-panel-${name}.png`, animations: "disabled" });
+    await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
+    await page.screenshot({ path: `test-results/agent-panel-${name}-dark.png`, animations: "disabled" });
+    await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
 
     await panel.getByRole("button", { name: "Allow" }).click();
     await panel.getByLabel("Message this agent").fill("Only this month");
     await panel.getByRole("button", { name: "Send to agent" }).click();
-    await panel.getByRole("button", { name: "Stop" }).click();
+    await panel.getByRole("button", { name: "Cancel turn" }).click();
     await expect.poll(() => posts).toEqual([
       { path: "/api/windows/w1/agent/permissions/p1", body: { optionId: "allow" } },
       { path: "/api/windows/w1/agent/message", body: { text: "Only this month" } },

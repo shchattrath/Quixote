@@ -123,4 +123,36 @@ public sealed class WindowAgentPanelTests
     await UntilAsync(client, v => !v.GetProperty("working").GetBoolean() && v.GetProperty("queued").GetInt32() == 0);
     Assert.Single(agent.Prompts);
   }
+
+  [Fact]
+  public async Task FullPoolRefusesAtOnce_AndStopOrCloseEndsQueuedTurns()
+  {
+    var runtimes = new List<HeldRuntime>();
+    await using var pool = new WindowAgentPool(() =>
+    {
+      var runtime = new HeldRuntime();
+      runtimes.Add(runtime);
+      return runtime;
+    }, maxConcurrentAgents: 1);
+    var options = new RuntimeStartOptions("claude");
+    Task<TurnResult> Send(string window) => pool.SendActionAsync(window, "go", ".", options, null, CancellationToken.None);
+
+    // Stop pressed before the provider has even started still ends the turn.
+    var early = Send("a");
+    await pool.StopTurnsAsync("a");
+    await Task.WhenAny(early, Task.Delay(TimeSpan.FromSeconds(10)));
+    Assert.True(early.IsCompleted);
+    await pool.CloseWindowAsync("a");
+
+    var running = Send("a");
+    var queued = Send("a");
+    var refused = Assert.Throws<WindowBridgeException>(() => { _ = Send("b"); });
+    Assert.Equal("POOL_EXHAUSTED", refused.Code);
+
+    await pool.CloseWindowAsync("a");
+    var both = Task.WhenAll(running, queued);
+    await Task.WhenAny(both, Task.Delay(TimeSpan.FromSeconds(10)));
+    Assert.True(running.IsCompleted && queued.IsCompleted);
+    Assert.False(pool.View("a").HasAgent);
+  }
 }

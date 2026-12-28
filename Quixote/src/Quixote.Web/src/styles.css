@@ -2653,35 +2653,29 @@ select.input { width: auto; cursor: pointer; }
 .composer:has(.follow-up-queue) { flex-wrap: wrap; }
 .follow-up-queue .btn { white-space: nowrap; }
 
-/* A window's own agent: a button in the toolbar and a panel beside the window. */
+/* A window's own agent: a button in the toolbar and a chat beside the window. */
 .subwindow-runner { container-type: inline-size; }
 .subwindow-body { flex: 1; min-height: 0; display: flex; }
 .subwindow-stage { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.agent-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
-.agent-button.tone-working .agent-dot { background: var(--sage-dark); }
-.agent-button.tone-needs { background: #f1e7d3; color: #6f5843; }
-.agent-button.tone-needs .agent-dot { background: #b7853f; }
-.agent-button.tone-failed .agent-dot { background: #9a5147; }
-.agent-panel { width: min(340px, 45%); display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); background: var(--surface); font-size: 12.5px; }
-.agent-panel header { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
-.agent-window-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-.agent-feed { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 10px; list-style: none; display: flex; flex-direction: column; gap: 8px; }
-.agent-feed li { white-space: pre-wrap; overflow-wrap: anywhere; flex: none; }
-.agent-user { align-self: flex-end; max-width: 90%; border: 1px solid var(--line); border-radius: 10px; padding: 5px 10px; background: var(--canvas); }
-.agent-thought { color: var(--muted); font-style: italic; font-family: var(--serif); border-left: 2px solid var(--line); padding-left: 8px; }
-.agent-tool { display: flex; justify-content: space-between; gap: 8px; border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; }
-.agent-permission { margin: 0 10px 8px; padding: 8px; border: 1px solid #b7853f; border-radius: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
-.agent-permission strong, .agent-permission pre { flex-basis: 100%; }
-.agent-permission pre { margin: 0; max-height: 120px; overflow: auto; white-space: pre-wrap; font-size: 11px; }
-.agent-error, .agent-queued { margin: 0 10px 8px; color: var(--muted); }
-.agent-error { color: #9a5147; }
-.agent-panel form { display: flex; gap: 6px; padding: 0 10px 10px; }
-.agent-panel input { flex: 1; min-width: 0; font: inherit; color: var(--ink); background: var(--canvas); border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; }
+.compact-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.agent-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--stone); }
+.agent-button.tone-working .agent-dot { background: var(--terracotta); animation: activity-pulse 1.4s ease-in-out infinite; }
+.agent-button.tone-needs, .agent-button.tone-needs:hover:not(:disabled) { border-color: var(--warning-line); background: var(--warning-soft); color: var(--warning-ink); }
+.agent-button.tone-needs .agent-dot { background: var(--warning); }
+.agent-button.tone-failed .agent-dot { background: var(--danger); }
+.agent-panel { width: min(380px, 45%); display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); background: var(--canvas); }
+.agent-window-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-panel .chat-thread { padding: 14px; gap: 10px; }
+.agent-panel .bubble.user { padding: 9px 12px; font-size: 13.5px; }
+.agent-panel .bubble-markdown { font-size: 14.5px; }
+.agent-panel .composer { display: flex; flex-direction: column; gap: 6px; padding: 0 12px 12px; }
+.agent-panel .composer-card { flex-direction: row; align-items: flex-end; gap: 8px; padding: 7px 7px 7px 12px; }
+.agent-panel .composer-input { flex: 1; min-width: 0; min-height: 34px; padding: 6px 0; }
+.agent-panel .composer-send-btn { flex: none; }
 /* Narrow window: the panel comes up from the bottom instead. */
 @container (max-width: 640px) {
   .subwindow-body { flex-direction: column; }
   .agent-panel { width: auto; height: 60%; border-left: 0; border-top: 1px solid var(--line); }
   /* Leaves room for the settings button in the bottom-left corner. */
-  .agent-panel form { padding-left: 52px; }
+  .agent-panel .composer { padding-left: 56px; }
 }
-.agent-button { display: inline-flex; align-items: center; gap: 6px; }
