@@ -112,3 +112,27 @@ test("turning Split View off keeps the window you were using on screen", async (
   await toggle.click();
   await expect(page.getByRole("tab", { name: "Report a" })).toHaveAttribute("aria-selected", "true");
 });
+
+test("a popped-out window answers agent tool calls and keeps its internet setting", async ({ page }) => {
+  const { open } = await openApp(page);
+  const results: string[] = [];
+  page.on("request", (r) => r.url().includes("/result") && results.push(r.postData()!));
+  await page.context().route("**/frame?**", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<script>addEventListener('message',e=>{if(e.data.type==='qx:tool_call')parent.postMessage({type:'qx:tool_result',requestId:e.data.requestId,ok:true,result:'pong'},'*')})</script><p>ready</p>`,
+    }),
+  );
+  await page.unroute("**/api/windows/**");
+  await page.route("**/api/windows/**", (route) => route.fulfill({ json: { ok: true } }));
+  await open("a");
+  await page.getByTestId("subwindow-internet-toggle").click();
+  await expect(page.getByTestId("subwindow-internet-toggle")).toHaveText(/HTTPS On/);
+
+  const [popout] = await Promise.all([page.waitForEvent("popup"), page.locator('[title*="popout" i], [aria-label*="popout" i]').first().click()]);
+  await expect(popout.getByTestId("subwindow-internet-toggle")).toHaveText(/HTTPS On/);
+  await expect(popout.frameLocator("iframe").getByText("ready")).toBeVisible();
+  await page.evaluate(() =>
+    window.dispatchEvent(new CustomEvent("quixote:window_tool_call", { detail: { windowId: "a", requestId: "r1", name: "ping" } })));
+  await expect.poll(() => results.join()).toContain("pong");
+});
