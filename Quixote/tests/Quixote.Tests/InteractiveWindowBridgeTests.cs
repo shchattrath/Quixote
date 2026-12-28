@@ -182,7 +182,7 @@ public sealed class InteractiveWindowBridgeTests
     // A tool change refused as stale reports no revision, so the window cannot save over what it never read
     var staleCall = cliClient.PostAsync(
       "/api/windows/win_a/call",
-      new StringContent("""{"requestId":"req-stale","tool":"swap_instrument","args":{}}""", Encoding.UTF8, "application/json"));
+      new StringContent("""{"requestId":"req-stale","tool":"swap_instrument","args":{"trackId":"lead","instrument":"Bass"}}""", Encoding.UTF8, "application/json"));
     while (await sseReader.ReadLineAsync(sseCts.Token) is { } line)
     {
       if (line.StartsWith("data:", StringComparison.Ordinal) && line.Contains("req-stale", StringComparison.Ordinal)) break;
