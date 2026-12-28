@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { extractFrameToken, useWindowBridgeRelay } from "./useWindowBridgeRelay";
 
+export const WINDOW_SANDBOX = "allow-scripts allow-forms allow-downloads allow-modals";
+
+const BLOB_FALLBACK_CSP =
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+  "img-src data: blob:; font-src data:; connect-src 'none'; object-src 'none'; " +
+  "base-uri 'none'; form-action 'none'";
+
 export interface SandboxedHtmlFrameProps {
   title: string;
   html: string;
@@ -11,15 +18,19 @@ export interface SandboxedHtmlFrameProps {
   className?: string;
   testId?: string;
   reloadKey?: number;
+  onRequestInternet?: (reason: string) => void;
+  internetDecision?: { seq: number; approved: boolean } | null;
 }
 
 function withThemeBase(html: string, theme: "light" | "dark"): string {
   const isDark = theme === "dark";
+  const metaCsp = `<meta http-equiv="Content-Security-Policy" content="${BLOB_FALLBACK_CSP}">`;
   const styleTag = `<style data-qx-theme>html,body{color-scheme:${theme};background:${isDark ? "#1c1714" : "#f3efe6"};color:${isDark ? "#eee6dc" : "#2d2a25"};}</style>`;
+  const inject = `${metaCsp}\n${styleTag}`;
   if (/<head[^>]*>/i.test(html)) {
-    return html.replace(/<head[^>]*>/i, (m) => `${m}\n${styleTag}`);
+    return html.replace(/<head[^>]*>/i, (m) => `${m}\n${inject}`);
   }
-  return `${styleTag}\n${html}`;
+  return `${inject}\n${html}`;
 }
 
 export function SandboxedHtmlFrame({
@@ -32,11 +43,34 @@ export function SandboxedHtmlFrame({
   className = "subwindow-iframe",
   testId,
   reloadKey = 0,
+  onRequestInternet,
+  internetDecision,
 }: SandboxedHtmlFrameProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const resolvedToken = frameToken ?? extractFrameToken(src);
 
   useWindowBridgeRelay({ iframeRef, windowId, frameToken: resolvedToken });
+
+  useEffect(() => {
+    if (!onRequestInternet) return;
+    const onMessage = (event: MessageEvent) => {
+      if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return;
+      const msg = event.data as Record<string, unknown> | null;
+      if (!msg || typeof msg !== "object" || msg.type !== "qx:request_internet") return;
+      const reason = typeof msg.reason === "string" ? msg.reason.slice(0, 240) : "";
+      onRequestInternet(reason);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [onRequestInternet]);
+
+  useEffect(() => {
+    if (!internetDecision) return;
+    iframeRef.current?.contentWindow?.postMessage(
+      { type: "qx:internet_result", approved: internetDecision.approved },
+      "*",
+    );
+  }, [internetDecision]);
 
   const sendTheme = useCallback(() => {
     iframeRef.current?.contentWindow?.postMessage({ type: "qx:theme", theme }, "*");
@@ -66,7 +100,7 @@ export function SandboxedHtmlFrame({
       className={className}
       data-testid={testId}
       title={title}
-      sandbox="allow-scripts"
+      sandbox={WINDOW_SANDBOX}
       src={src || blobUrl}
       onLoad={sendTheme}
     />

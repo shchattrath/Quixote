@@ -410,6 +410,12 @@ public sealed class AgentThreadService : IAsyncDisposable
     return PublishWindowUpdate(updated, shouldBump);
   }
 
+  public ChatWindow SetWindowInternetApproved(string id, bool approved)
+  {
+    var updated = _windows.SetInternetApproved(id, approved);
+    return PublishWindowUpdate(updated, bump: false);
+  }
+
   private ChatWindow PublishWindowUpdate(ChatWindow window, bool bump)
   {
     Broadcast("window_patched", window);

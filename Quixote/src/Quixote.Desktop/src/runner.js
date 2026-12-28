@@ -232,6 +232,19 @@ class RunnerSupervisor {
     });
   }
 
+  sendUiToken(token) {
+    const child = this.child;
+    if (!child || child.exitCode !== null || !child.stdin || child.stdin.destroyed) {
+      return false;
+    }
+    try {
+      child.stdin.write(`${JSON.stringify({ type: "ui_token", token })}\n`);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   stop() {
     if (this.stopPromise) {
       return this.stopPromise;
@@ -319,7 +332,7 @@ const SANDBOX_SUBFRAME_CSP = [
   "frame-ancestors 'self'",
 ].join("; ");
 
-function buildCspForRequest(url, allowedOrigin, resourceType) {
+function buildCspForRequest(url, allowedOrigin, resourceType, hasExistingCsp = false) {
   if (!allowedOrigin || typeof url !== "string") {
     return null;
   }
@@ -337,7 +350,7 @@ function buildCspForRequest(url, allowedOrigin, resourceType) {
   }
   if (resourceType === "subFrame") {
     if (/^\/api\/windows\/[^/]+\/frame$/.test(parsed.pathname)) {
-      return SANDBOX_SUBFRAME_CSP;
+      return hasExistingCsp ? null : SANDBOX_SUBFRAME_CSP;
     }
     return MAIN_FRAME_CSP;
   }
