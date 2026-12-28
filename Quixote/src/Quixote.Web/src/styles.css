@@ -2652,3 +2652,30 @@ select.input { width: auto; cursor: pointer; }
 .follow-up-note { display: block; margin: 0; color: var(--muted); font-size: 12px; }
 .composer:has(.follow-up-queue) { flex-wrap: wrap; }
 .follow-up-queue .btn { white-space: nowrap; }
+
+/* A window's own agent: a button in the toolbar and a chat beside the window. */
+.subwindow-runner { container-type: inline-size; }
+.subwindow-body { flex: 1; min-height: 0; display: flex; }
+.subwindow-stage { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.compact-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.agent-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--stone); }
+.agent-button.tone-working .agent-dot { background: var(--terracotta); animation: activity-pulse 1.4s ease-in-out infinite; }
+.agent-button.tone-needs, .agent-button.tone-needs:hover:not(:disabled) { border-color: var(--warning-line); background: var(--warning-soft); color: var(--warning-ink); }
+.agent-button.tone-needs .agent-dot { background: var(--warning); }
+.agent-button.tone-failed .agent-dot { background: var(--danger); }
+.agent-panel { width: min(380px, 45%); display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); background: var(--canvas); }
+.agent-window-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-panel .chat-thread { padding: 14px; gap: 10px; }
+.agent-panel .bubble.user { padding: 9px 12px; font-size: 13.5px; }
+.agent-panel .bubble-markdown { font-size: 14.5px; }
+.agent-panel .composer { display: flex; flex-direction: column; gap: 6px; padding: 0 12px 12px; }
+.agent-panel .composer-card { flex-direction: row; align-items: flex-end; gap: 8px; padding: 7px 7px 7px 12px; }
+.agent-panel .composer-input { flex: 1; min-width: 0; min-height: 34px; padding: 6px 0; }
+.agent-panel .composer-send-btn { flex: none; }
+/* Narrow window: the panel comes up from the bottom instead. */
+@container (max-width: 640px) {
+  .subwindow-body { flex-direction: column; }
+  .agent-panel { width: auto; height: 60%; border-left: 0; border-top: 1px solid var(--line); }
+  /* Leaves room for the settings button in the bottom-left corner. */
+  .agent-panel .composer { padding-left: 56px; }
+}

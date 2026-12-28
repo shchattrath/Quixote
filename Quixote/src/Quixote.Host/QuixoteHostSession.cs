@@ -25,6 +25,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     2. Durable state (0 LLM calls): load on mount with `const { state, revision } = await window.quixote.getState()` and save local edits (sliders, drags, checkboxes, drawing, forms) with `await window.quixote.commitState({ state: nextState, expectedRevision: revision })` (or `commitState(nextState, revision)`). Show non-blocking inline save status (`Saving…` / `Saved` / error), keep local edits intact on failure, and on `err.code === "STALE_REVISION"` re-read `getState()` to merge before retrying `commitState`.
     3. Agent-steerable tools: call `await window.quixote.registerTools([{ name, description, inputSchema, mutatesState }])` and handle calls in `window.quixote.onToolCall(async ({ tool, args, expectedRevision }) => ({ result, nextState, expectedRevision }))`. Inspect/call via `qx win state <id>`, `qx win tools <id>`, `qx win call <id> <tool> '<json>'`, `qx win data <id> --json '{}'`.
     4. Open-ended AI controls: embed natural-language inputs directly inside native controls (e.g. a dropdown or pill) and call `await window.quixote.send(action, input, summary)` only when the user explicitly requests AI help — each window has its own persistent subagent, so avoid gimmicky third-person "Ask AI" buttons.
+    5. Showing your agent inside the window (optional): `window.quixote.onAgent(({ status, thought, thoughts, actions, reply, queued, error }) => ...)` gives live progress of this window's subagent; `thoughts` is the last few, oldest first, for a "Show more"; `status` is `idle`, `working`, `needs_approval` or `failed`. Draw it where it belongs (for example under the current work item) and call `window.quixote.openChat()` from an expand control to open the full chat. Using `onAgent` hides Quixote's toolbar Chat button (it returns only for approvals and failures), so use it only when the user wants the window itself to report on the agent (its thinking, or that it is waiting or failed), and then keep an always-visible control that calls `openChat()`. For an ordinary spinner or status line, do not call `onAgent`. Approvals are answered in Quixote's chat, never in the window. Without `onAgent`, the Chat button is there automatically.
     """;
   private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
   private static readonly Lazy<WindowTemplates> Templates =
@@ -129,7 +130,9 @@ public sealed class QuixoteHostSession : IAsyncDisposable
           defaultInactivityTimeout: options.InactivityTimeout,
           autoApprovePermission: QxWinPermissionPolicy.TryAutoApprove);
     var thread = new AgentThreadService(runtimeFactory(), options.SessionFraming);
-    var windowAgents = new WindowAgentPool(runtimeFactory);
+    var windowAgents = new WindowAgentPool(
+      runtimeFactory,
+      onChanged: windowId => thread.Notify("window_agent", new { windowId }));
     var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
     var uiApprovalToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
     var scriptsDir = ResolveScriptsDirectory();
@@ -257,18 +260,32 @@ public sealed class QuixoteHostSession : IAsyncDisposable
           ["QUIXOTE_HOST_URL"] = WebUiUrl,
           ["QUIXOTE_SESSION_TOKEN"] = SessionToken
         };
-        var snapshot = await _thread.StartAsync(
-          body.Cwd,
-          body.McpServers,
-          new RuntimeStartOptions(
-            body.ProviderId,
-            body.Model,
-            body.ReasoningEffort,
-            body.AllowAllActions,
-            Environment: env,
-            PrependPathDirectory: _scriptsDirectory),
-          reset: body.Reset,
-          ct: _stop.Token).ConfigureAwait(false);
+        var cleared = body.Reset ? _thread.ListWindows(includeClosed: true) : [];
+        SessionSnapshot snapshot;
+        try
+        {
+          snapshot = await _thread.StartAsync(
+            body.Cwd,
+            body.McpServers,
+            new RuntimeStartOptions(
+              body.ProviderId,
+              body.Model,
+              body.ReasoningEffort,
+              body.AllowAllActions,
+              Environment: env,
+              PrependPathDirectory: _scriptsDirectory),
+            reset: body.Reset,
+            ct: _stop.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+          // Windows are cleared before the provider starts, so their agents go even if that fails.
+          foreach (var window in cleared)
+          {
+            _ = _windowAgents.CloseWindowAsync(window.Id);
+          }
+        }
+
         await WriteJsonAsync(res, 200, snapshot).ConfigureAwait(false);
         return;
       }
@@ -530,6 +547,12 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     if (path.StartsWith(prefix, StringComparison.Ordinal))
     {
       var segments = path[prefix.Length..].Split('/', StringSplitOptions.RemoveEmptyEntries);
+      if (segments.Length >= 2 && string.Equals(segments[1], "agent", StringComparison.Ordinal))
+      {
+        await HandleWindowAgentRouteAsync(req, res, segments).ConfigureAwait(false);
+        return;
+      }
+
       if (segments.Length == 2 &&
           string.Equals(segments[1], "frame", StringComparison.Ordinal) &&
           req.HttpMethod == "GET")
@@ -693,6 +716,122 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     }
 
     await WriteJsonAsync(res, 404, new { error = "Not found." }).ConfigureAwait(false);
+  }
+
+  private void RunWindowAgent(string id, string promptText)
+  {
+    var mainSnap = _thread.GetSnapshot();
+    var providerId = !string.IsNullOrWhiteSpace(mainSnap.ProviderId)
+      ? mainSnap.ProviderId
+      : ProviderCatalog.BuiltIn.Values.FirstOrDefault()?.Id ?? "copilot";
+    var cwd = !string.IsNullOrWhiteSpace(mainSnap.Cwd)
+      ? mainSnap.Cwd
+      : Directory.GetCurrentDirectory();
+    var env = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+      ["QUIXOTE_HOST_URL"] = WebUiUrl,
+      ["QUIXOTE_SESSION_TOKEN"] = SessionToken
+    };
+    var startOptions = new RuntimeStartOptions(
+      providerId,
+      mainSnap.CurrentModelId,
+      ReasoningEffort: null,
+      AllowAllActions: false,
+      Environment: env,
+      PrependPathDirectory: _scriptsDirectory);
+    var windowFraming =
+      $"You are a dedicated subagent for Quixote interactive window '{id}'. " +
+      $"Inspect state with `qx win state {id}`, list tools with `qx win tools {id}`, and mutate via `qx win call {id} <tool> '<json>'`.";
+
+    var turn = _windowAgents.SendActionAsync(id, promptText, cwd, startOptions, windowFraming, _stop.Token);
+    _ = ReportWindowAgentAsync(id, turn);
+  }
+
+  private async Task ReportWindowAgentAsync(string id, Task turn)
+  {
+    try
+    {
+      await turn.ConfigureAwait(false);
+    }
+    catch (Exception ex) when (ex is not OperationCanceledException)
+    {
+      ReportWindowAgentError(id, ex);
+    }
+  }
+
+  private void ReportWindowAgentError(string id, Exception ex)
+  {
+    try
+    {
+      _thread.PatchWindow(id, new JsonObject { ["error"] = $"Window agent error: {ex.Message}" });
+    }
+    catch
+    {
+      // Window may have been closed concurrently.
+    }
+  }
+
+  // What the user sees and does about a window's own agent. Window code and agents cannot act here.
+  private async Task HandleWindowAgentRouteAsync(HttpListenerRequest req, HttpListenerResponse res, string[] segments)
+  {
+    var id = Uri.UnescapeDataString(segments[0]);
+    if (_thread.GetWindow(id) is not { } window || string.Equals(window.Status, "closed", StringComparison.Ordinal))
+    {
+      throw new KeyNotFoundException($"Window '{id}' not found.");
+    }
+
+    if (segments.Length == 2 && req.HttpMethod == "GET")
+    {
+      await WriteJsonAsync(res, 200, _windowAgents.View(id)).ConfigureAwait(false);
+      return;
+    }
+
+    if (req.HttpMethod != "POST")
+    {
+      await WriteJsonAsync(res, 404, new { error = "Not found." }).ConfigureAwait(false);
+      return;
+    }
+
+    if (!string.IsNullOrEmpty(req.Headers["Authorization"]) ||
+        !string.IsNullOrEmpty(req.Headers["X-Quixote-Frame-Token"]) ||
+        !string.Equals(req.Headers["Origin"]?.TrimEnd('/'), WebUiUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase) ||
+        !HasValidUiApprovalToken(req))
+    {
+      await WriteJsonAsync(res, 403, new { error = "Only the user can do this, in the app." }).ConfigureAwait(false);
+      return;
+    }
+
+    switch (segments)
+    {
+      case [_, _, "message"]:
+        var message = await ReadJsonAsync<WindowAgentMessageRequest>(req).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(message.Text))
+        {
+          throw new ArgumentException("Message text is required.");
+        }
+        try
+        {
+          RunWindowAgent(id, message.Text.Trim());
+        }
+        catch (WindowBridgeException full)
+        {
+          await WriteJsonAsync(res, full.HttpStatus, new { error = full.Message }).ConfigureAwait(false);
+          return;
+        }
+        break;
+      case [_, _, "stop"]:
+        await _windowAgents.StopTurnsAsync(id, _stop.Token).ConfigureAwait(false);
+        break;
+      case [_, _, "permissions", var requestId]:
+        var answer = await ReadJsonAsync<PermissionResponseRequest>(req).ConfigureAwait(false);
+        await _windowAgents.RespondPermissionAsync(id, Uri.UnescapeDataString(requestId), answer.OptionId, _stop.Token).ConfigureAwait(false);
+        break;
+      default:
+        await WriteJsonAsync(res, 404, new { error = "Not found." }).ConfigureAwait(false);
+        return;
+    }
+
+    await WriteJsonAsync(res, 200, new { ok = true }).ConfigureAwait(false);
   }
 
   private async Task<bool> TryHandleWindowBridgeRouteAsync(
@@ -952,53 +1091,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
           ? $"[Window Action: windowId={id}, action={action}, revision={snap.Revision}]\n{inputJson}"
           : $"[Window Action: windowId={id}, action={action}, revision={snap.Revision}] {summary}\n{inputJson}";
 
-        var mainSnap = _thread.GetSnapshot();
-        var providerId = !string.IsNullOrWhiteSpace(mainSnap.ProviderId)
-          ? mainSnap.ProviderId
-          : ProviderCatalog.BuiltIn.Values.FirstOrDefault()?.Id ?? "copilot";
-        var cwd = !string.IsNullOrWhiteSpace(mainSnap.Cwd)
-          ? mainSnap.Cwd
-          : Directory.GetCurrentDirectory();
-        var env = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-          ["QUIXOTE_HOST_URL"] = WebUiUrl,
-          ["QUIXOTE_SESSION_TOKEN"] = SessionToken
-        };
-        var startOptions = new RuntimeStartOptions(
-          providerId,
-          mainSnap.CurrentModelId,
-          ReasoningEffort: null,
-          AllowAllActions: false,
-          Environment: env,
-          PrependPathDirectory: _scriptsDirectory);
-        var windowFraming =
-          $"You are a dedicated subagent for Quixote interactive window '{id}'. " +
-          $"Inspect state with `qx win state {id}`, list tools with `qx win tools {id}`, and mutate via `qx win call {id} <tool> '<json>'`.";
-
-        _ = Task.Run(async () =>
-        {
-          try
-          {
-            await _windowAgents.SendActionAsync(
-              id,
-              promptText,
-              cwd,
-              startOptions,
-              windowFraming,
-              ct: _stop.Token).ConfigureAwait(false);
-          }
-          catch (Exception ex) when (ex is not OperationCanceledException)
-          {
-            try
-            {
-              _thread.PatchWindow(id, new JsonObject { ["error"] = $"Window agent error: {ex.Message}" });
-            }
-            catch
-            {
-              // Window may have been closed concurrently.
-            }
-          }
-        });
+        RunWindowAgent(id, promptText);
 
         await WriteJsonAsync(res, 202, new
         {
@@ -1261,4 +1354,5 @@ public sealed class QuixoteHostSession : IAsyncDisposable
   private sealed record SetModelRequest(string ModelId);
   private sealed record PermissionResponseRequest(string? OptionId, bool AllowAllForSession = false);
   private sealed record SetWindowInternetRequest(bool Approved);
+  private sealed record WindowAgentMessageRequest(string? Text);
 }

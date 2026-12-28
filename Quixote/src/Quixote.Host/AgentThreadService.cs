@@ -882,6 +882,9 @@ public sealed class AgentThreadService : IAsyncDisposable
     _streamThought.Clear();
   }
 
+  /// <summary>Sends an app-level event to this thread's subscribers.</summary>
+  public void Notify(string type, object payload) => Broadcast(type, payload);
+
   private void Broadcast(string type, object payload)
   {
     var evt = new SseEvent(type, JsonSerializer.Serialize(payload, JsonOptions));

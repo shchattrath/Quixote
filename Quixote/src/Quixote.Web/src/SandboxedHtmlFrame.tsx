@@ -20,6 +20,10 @@ export interface SandboxedHtmlFrameProps {
   reloadKey?: number;
   onRequestInternet?: (reason: string) => void;
   internetDecision?: { seq: number; approved: boolean } | null;
+  /** Sent to the window once it has asked for it with quixote.onAgent. */
+  agentActivity?: object | null;
+  onAgentSubscribe?: () => void;
+  onOpenChat?: () => void;
 }
 
 function withThemeBase(html: string, theme: "light" | "dark"): string {
@@ -45,6 +49,9 @@ export function SandboxedHtmlFrame({
   reloadKey = 0,
   onRequestInternet,
   internetDecision,
+  agentActivity,
+  onAgentSubscribe,
+  onOpenChat,
 }: SandboxedHtmlFrameProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const resolvedToken = frameToken ?? extractFrameToken(src);
@@ -63,6 +70,29 @@ export function SandboxedHtmlFrame({
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [onRequestInternet]);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return;
+      const type = (event.data as { type?: unknown } | null)?.type;
+      if (type === "qx:agent_subscribe") {
+        onAgentSubscribe?.();
+        // A page that reloaded itself has the same address, so nothing else would resend this.
+        if (activityRef.current) iframeRef.current.contentWindow?.postMessage({ type: "qx:agent", agent: activityRef.current }, "*");
+      }
+      // Only on the user's own click inside this window: a window must not open the chat by itself.
+      const owner = iframeRef.current.ownerDocument; // a popped-out window has its own
+      if (type === "qx:open_chat" && owner.activeElement === iframeRef.current && owner.defaultView?.navigator.userActivation?.isActive) onOpenChat?.();
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [onAgentSubscribe, onOpenChat]);
+
+  const activityRef = useRef(agentActivity);
+  activityRef.current = agentActivity;
+  useEffect(() => {
+    if (agentActivity) iframeRef.current?.contentWindow?.postMessage({ type: "qx:agent", agent: agentActivity }, "*");
+  }, [agentActivity]);
 
   useEffect(() => {
     if (!internetDecision) return;

@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, Play, RotateCw, Square } from "lucide-react";
+import { Play, RotateCw, Square } from "lucide-react";
 import { ActivityStack, ThinkingIndicator } from "./ActivityStack";
 import { api } from "./api";
 import { FollowUpQueue } from "./FollowUpQueue";
 import { isTurnActive, useFollowUpQueue } from "./useFollowUpQueue";
-import { ChatWindowCard } from "./ChatWindowCard";
-import { MarkdownContent } from "./MarkdownContent";
+import { ComposerSendButton, MessageItem, PermissionCard } from "./ChatParts";
 import { SettingsMenu } from "./SettingsMenu";
 import { SubwindowRunner } from "./SubwindowRunner";
 import { DockWorkspace } from "./DockWorkspace";
@@ -561,58 +560,13 @@ export default function App() {
         {showStandaloneThinking && <ThinkingIndicator />}
 
         {session.pendingPermissions.map((permission) => (
-          <section
-            className="perm-card"
-            data-testid={`permission-card:${permission.requestId}`}
-            aria-label={`Permission requested: ${permission.title}`}
-            aria-live="polite"
+          <PermissionCard
             key={permission.requestId}
-          >
-            <div className="perm-head">
-              <span className="pill soft">Permission needed</span>
-              <b tabIndex={0}>{permission.title}</b>
-            </div>
-            {permission.detail && (
-              <pre className="code perm-detail" tabIndex={0}>
-                {permission.detail}
-              </pre>
-            )}
-            <div className="row wrap">
-              {permission.options.map((option) => (
-                <button
-                  key={option.optionId}
-                  type="button"
-                  className={option.kind.toLowerCase().includes("allow") ? "btn primary" : "btn"}
-                  data-testid={`permission-option:${permission.requestId}:${option.optionId}`}
-                  disabled={busy}
-                  onClick={() => handlePermission(permission.requestId, option.optionId)}
-                >
-                  {option.name}
-                </button>
-              ))}
-              {pickAllowOptionId(permission.options) && (
-                <button
-                  type="button"
-                  className="btn"
-                  data-testid={`permission-allow-all:${permission.requestId}`}
-                  title="Approve this and remaining permission prompts for this session"
-                  disabled={busy}
-                  onClick={() => handleAllowAll(permission)}
-                >
-                  Allow all (session)
-                </button>
-              )}
-              <button
-                type="button"
-                className="btn"
-                data-testid={`permission-deny:${permission.requestId}`}
-                disabled={busy}
-                onClick={() => handlePermission(permission.requestId, null)}
-              >
-                Cancel
-              </button>
-            </div>
-          </section>
+            permission={permission}
+            disabled={busy}
+            onPick={(optionId) => handlePermission(permission.requestId, optionId)}
+            onAllowAll={() => handleAllowAll(permission)}
+          />
         ))}
       </main>
 
@@ -797,100 +751,5 @@ export default function App() {
         onSelectModel={handleSelectModel}
       />
     </div>
-  );
-}
-
-type ComposerSendMode = "send" | "stop";
-
-function ComposerSendButton({
-  mode,
-  sendLabel,
-  disabled,
-  onSend,
-  onStop,
-}: {
-  mode: ComposerSendMode;
-  sendLabel: string;
-  disabled: boolean;
-  onSend: () => void;
-  onStop: () => void;
-}) {
-  const isStop = mode === "stop";
-  const label = isStop ? "Cancel turn" : sendLabel;
-  const title = isStop ? "Cancel current turn" : sendLabel;
-
-  return (
-    <button
-      type="button"
-      className="btn primary composer-send-btn"
-      data-testid="chat-send"
-      data-mode={mode}
-      aria-label={label}
-      title={title}
-      disabled={disabled}
-      onClick={isStop ? onStop : onSend}
-    >
-      <span className="composer-send-icon composer-send-icon-arrow" aria-hidden="true">
-        <ArrowUp size={16} strokeWidth={2.2} />
-      </span>
-      <span className="composer-send-icon composer-send-icon-stop" aria-hidden="true">
-        <Square size={12} strokeWidth={1.8} fill="currentColor" />
-      </span>
-    </button>
-  );
-}
-
-function MessageItem({
-  message,
-  windows,
-  theme,
-  isSystemNote = false,
-  onOpenAsTab,
-}: {
-  message: SessionMessage;
-  windows?: Record<string, ChatWindow>;
-  theme: Theme;
-  isSystemNote?: boolean;
-  onOpenAsTab?: (win: ChatWindow) => void;
-}) {
-  const time = new Date(message.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-
-  if (message.role === "user") {
-    return (
-      <article className="bubble user" data-testid={`message:user:${message.id}`}>
-        <div className="bubble-time">You · {time}</div>
-        <div className="bubble-text">{message.text}</div>
-      </article>
-    );
-  }
-
-  if (message.role === "window") {
-    const win = message.windowId ? windows?.[message.windowId] : undefined;
-    if (!win) return null;
-    return <ChatWindowCard window={win} theme={theme} onOpenAsTab={onOpenAsTab} />;
-  }
-
-  if (isSystemNote) {
-    return (
-      <div
-        className="system-note"
-        data-testid={`message:assistant:${message.id}`}
-        data-system-note="true"
-        role="status"
-      >
-        <span className="system-note-dot" aria-hidden="true" />
-        <span className="system-note-text">{message.text}</span>
-        <span className="system-note-time">{time}</span>
-      </div>
-    );
-  }
-
-  return (
-    <article className="bubble agent" data-testid={`message:assistant:${message.id}`}>
-      <div className="bubble-main">
-        <MarkdownContent text={message.text} />
-        <div className="bubble-time">{time}</div>
-      </div>
-    </article>
   );
 }

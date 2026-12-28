@@ -150,7 +150,7 @@ public static partial class HtmlWindowFrameRenderer
   private static string BuildBridgeScript(string idJson, string themeJson, string initialDataJson, bool internetApproved) => $$$"""
     <script data-quixote-bridge>
     (function(){
-      var id={{{idJson}}},theme={{{themeJson}}},data={{{initialDataJson}}},hasInternet={{{(internetApproved ? "true" : "false")}}},dCbs=[],tCbs=[],iCbs=[],toolHandler=null,rpcSeq=0,pending={},gen=0;
+      var id={{{idJson}}},theme={{{themeJson}}},data={{{initialDataJson}}},hasInternet={{{(internetApproved ? "true" : "false")}}},dCbs=[],tCbs=[],iCbs=[],toolHandler=null,aCbs=[],agent=null,rpcSeq=0,pending={},gen=0;
       var sendToHost=function(m){try{parent.postMessage(m,"*")}catch(_){}};
       var rpc=function(op,payload){
         return new Promise(function(resolve,reject){
@@ -166,6 +166,8 @@ public static partial class HtmlWindowFrameRenderer
         get hasInternet(){return hasInternet},
         onData:function(fn){if(typeof fn==="function"){dCbs.push(fn);fn(data)}},
         onTheme:function(fn){if(typeof fn==="function"){tCbs.push(fn);fn(theme)}},
+        onAgent:function(fn){if(typeof fn!=="function")return;aCbs.push(fn);if(agent)fn(agent);else sendToHost({type:"qx:agent_subscribe",id:id})},
+        openChat:function(){sendToHost({type:"qx:open_chat",id:id})},
         requestInternet:function(reason){
           if(hasInternet)return Promise.resolve(true);
           return new Promise(function(resolve){
@@ -183,6 +185,7 @@ public static partial class HtmlWindowFrameRenderer
       window.addEventListener("message",function(e){
         var m=e&&e.data;if(!m||typeof m!=="object")return;
         if(m.type==="qx:data"){data=m.data;dCbs.forEach(function(fn){fn(data)})}
+        else if(m.type==="qx:agent"){agent=m.agent;aCbs.forEach(function(fn){fn(agent)})}
         else if(m.type==="qx:internet_result"){
           var approved=Boolean(m.approved);if(approved)hasInternet=true;
           var list=iCbs.splice(0,iCbs.length);list.forEach(function(fn){fn(approved)});
