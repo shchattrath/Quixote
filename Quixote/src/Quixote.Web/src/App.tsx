@@ -38,6 +38,7 @@ import type {
 type Theme = "light" | "dark";
 
 const THEME_STORAGE_KEY = "quixote-theme";
+const TABS_STORAGE_KEY = "quixote-tabs";
 
 function readInitialTheme(): Theme {
   try {
@@ -96,6 +97,8 @@ export default function App() {
   const hadDisconnectRef = useRef(false);
   const sessionEpochRef = useRef(0);
   const openingStateEpoch = useRef(0);
+  const tabsRestoredRef = useRef(false);
+  const [tabsRestored, setTabsRestored] = useState(false);
   const turnCompletedRef = useRef<(stopReason?: string, error?: string | null) => void>(() => {});
   const adoptSessionRef = useRef<() => void>(() => {});
 
@@ -150,6 +153,7 @@ export default function App() {
       setProviderId((current) => current || snapshot.providerId || health.providers[0]?.id || "");
       setCwd((current) => current || snapshot.cwd || "");
       setError("");
+      restoreTabs(snapshot);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
@@ -158,6 +162,20 @@ export default function App() {
   useEffect(() => {
     void loadInitial();
   }, [loadInitial]);
+
+  // Which tabs are open survives a page reload. Only ids are kept: the content comes from the host again.
+  useEffect(() => {
+    if (!tabsRestored || !session.sessionId) return;
+    const ids = workspace.windows.filter((w) => !w.isPinned).map((w) => w.id);
+    try {
+      window.sessionStorage.setItem(
+        TABS_STORAGE_KEY,
+        JSON.stringify({ sessionId: session.sessionId, ids, active: workspace.activeWindowId }),
+      );
+    } catch {
+      // Ignore storage access errors.
+    }
+  }, [tabsRestored, workspace, session.sessionId]);
 
   useEffect(() => {
     const bump = () => {
@@ -503,7 +521,26 @@ export default function App() {
     setWorkspace((current) => closeWorkspaceWindow(current, id));
   };
 
-  const handleOpenChatWindowAsTab = (win: ChatWindow) => {
+  function restoreTabs(snapshot: SessionSnapshot) {
+    if (tabsRestoredRef.current) return;
+    tabsRestoredRef.current = true;
+    setTabsRestored(true);
+    try {
+      const saved = JSON.parse(window.sessionStorage.getItem(TABS_STORAGE_KEY) ?? "null");
+      if (!saved || saved.sessionId !== snapshot.sessionId) return;
+      for (const id of saved.ids as string[]) {
+        const win = snapshot.windows?.[id];
+        if (win && win.status !== "closed") handleOpenChatWindowAsTab(win);
+      }
+      setWorkspace((current) =>
+        current.windows.some((w) => w.id === saved.active) ? { ...current, activeWindowId: saved.active } : current,
+      );
+    } catch {
+      // A broken or blocked store only means no tabs come back.
+    }
+  }
+
+  function handleOpenChatWindowAsTab(win: ChatWindow) {
     const htmlContent =
       typeof win.payload?.html === "string"
         ? win.payload.html
@@ -527,7 +564,7 @@ export default function App() {
         { activate: true },
       ),
     );
-  };
+  }
 
   const chatPane = (
     <>
