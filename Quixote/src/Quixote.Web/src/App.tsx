@@ -489,6 +489,18 @@ export default function App() {
     }));
   }, [workspace.windows.length]);
 
+  // Open tabs follow the agent: a renamed window is renamed, a closed one leaves.
+  useEffect(() => {
+    setWorkspace((current) =>
+      current.windows.reduce((next, tab) => {
+        const live = session.windows?.[tab.id];
+        if (live?.status === "closed") return closeWorkspaceWindow(next, tab.id);
+        if (!live || live.title === tab.title) return next;
+        return { ...next, windows: next.windows.map((w) => (w.id === tab.id ? { ...w, title: live.title } : w)) };
+      }, current),
+    );
+  }, [session.windows]);
+
   const handleSelectWorkspaceWindow = (id: string) => {
     setWorkspace((current) => ({ ...current, activeWindowId: id }));
   };

@@ -96,4 +96,10 @@ test("a window open in a tab follows the agent's changes", async ({ page }) => {
   await host.emit("window_patched", patched(3, "step two"));
   await expect(frame.locator("#line")).toHaveText("step two");
   await expect(frame.locator("#typed")).toHaveValue("still here"); // no reload
+
+  await host.emit("window_patched", { ...patched(4, "step two"), title: "Renamed" });
+  await expect(page.getByRole("tab", { name: "Renamed" })).toBeVisible();
+  await host.emit("window_closed", { id: "w2" });
+  await expect(page.getByTestId("subwindow-iframe-w2")).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Renamed" })).toHaveCount(0);
 });
