@@ -194,7 +194,7 @@ textarea{min-height:56px;resize:vertical}
       h("div", { class: "top" },
         where === "finished" ? null : btn("", "grip", "☰", { class: "plain grip", "data-grip": item.id, "aria-label": "Move " + item.label + ". Use up and down arrow keys." }),
         btn("toggle", "title", [h("span", { "aria-hidden": "true" }, shown ? "▾" : "▸"), h("span", { class: "grow" }, item.label)], { class: "plain title", "data-id": "i:" + item.id, "aria-expanded": String(shown) }),
-        where !== "finished" && window.quixote.askAgent ? btn("start", "start", "Start", { class: "start", "data-item": item.id, "aria-label": "Start " + item.label }) : null),
+        where !== "finished" && window.quixote.askAgent ? btn("start", "start", asked[item.id] || "Start", { class: "start", "data-item": item.id, disabled: asked[item.id] ? "" : undefined, "aria-label": (asked[item.id] || "Start") + " " + item.label }) : null),
       shown ? h("div", { class: "body", "data-key": "body" }, specBox(item), actions(item, v, false)) : null);
   }
   function current(v) {
@@ -225,6 +225,7 @@ textarea{min-height:56px;resize:vertical}
       h("div", { class: "bar" + (state === "Blocked" || state === "Error" ? " wait" : ""), "data-key": "bar" }, h("span", { class: "light" }), h("b", { role: "status" }, state), h("span", { class: "small grow" }, ago())),
       data.error ? h("div", { "data-key": "error" }, data.error) : null,
       failed ? h("div", { class: "bar", "data-key": "failed", role: "alert" }, h("span", { class: "grow" }, "Could not save your change."), btn("retry", "retry", "Try again")) : null,
+      note ? h("div", { "data-key": "note", role: "alert" }, note) : null,
       h("h2", { "data-key": "h:now" }, "Now"),
       v.now ? current(v) : h("div", { class: "small", "data-key": "idle" }, "Nothing in progress."),
       h("div", { class: "foot", "data-key": "addbar", style: "border:0;justify-content:flex-end" }, btn("add", "add", adding ? "Cancel" : "+ Add item")),
@@ -290,15 +291,28 @@ textarea{min-height:56px;resize:vertical}
     main.querySelector('[data-act="add"]').focus();
   }
   // Only the agent's main chat can start work; the user confirms what gets sent.
+  var asked = {}, note = "";
   function start(id) {
     var v = view(), item = v.upNext.concat(v.backlog).find(function (x) { return x.id === id; });
     if (!item) return;
+    var spec = String(item.spec || "").replace(/\s+/g, " ").trim();
+    if (spec.length > 500) spec = spec.slice(0, 500) + "… (full spec in the tracker)";
+    note = "";
     save();
     queue.then(function () {
-      return window.quixote.askAgent('Start this task from my tracker now: "' + item.label + '" (id ' + item.id + ").\n" +
-        (item.spec ? "Spec: " + item.spec + "\n" : "") +
-        "First apply my pending edits from the window's state, then move the task to Now and keep the tracker updated as you work.");
-    }).catch(function () {});
+      if (failed) return; // the "Could not save" bar is already showing
+      return window.quixote.askAgent('Start "' + String(item.label).slice(0, 200) + '" from my tracker (item ' + item.id.slice(0, 80) + ").\n" +
+        (spec ? "Spec: " + spec + "\n" : "") +
+        "Apply my pending tracker edits, move it to Now, and keep the tracker updated.").then(function (r) {
+          if (!r || r.result === "cancelled") return;
+          asked[id] = r.result === "queued" ? "Queued" : r.result === "drafted" ? "In chat box" : "Sent";
+          if (r.result === "drafted") note = "The chat was not ready. Open Chat and press send.";
+          render();
+        });
+    }).catch(function () {
+      note = "Could not start it. Ask the agent in chat.";
+      render();
+    });
   }
   main.addEventListener("click", function (e) {
     var b = e.target.closest("button[data-act]");

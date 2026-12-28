@@ -309,13 +309,14 @@ test("Start asks the agent to begin a queued task", async ({ page }) => {
   await expect(page.getByRole("button", { name: /^Start / })).toHaveCount(0); // older hosts
   await page.evaluate(() => {
     (window as any).asked = [];
-    (window as any).quixote.askAgent = async (text: string) => (window as any).asked.push(text);
+    (window as any).quixote.askAgent = async (text: string) => ((window as any).asked.push(text), { sent: true, result: "sent" });
   });
   const data = example();
   await push(page, data);
   await page.getByRole("button", { name: `Start ${data.upNext[0].label}` }).click();
   await expect.poll(() => page.evaluate(() => (window as any).asked.length)).toBe(1);
   expect(await page.evaluate(() => (window as any).asked[0])).toContain(data.upNext[0].label);
+  await expect(page.getByRole("button", { name: `Sent ${data.upNext[0].label}` })).toBeDisabled();
   await page.setViewportSize({ width: 280, height: 700 });
   expect(await overflow(page)).toEqual({ wide: 0, clipped: [] });
 });

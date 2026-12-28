@@ -84,16 +84,30 @@ export function useWindowBridgeRelay({ iframeRef, windowId, frameToken }: Bridge
             return;
           }
           if (msg.op === "askAgent") {
-            // Starts work in the main chat, so the user sees the exact message and decides.
-            const text = typeof payload.text === "string" ? payload.text.trim() : "";
-            if (!text || text.length > 8000) {
-              reply(rid, false, undefined, { code: "BAD_TEXT", message: "The message must be 1 to 8000 characters." });
+            // Starts work in the main chat: only on the user's own click, and they see all of it.
+            const frame = iframeRef.current;
+            const owner = frame?.ownerDocument; // a popped-out window has its own
+            if (!owner?.defaultView || owner.activeElement !== frame || !owner.defaultView.navigator.userActivation?.isActive) {
+              reply(rid, false, undefined, { code: "NO_CLICK", message: "Only a click in the window can ask the agent." });
               return;
             }
-            const message = `${text}\n(From window ${windowId})`;
-            const sent = window.confirm(`Send this to the agent?\n\n${message}`);
-            if (sent) window.dispatchEvent(new CustomEvent("quixote:ask-agent", { detail: { text: message } }));
-            reply(rid, true, { sent });
+            // Control and direction-changing characters could make the dialog show something else.
+            const text = String(payload.text ?? "")
+              .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, " ")
+              .trim();
+            // Short enough that the confirm dialog does not cut it off.
+            if (!text || text.length > 1200 || text.split("\n").length > 15) {
+              reply(rid, false, undefined, { code: "BAD_TEXT", message: "Keep it under 1200 characters and 15 lines." });
+              return;
+            }
+            const message = `From window ${windowId}:\n${text}`;
+            const detail = { text: message, result: "drafted" };
+            if (!owner.defaultView.confirm(`Send this to the agent?\n\n${message}`)) {
+              reply(rid, true, { sent: false, result: "cancelled" });
+              return;
+            }
+            window.dispatchEvent(new CustomEvent("quixote:ask-agent", { detail }));
+            reply(rid, true, { sent: detail.result !== "drafted", result: detail.result });
             return;
           }
           if (msg.op === "getState") {

@@ -407,15 +407,25 @@ export default function App() {
   };
 
   // A window asked, and the user agreed. Same path as typing it in the chat.
-  const askAgentRef = useRef<(text: string) => void>(() => {});
+  const askAgentRef = useRef<(text: string) => string>(() => "drafted");
   askAgentRef.current = (text) => {
     const keep = () => setDraft((current) => (current ? `${current}\n${text}` : text));
-    if (canCompose && willQueue) queue.add(text);
-    else if (canSend && !busy) sendPrompt(text, keep);
-    else keep();
+    if (canCompose && willQueue) {
+      queue.add(text);
+      return "queued";
+    }
+    if (canSend && !busy) {
+      sendPrompt(text, keep);
+      return "sent";
+    }
+    keep();
+    return "drafted";
   };
   useEffect(() => {
-    const onAsk = (event: Event) => askAgentRef.current((event as CustomEvent<{ text: string }>).detail.text);
+    const onAsk = (event: Event) => {
+      const { detail } = event as CustomEvent<{ text: string; result: string }>;
+      detail.result = askAgentRef.current(detail.text);
+    };
     window.addEventListener("quixote:ask-agent", onAsk);
     return () => window.removeEventListener("quixote:ask-agent", onAsk);
   }, []);
