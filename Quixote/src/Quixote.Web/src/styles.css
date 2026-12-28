@@ -2530,7 +2530,7 @@ select.input { width: auto; cursor: pointer; }
   }
 }
 
-/* Dynamic Workspace: Tab Bar, Split View & Sandboxed Subwindow Runner */
+/* Dynamic Workspace: Windows & Sandboxed Subwindow Runner */
 .compact-btn {
   padding: 4px 8px;
   font-size: 11.5px;
@@ -2568,7 +2568,6 @@ select.input { width: auto; cursor: pointer; }
 
 .subwindow-toolbar {
   flex-wrap: wrap;
-  gap: 6px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2606,9 +2605,9 @@ select.input { width: auto; cursor: pointer; }
 
 .subwindow-toolbar-actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
 }
 
 .subwindow-iframe {

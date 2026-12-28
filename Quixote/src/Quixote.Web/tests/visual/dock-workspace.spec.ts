@@ -66,7 +66,7 @@ test("a popped-out window can save, follows the theme, and comes back when close
 
   await popout.close({ runBeforeUnload: true });
   await expect(page.getByRole("tab", { name: "Report a" })).toBeVisible();
-  await expect(page.locator(".flexlayout__float_window, .flexlayout__floating_window")).toHaveCount(0);
+  await expect(page.locator(".flexlayout__float_window")).toHaveCount(0);
   await expect(page.frameLocator('[data-testid="subwindow-iframe-a"]').getByRole("button", { name: "Save" })).toBeVisible();
 });
 
@@ -85,8 +85,30 @@ test("three panes in a small window all stay on screen, with the send button ins
   await page.mouse.up();
   await expect(page.locator(".flexlayout__splitter")).toHaveCount(2);
   await page.setViewportSize({ width: 700, height: 600 });
+  const spill = () => page.locator(".dock-pane .subwindow-toolbar").evaluateAll((bars) =>
+    bars.flatMap((bar) => [...bar.querySelectorAll("button")].filter((b) => b.getBoundingClientRect().right > bar.getBoundingClientRect().right + 1)).length);
   await expect.poll(async () => Math.max(...(await page.locator(".flexlayout__tabset").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().right))))).toBeLessThanOrEqual(701);
+  expect(await spill()).toBe(0);
   const card = (await page.locator(".composer-card").boundingBox())!;
   const send = (await page.getByRole("button", { name: "Send" }).boundingBox())!;
   expect(send.x + send.width).toBeLessThanOrEqual(card.x + card.width);
+});
+
+test("a tab replaces the chat, and returning to the chat rebuilds it", async ({ page }) => {
+  const { open } = await openApp(page);
+  await open("a");
+  await page.getByRole("tab", { name: "Report a" }).click();
+  await expect(page.getByTestId("message-list")).toHaveCount(0);
+  await page.getByRole("tab", { name: "Chat" }).click();
+  await expect(page.getByTestId("message-list")).toBeVisible();
+});
+
+test("turning Split View off keeps the window you were using on screen", async ({ page }) => {
+  const { open } = await openApp(page);
+  await open("a");
+  const toggle = page.getByTestId("toggle-split-view");
+  await toggle.click();
+  await page.getByRole("tab", { name: "Report a" }).click();
+  await toggle.click();
+  await expect(page.getByRole("tab", { name: "Report a" })).toHaveAttribute("aria-selected", "true");
 });

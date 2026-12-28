@@ -15,6 +15,16 @@
   --flexlayout-color-drag1: var(--sage-dark);
   --flexlayout-color-drag1-background: rgba(107, 117, 102, 0.15);
   --flexlayout-color-focus: var(--sage-dark);
+  /* Hover and menu shades: without these dark mode gets the light theme's near-white greys. */
+  --flexlayout-color-1: var(--canvas);
+  --flexlayout-color-2: var(--rail);
+  --flexlayout-color-3: var(--line);
+  --flexlayout-color-4: var(--line);
+  --flexlayout-color-5: var(--line);
+  --flexlayout-color-6: var(--line);
+  --flexlayout-color-icon: var(--ink);
+  --flexlayout-color-popup-selected-background: var(--line);
+  --flexlayout-color-toolbar-button-hover: var(--line);
   --flexlayout-font-size: 12px;
   --flexlayout-font-family: inherit;
 }

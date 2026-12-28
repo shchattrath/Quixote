@@ -248,9 +248,11 @@ function createMainWindow() {
   // Pop-outs: same locked-down settings as the main window, same link rules, no pop-outs of their own.
   win.webContents.on("did-create-window", (child) => {
     guardContents(child.webContents, false);
-    win.once("closed", () => {
+    const destroy = () => {
       if (!child.isDestroyed()) child.destroy();
-    });
+    };
+    win.once("closed", destroy);
+    child.once("closed", () => win.removeListener("closed", destroy));
   });
 
   win.on("closed", () => {

@@ -462,13 +462,14 @@ export default function App() {
     windowCount.current = workspace.windows.length;
     if (!closed) return;
     // Wait for the layout to remove the tab and show what took its place.
-    requestAnimationFrame(() => {
+    // Two frames: the chat is mounted again only after the layout reports it visible.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
       if (workspace.windows.length === 1) return inputRef.current?.focus();
       document
         .querySelector(`[data-testid="workspace-tab-${CSS.escape(workspace.activeWindowId)}"]`)
         ?.closest<HTMLElement>('[role="tab"]')
         ?.focus();
-    });
+    }));
   }, [workspace.windows.length]);
 
   const handleSelectWorkspaceWindow = (id: string) => {
