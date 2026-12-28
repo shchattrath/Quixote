@@ -525,6 +525,8 @@ public sealed class AgentThreadService : IAsyncDisposable
 
   public ChatWindow? GetWindow(string id) => _windows.Get(id);
 
+  public void ReportWindowError(string id, string message) => _windows.ReportError(id, message);
+
   public WindowStateSnapshot GetWindowState(string id) =>
     _windows.GetState(id)
     ?? throw new WindowBridgeException("WINDOW_NOT_FOUND", $"Window '{id}' not found.", 404);

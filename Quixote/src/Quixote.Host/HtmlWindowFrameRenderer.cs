@@ -151,7 +151,7 @@ public static partial class HtmlWindowFrameRenderer
   private static string BuildBridgeScript(string idJson, string themeJson, string initialDataJson, bool internetApproved) => $$$"""
     <script data-quixote-bridge>
     (function(){
-      var id={{{idJson}}},theme={{{themeJson}}},data={{{initialDataJson}}},hasInternet={{{(internetApproved ? "true" : "false")}}},dCbs=[],tCbs=[],iCbs=[],toolHandler=null,aCbs=[],agent=null,rpcSeq=0,pending={},gen=0;
+      var id={{{idJson}}},theme={{{themeJson}}},data={{{initialDataJson}}},hasInternet={{{(internetApproved ? "true" : "false")}}},dCbs=[],tCbs=[],iCbs=[],toolHandler=null,aCbs=[],agent=null,rpcSeq=0,pending={},gen=0,ownFrom=0,ownTo=-1;
       var sendToHost=function(m){try{parent.postMessage(m,"*")}catch(_){}};
       var rpc=function(op,payload){
         return new Promise(function(resolve,reject){
@@ -163,16 +163,23 @@ public static partial class HtmlWindowFrameRenderer
       // The last revision this window has seen, for saves that do not name one. A STALE error never updates it.
       var rev=null,saves=Promise.resolve(null);
       function seen(r){if(r&&typeof r.revision==="number")rev=Math.max(rev,r.revision);return r}
+      // A page that keeps sending the revision it loaded must not conflict with its own saves.
+      // ownFrom..ownTo were all written by this page, so anyone else's write still makes it stale.
+      function commit(opts){
+        var e=opts.expectedRevision;
+        if(typeof e==="number"&&e>=ownFrom&&e<ownTo){opts=Object.assign({},opts,{expectedRevision:ownTo});e=ownTo}
+        return rpc("commitState",opts).then(function(r){if(r&&typeof r.revision==="number"){if(e!==ownTo)ownFrom=e;ownTo=r.revision}return seen(r)});
+      }
       function commitState(a,b){
         var keys=a&&typeof a==="object"?Object.keys(a):[];
         var wrapped=b===undefined&&keys.indexOf("state")>=0&&(keys.indexOf("expectedRevision")>=0||(a.state&&typeof a.state==="object"&&keys.every(function(k){return k==="state"||k==="stateSchemaVersion"})));
         var opts=wrapped?a:{state:a,expectedRevision:b};
-        if(opts.expectedRevision!=null)return rpc("commitState",opts).then(seen);
+        if(opts.expectedRevision!=null)return commit(opts);
         // Saves without a revision go one at a time, so two quick edits do not collide. The base is what the window had read when it saved.
         var base=rev,copy=JSON.parse(JSON.stringify(opts));
         var run=saves.then(function(own){
           if(base!==null)copy.expectedRevision=Math.max(base,own);
-          return rpc("commitState",copy).then(seen);
+          return commit(copy);
         });
         saves=Promise.all([saves,run.catch(function(){return null})]).then(function(v){return v[1]?v[1].revision:v[0]});
         return run;

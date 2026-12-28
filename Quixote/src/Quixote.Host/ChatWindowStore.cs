@@ -24,11 +24,13 @@ public sealed record ChatWindow(
   int StateSchemaVersion = 1,
   bool InternetApproved = false,
   bool KeepState = false,
-  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Libs = null);
+  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Libs = null,
+  // Last script error the window's page reported; live only, never saved or listed.
+  [property: JsonIgnore] string? LastError = null);
 
 public sealed record CreateWindowResult(ChatWindow Window, bool Created);
 
-public sealed record WindowStateSnapshot(JsonElement State, int Revision, int StateSchemaVersion);
+public sealed record WindowStateSnapshot(JsonElement State, int Revision, int StateSchemaVersion, string? LastError = null);
 
 public sealed record StateCommitResult(
   bool Ok,
@@ -188,6 +190,17 @@ public sealed partial class ChatWindowStore
     return list;
   }
 
+  public void ReportError(string id, string message)
+  {
+    lock (_gate)
+    {
+      if (_windows.TryGetValue(id, out var window))
+      {
+        _windows[id] = window with { LastError = message.Length > 500 ? message[..500] : message };
+      }
+    }
+  }
+
   public WindowStateSnapshot? GetState(string id)
   {
     lock (_gate)
@@ -200,7 +213,7 @@ public sealed partial class ChatWindowStore
       var state = window.State is { ValueKind: not JsonValueKind.Undefined } s
         ? s
         : ToJsonElement(new JsonObject());
-      return new WindowStateSnapshot(state, window.Revision, window.StateSchemaVersion);
+      return new WindowStateSnapshot(state, window.Revision, window.StateSchemaVersion, window.LastError);
     }
   }
 
@@ -292,6 +305,7 @@ public sealed partial class ChatWindowStore
           Placement = placement,
           FrameToken = frameToken,
           InternetApproved = htmlChanged ? false : existing.InternetApproved,
+          LastError = htmlChanged ? null : existing.LastError,
           Libs = libs ?? existing.Libs
         };
         updated = DropForeignState(existing, updated);
@@ -539,7 +553,8 @@ public sealed partial class ChatWindowStore
         UpdatedAt = DateTimeOffset.UtcNow,
         Error = error,
         Placement = placement,
-        InternetApproved = htmlChanged ? false : existing.InternetApproved
+        InternetApproved = htmlChanged ? false : existing.InternetApproved,
+        LastError = htmlChanged ? null : existing.LastError
       };
       // The same rule when a template window's data is patched.
       updated = DropForeignState(existing, updated);
