@@ -89,6 +89,44 @@ public sealed partial class ChatWindowStore
   private readonly object _gate = new();
   private readonly Dictionary<string, ChatWindow> _windows = new(StringComparer.Ordinal);
 
+  private readonly WindowStateFile? _file;
+
+  public ChatWindowStore(WindowStateFile? file = null)
+  {
+    _file = file;
+    if (file is not null)
+    {
+      Restore(file.Load());
+    }
+  }
+
+  /// <summary>Replaces the windows with saved ones. Closed ones stay gone; tokens and approvals start over.</summary>
+  public void Restore(IReadOnlyDictionary<string, ChatWindow>? windows)
+  {
+    lock (_gate)
+    {
+      _windows.Clear();
+      foreach (var window in (windows?.Values ?? [])
+        .Where(w => w.Status != "closed" && WindowIdPattern().IsMatch(w.Id) && w.Type.Length <= 64)
+        .OrderByDescending(w => w.UpdatedAt)
+        .Take(MaxWindows))
+      {
+        var interrupted = window.Status == "streaming";
+        var status = interrupted || !ValidStatuses.Contains(window.Status ?? "") ? "error" : window.Status!;
+        _windows[window.Id] = window with
+        {
+          Title = string.IsNullOrWhiteSpace(window.Title) ? window.Type : window.Title,
+          Status = status,
+          Error = interrupted ? "Interrupted by a restart." : window.Error,
+          FrameToken = window.Type == "html" ? GenerateFrameToken() : null,
+          InternetApproved = false
+        };
+      }
+    }
+  }
+
+  private void SaveLocked() => _file?.Save(_windows.Values);
+
   public IReadOnlyDictionary<string, ChatWindow> Snapshot()
   {
     lock (_gate)
@@ -121,6 +159,7 @@ public sealed partial class ChatWindowStore
     lock (_gate)
     {
       _windows.Clear();
+      SaveLocked();
     }
   }
 
@@ -203,6 +242,7 @@ public sealed partial class ChatWindowStore
         UpdatedAt = DateTimeOffset.UtcNow
       };
       _windows[id] = updated;
+      SaveLocked();
       return new StateCommitResult(true, nextRevision, Window: updated);
     }
   }
@@ -256,6 +296,7 @@ public sealed partial class ChatWindowStore
         };
         updated = DropForeignState(existing, updated);
         _windows[id] = updated;
+        SaveLocked();
         return new CreateWindowResult(updated, Created: false);
       }
 
@@ -288,6 +329,7 @@ public sealed partial class ChatWindowStore
         FrameToken: createdToken,
         Libs: libs);
       _windows[id] = created;
+      SaveLocked();
       return new CreateWindowResult(created, Created: true);
     }
   }
@@ -415,6 +457,7 @@ public sealed partial class ChatWindowStore
         result = result with { Window = cleared };
       }
 
+      SaveLocked();
       return result;
     }
   }
@@ -509,6 +552,7 @@ public sealed partial class ChatWindowStore
       }
 
       _windows[id] = updated;
+      SaveLocked();
       return updated;
     }
   }
@@ -575,6 +619,7 @@ public sealed partial class ChatWindowStore
         FrameToken = null
       };
       _windows[id] = closed;
+      SaveLocked();
       return closed;
     }
   }

@@ -192,7 +192,9 @@ static QuixoteHostOptions BuildOptions(string[] args)
   var defaults = QuixoteHostOptions.CreateDefault();
   var wwwRoot = defaults.WwwRootPath;
   var mcpBridge = defaults.McpBridgePath;
-  var quixoteDataDir = defaults.QuixoteDataDirectory;
+  var quixoteDataDir = Environment.GetEnvironmentVariable("QUIXOTE_DATA_DIR") is { Length: > 0 } envDataDir
+    ? envDataDir
+    : defaults.QuixoteDataDirectory;
   var agentEngineDataDir = defaults.AgentEngineDataDirectory;
   var pipeName = defaults.PipeName;
   var requireWebUi = defaults.RequireWebUi;
@@ -246,6 +248,7 @@ static QuixoteHostOptions BuildOptions(string[] args)
     WwwRootPath = wwwRoot,
     McpBridgePath = mcpBridge,
     QuixoteDataDirectory = quixoteDataDir,
+    PersistWindows = true,
     AgentEngineDataDirectory = agentEngineDataDir,
     PipeName = pipeName,
     RequireWebUi = requireWebUi,

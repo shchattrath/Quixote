@@ -41,7 +41,9 @@ public sealed class AgentThreadService : IAsyncDisposable
 
   private readonly IProviderRuntime _runtime;
   private readonly string? _sessionFraming;
-  private readonly ChatWindowStore _windows = new();
+  private readonly ChatWindowStore _windows;
+  private readonly WindowStateFile? _windowFile;
+  private readonly HashSet<string> _restored = new(StringComparer.Ordinal);
   private readonly WindowBridgeRouter _bridge = new();
   private readonly object _gate = new();
   private readonly SemaphoreSlim _promptGate = new(1, 1);
@@ -63,8 +65,18 @@ public sealed class AgentThreadService : IAsyncDisposable
   private bool _framingSent;
   private bool _allowAllForSession;
 
-  public AgentThreadService(IProviderRuntime runtime, string? sessionFraming = null)
+  public AgentThreadService(IProviderRuntime runtime, string? sessionFraming = null, WindowStateFile? windowFile = null)
   {
+    _windowFile = windowFile;
+    _windows = new ChatWindowStore(windowFile);
+    // The chat shows a window through its anchor message, so restored windows need one each.
+    foreach (var window in _windows.List())
+    {
+      _restored.Add(window.Id);
+      _messages.Add(new ThreadMessage(
+        Guid.NewGuid().ToString("N"), "window", window.Title, window.UpdatedAt, WindowId: window.Id));
+    }
+
     _runtime = runtime;
     _sessionFraming = string.IsNullOrWhiteSpace(sessionFraming) ? null : sessionFraming;
     _runtime.OnStateChanged += HandleStateChanged;
@@ -75,6 +87,9 @@ public sealed class AgentThreadService : IAsyncDisposable
     _runtime.OnPermissionRequested += HandlePermissionRequested;
     _runtime.OnTurnCompleted += HandleTurnCompleted;
   }
+
+  /// <summary>True for a window that came back from disk.</summary>
+  public bool IsRestored(string windowId) => _restored.Contains(windowId);
 
   public SessionSnapshot GetSnapshot()
   {
@@ -683,6 +698,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     }
     _subscribers.Clear();
     await _runtime.DisposeAsync().ConfigureAwait(false);
+    _windowFile?.Dispose();
   }
 
   private void HandleStateChanged(RuntimeConnectionState state, string? reason)

@@ -7,6 +7,8 @@ public sealed record QuixoteHostOptions
   public string? WwwRootPath { get; init; }
   public string? McpBridgePath { get; init; }
   public string QuixoteDataDirectory { get; init; } = GetDefaultDataDirectory();
+  /// <summary>Off by default so tests and embedders never read or write the user's saved windows.</summary>
+  public bool PersistWindows { get; init; }
   public string? AgentEngineDataDirectory { get; init; }
   public string? PipeName { get; init; }
   public bool RequireWebUi { get; init; } = true;
