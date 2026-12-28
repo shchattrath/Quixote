@@ -19,6 +19,8 @@ public sealed class WindowAgentPoolTests
     public int DisposeCount;
     public ConcurrentQueue<string> ReceivedPrompts { get; } = new();
 
+    public void Die() => State = RuntimeConnectionState.Error;
+
     public FakeWindowRuntime(Func<int, Exception?>? failOnStartAttempt = null)
     {
       _failOnStartAttempt = failOnStartAttempt;
@@ -124,6 +126,24 @@ public sealed class WindowAgentPoolTests
     await pool.CloseWindowAsync("win_a");
     Assert.Equal(1, pool.ActiveCount);
     Assert.Equal(1, rtA.DisposeCount);
+  }
+
+  [Fact]
+  public async Task WindowAgent_RestartedAfterDying_SaysItForgotTheConversation()
+  {
+    var runtime = new FakeWindowRuntime();
+    await using var pool = new WindowAgentPool(() => runtime);
+    var opts = new RuntimeStartOptions("copilot");
+
+    await pool.SendActionAsync("win_a", "turn 1", ".", opts, "frame", CancellationToken.None, out _);
+    Assert.DoesNotContain(pool.View("win_a").Messages, m => m.Role == "system");
+
+    runtime.Die();
+    await pool.SendActionAsync("win_a", "turn 2", ".", opts, "frame", CancellationToken.None, out _);
+
+    var roles = pool.View("win_a").Messages.Select(m => (m.Role, m.Text)).ToList();
+    var note = roles.FindIndex(m => m.Role == "system" && m.Text.Contains("does not remember"));
+    Assert.True(note > 0 && note < roles.FindIndex(m => m.Text == "turn 2"));
   }
 
   [Fact]

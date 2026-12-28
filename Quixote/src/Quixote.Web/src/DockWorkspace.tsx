@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Actions, DockLocation, Layout, Model, TabNode, TabSetNode, type IJsonModel } from "flexlayout-react";
 import { AppWindow, Columns2, Globe, MessageSquare } from "lucide-react";
+import { TabAgentStatus } from "./WindowAgentPanel";
 import { CHAT_WINDOW_ID, type WorkspaceWindow } from "./workspaceState";
 import "flexlayout-react/style/light.css";
 import "./dock.css";
@@ -162,7 +163,12 @@ export function DockWorkspace({ windows, activeWindowId, onSelectWindow, onClose
         onRenderTab={(node, values) => {
           const kind = windows.find((w) => w.id === node.getId())?.kind;
           values.leading = kind === "chat" ? <MessageSquare size={13} /> : kind === "app" ? <AppWindow size={13} /> : <Globe size={13} />;
-          values.content = <span data-testid={`workspace-tab-${node.getId()}`} title={node.getName()}>{node.getName()}</span>;
+          values.content = (
+            <>
+              <span data-testid={`workspace-tab-${node.getId()}`} title={node.getName()}>{node.getName()}</span>
+              {kind !== "chat" && <TabAgentStatus windowId={node.getId()} />}
+            </>
+          );
         }}
         onRenderTabSet={(node, values) => {
           if (docked.length > 1 && node.getChildren().some((c) => c.getId() === CHAT_WINDOW_ID)) {

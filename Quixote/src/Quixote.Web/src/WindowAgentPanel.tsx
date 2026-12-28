@@ -1,15 +1,15 @@
 // What a window's own agent is doing, and a way to talk to it. Quixote draws this; window code cannot remove it.
 import { MessageSquare, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityStack, ThinkingIndicator } from "./ActivityStack";
 import { api } from "./api";
 import { ComposerSendButton, MessageItem, PermissionCard } from "./ChatParts";
 import { groupTranscriptItems } from "./sessionState";
 import type { WindowAgentView } from "./types";
 
-export const NO_AGENT: WindowAgentView = { hasAgent: false, working: false, queued: 0, error: null, messages: [], pendingPermissions: [] };
+const NO_AGENT: WindowAgentView = { hasAgent: false, working: false, queued: 0, error: null, messages: [], pendingPermissions: [] };
 
-export function useWindowAgent(windowId: string): WindowAgentView | null {
+function useWindowAgent(windowId: string): WindowAgentView | null {
   const [view, setView] = useState<WindowAgentView | null>(null);
   useEffect(() => {
     let live = true;
@@ -58,7 +58,7 @@ function status(agent: WindowAgentView) {
 }
 
 // What the window itself may see: this turn's progress, never the approval requests.
-export function agentActivity(agent: WindowAgentView) {
+function agentActivity(agent: WindowAgentView) {
   const turn = agent.messages.slice(agent.messages.map((m) => m.role).lastIndexOf("user") + 1);
   const last = (role: string) => [...turn].reverse().find((m) => m.role === role)?.text ?? "";
   const tone = status(agent).tone;
@@ -81,6 +81,29 @@ export function WindowAgentButton({ agent, open, onToggle }: { agent: WindowAgen
       <span aria-live="polite">{label}</span>
     </button>
   );
+}
+
+/** What a place that shows a window needs for that window's agent. */
+export function useWindowAgentUi(windowId: string, frameSrc: string | undefined) {
+  const agent = useWindowAgent(windowId);
+  const [open, setOpen] = useState(false);
+  // The page that asked to draw the agent itself; a reloaded or replaced page has to ask again.
+  const [inlineFrame, setInlineFrame] = useState<string | null>(null);
+  const inline = frameSrc !== undefined && inlineFrame === frameSrc;
+  const activity = useMemo(() => (inline ? agentActivity(agent ?? NO_AGENT) : null), [inline, agent]);
+  const onSubscribe = useCallback(() => setInlineFrame(frameSrc ?? null), [frameSrc]);
+  const openChat = useCallback(() => setOpen(true), []);
+  // A window that shows its own agent hides the button, except when the user has to act.
+  const showButton = agent?.hasAgent && (!inline || open || agent.pendingPermissions.length > 0 || (!agent.working && !!agent.error));
+  return { agent, open, setOpen, activity, onSubscribe, openChat, showButton };
+}
+
+/** Marks a window's tab when its agent needs the user, so it shows from any other tab. */
+export function TabAgentStatus({ windowId }: { windowId: string }) {
+  const agent = useWindowAgent(windowId);
+  if (!agent?.hasAgent) return null;
+  const { tone, label } = status(agent);
+  return tone === "idle" ? null : <span className={`tab-agent-status tone-${tone}`} role="img" aria-label={label} title={label} />;
 }
 
 // Requests made by the window itself arrive as "[Window Action: ...] summary" followed by JSON.
@@ -146,7 +169,11 @@ export function WindowAgentPanel({ windowId, title, agent, onHide }: { windowId:
   };
 
   return (
-    <aside className="agent-panel" data-testid="window-agent-panel" aria-label={`Chat for ${title}`} onKeyDown={(e) => e.key === "Escape" && onHide()}>
+    <aside className="agent-panel" data-testid="window-agent-panel" aria-label={`Chat for ${title}`} onKeyDown={(e) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation(); // hide only the chat, not a fullscreen window behind it
+      onHide();
+    }}>
       <header className="subwindow-toolbar">
         <span className="subwindow-title">Chat</span>
         <span className="muted small agent-window-name">{title}</span>

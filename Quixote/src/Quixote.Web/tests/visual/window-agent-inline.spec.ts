@@ -43,7 +43,38 @@ test("a window can draw its own agent and open the chat", async ({ page }) => {
   await expect(frame.locator("#line")).toHaveAttribute("data-status", "needs_approval");
   await expect(button).toHaveText("Needs your OK");
 
+  // The same is visible from any other tab, on the window's tab.
+  await page.getByRole("tab", { name: "Chat" }).click();
+  await expect(page.getByRole("tab", { name: /Tracker/ }).getByRole("img", { name: "Needs your OK" })).toBeVisible();
+  await page.getByRole("tab", { name: /Tracker/ }).click();
+
   await frame.locator("#more").click();
   await expect(page.getByTestId("window-agent-panel")).toContainText("Run tests");
   await page.screenshot({ path: "test-results/agent-inline.png", animations: "disabled" });
+});
+
+test("a window shown inside the chat gets the same agent status and chat panel", async ({ page }) => {
+  const win = { id: "w2", type: "html", title: "Tracker", status: "ready", version: 1, updatedAt: "2026-12-27T10:00:00Z", frameToken: "t", payload: { html: "<p></p>", height: 200 } };
+  await mockHost(page, "Ready");
+  await page.route("**/api/session", (route) => route.fulfill({ json: {
+    state: "Ready", reason: null, providerId: "copilot", cwd: ".", sessionId: "s", pendingPermissions: [], windows: { w2: win },
+    messages: [{ id: "c1", role: "window", text: "Tracker", windowId: "w2", timestamp: "2026-12-27T10:00:00Z" }],
+  } }));
+  await page.route("**/api/windows/w2/agent", (route) => route.fulfill({ json: {
+    hasAgent: true, working: true, queued: 0, error: null, pendingPermissions: [],
+    messages: [
+      { id: "1", timestamp: "2026-12-27T10:00:00Z", role: "user", text: "Match the themes" },
+      { id: "2", timestamp: "2026-12-27T10:01:00Z", role: "thought", text: "Picking one palette" },
+    ],
+  } }));
+  await page.route("**/api/windows/w2/frame**", (route) => route.fulfill({ contentType: "text/html", body: page_ }));
+  await page.goto("/");
+
+  const frame = page.getByTestId("html-frame:w2").contentFrame();
+  await expect(frame.locator("#line")).toHaveAttribute("data-status", "working");
+  await expect(page.getByTestId("window-agent-button")).toHaveCount(0);
+
+  await frame.locator("#more").click();
+  await expect(page.getByTestId("window-agent-panel")).toContainText("Match the themes");
+  await page.screenshot({ path: "test-results/agent-inline-card.png", animations: "disabled" });
 });

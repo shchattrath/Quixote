@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { WINDOW_SANDBOX } from "./SandboxedHtmlFrame";
 import { useWindowBridgeRelay } from "./useWindowBridgeRelay";
+import { useFrameAgent } from "./useFrameAgent";
+import { useWindowAgentUi, WindowAgentButton, WindowAgentPanel } from "./WindowAgentPanel";
 import type { UiTheme, WindowRendererProps } from "./windowRegistry";
 
 const MIN_INLINE_HEIGHT = 120;
@@ -178,6 +180,9 @@ export function HtmlWindowRenderer({
   const tokenQuery = win.frameToken ? `&token=${encodeURIComponent(win.frameToken)}` : "";
   const src = `/api/windows/${encodeURIComponent(win.id)}/frame?v=${codeVersion}&theme=${encodeURIComponent(initialThemeRef.current)}${tokenQuery}`;
 
+  const { agent, open, setOpen, activity, onSubscribe, openChat, showButton } = useWindowAgentUi(win.id, src);
+  useFrameAgent(iframeRef, activity, onSubscribe, openChat);
+
   return (
     <div
       className="html-window-shell"
@@ -225,6 +230,11 @@ export function HtmlWindowRenderer({
           </span>
         </div>
       )}
+      {showButton && agent && (
+        <div className="html-window-agent-bar">
+          <WindowAgentButton agent={agent} open={open} onToggle={() => setOpen((o) => !o)} />
+        </div>
+      )}
       <iframe
         ref={iframeRef}
         className={`html-window-frame${isFullscreen ? " is-fullscreen" : ""}`}
@@ -235,6 +245,7 @@ export function HtmlWindowRenderer({
         style={isFullscreen ? undefined : { height: `${height}px` }}
         onLoad={handleLoad}
       />
+      {open && agent?.hasAgent && <WindowAgentPanel windowId={win.id} title={win.title} agent={agent} onHide={() => setOpen(false)} />}
     </div>
   );
 }
