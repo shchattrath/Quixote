@@ -189,6 +189,11 @@ export function DockWorkspace({ windows, activeWindowId, onSelectWindow, onClose
               model.doAction(Actions.moveNode(tab.getId(), chatGroup, DockLocation.CENTER, -1, true));
             }
           }
+          // A tab dragged out of a pop-out arrives with clicks still switched off by the drag: the library only
+          // switches them back on in windows that still exist.
+          if (action.type === Actions.MOVE_NODE || action.type === Actions.CLOSE_POPOUT) {
+            setTimeout(() => host.current?.querySelectorAll("iframe").forEach((frame) => (frame.style.pointerEvents = "")));
+          }
           return action;
         }}
         onModelChange={() => {
