@@ -2211,7 +2211,7 @@ select.input { width: auto; cursor: pointer; }
 
 .code-block-scroll {
   overflow-x: auto;
-  max-height: min(320px, 40vh);
+  max-height: 420px;
 }
 
 .code-block-pre {
@@ -2668,7 +2668,7 @@ select.input { width: auto; cursor: pointer; }
 .tab-agent-status.tone-needs { width: 9px; height: 9px; background: var(--warning); box-shadow: 0 0 0 3px var(--warning-soft); }
 .tab-agent-status.tone-failed { background: var(--danger); }
 .html-window-agent-bar { display: flex; justify-content: flex-end; padding: 6px 8px; }
-.html-window-shell .agent-panel { width: auto; height: 420px; border-left: 0; border-top: 1px solid var(--line); }
+.html-window-shell .agent-panel { width: auto; height: min(320px, 40vh); border-left: 0; border-top: 1px solid var(--line); }
 .agent-window-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-panel .chat-thread { padding: 14px; gap: 10px; }
 .agent-panel .bubble.user { padding: 9px 12px; font-size: 13.5px; }
