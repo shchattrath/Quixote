@@ -2,7 +2,7 @@
 set -eu
 
 if [ "${1:-}" != "win" ]; then
-  echo "Usage: qx win <templates|template|html|data|create|patch|close|list|get> [args]" >&2
+  echo "Usage: qx win <shelf|templates|template|html|data|create|patch|close|list|get> [args]" >&2
   exit 2
 fi
 shift
@@ -11,7 +11,7 @@ shift
 : "${QUIXOTE_SESSION_TOKEN:?QUIXOTE_SESSION_TOKEN is not set}"
 
 SUB="${1:-}"
-[ -n "$SUB" ] && shift || { echo "Usage: qx win <templates|template|html|data|create|patch|close|list|get>" >&2; exit 2; }
+[ -n "$SUB" ] && shift || { echo "Usage: qx win <shelf|templates|template|html|data|create|patch|close|list|get>" >&2; exit 2; }
 
 AUTH="Authorization: Bearer ${QUIXOTE_SESSION_TOKEN}"
 THREAD_HDR="X-Quixote-Thread: ${QUIXOTE_THREAD_ID:-}"
@@ -79,6 +79,7 @@ case "$SUB" in
     PLACEMENT=""
     STATUS=""
     BUMP=""
+    LIBS=""
     while [ $# -gt 0 ]; do
       case "$1" in
         --id) ID="${2:?Missing value for --id}"; shift 2 ;;
@@ -87,6 +88,11 @@ case "$SUB" in
         --height) HEIGHT="${2:?Missing value for --height}"; shift 2 ;;
         --placement) PLACEMENT="${2:?Missing value for --placement}"; shift 2 ;;
         --status) STATUS="${2:?Missing value for --status}"; shift 2 ;;
+        --lib)
+          LIB_VAL="${2:?Missing value for --lib}"
+          LIBS="${LIBS:+${LIBS},}${LIB_VAL}"
+          shift 2
+          ;;
         --bump) BUMP="true"; shift ;;
         --stdin) FILE="-"; shift ;;
         *) echo "Unknown option for html: $1" >&2; exit 2 ;;
@@ -99,6 +105,7 @@ case "$SUB" in
     [ -n "$PLACEMENT" ] && set -- "$@" -H "X-Quixote-Placement: $PLACEMENT"
     [ -n "$STATUS" ] && set -- "$@" -H "X-Quixote-Status: $STATUS"
     [ -n "$BUMP" ] && set -- "$@" -H "X-Quixote-Bump: true"
+    [ -n "$LIBS" ] && set -- "$@" -H "X-Quixote-Libs: $LIBS"
     if [ -n "$FILE" ] && [ "$FILE" != "-" ]; then
       exec curl "$@" --data-binary "@$FILE" "$BASE"
     elif [ "$FILE" = "-" ] || [ ! -t 0 ]; then
@@ -107,6 +114,9 @@ case "$SUB" in
       echo "Provide HTML via --file <path> or piped stdin." >&2
       exit 2
     fi
+    ;;
+  shelf)
+    exec curl --fail-with-body -sS -G -H "$AUTH" --data-urlencode "q=$*" "${QUIXOTE_HOST_URL%/}/api/shelf"
     ;;
   templates)
     exec curl --fail-with-body -sS -G -H "$AUTH" --data-urlencode "q=$*" "${QUIXOTE_HOST_URL%/}/api/templates"

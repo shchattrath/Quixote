@@ -1,0 +1,13 @@
+{
+  "name": "lucide-icons",
+  "version": "0.468.0",
+  "kind": "icons",
+  "description": "Crisp SVG icon set rendered offline via data-lucide attributes.",
+  "keywords": ["icons", "icon", "svg", "lucide", "ui"],
+  "global": "window.lucide",
+  "usage": "<i data-lucide=\"check\"></i><script>window.lucide.createIcons();</script>",
+  "license": "ISC",
+  "files": [
+    { "path": "lucide.min.js", "type": "js" }
+  ]
+}

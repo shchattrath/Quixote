@@ -70,7 +70,7 @@ public static partial class HtmlWindowFrameRenderer
     </style>
     """;
 
-  public static string Render(ChatWindow window, string? themeQuery = null)
+  public static string Render(ChatWindow window, string? themeQuery = null, string? extraHeadHtml = null)
   {
     if (!string.Equals(window.Type, "html", StringComparison.Ordinal))
     {
@@ -83,7 +83,8 @@ public static partial class HtmlWindowFrameRenderer
     var idJson = JsonSerializer.Serialize(window.Id);
     var themeJson = JsonSerializer.Serialize(theme);
 
-    var headInject = $"{ThemeStyles}\n{WindowFonts.Style}\n{BuildBridgeScript(idJson, themeJson, initialDataJson, window.InternetApproved)}";
+    var shelfBlock = string.IsNullOrWhiteSpace(extraHeadHtml) ? string.Empty : $"{extraHeadHtml}\n";
+    var headInject = $"{ThemeStyles}\n{WindowFonts.Style}\n{shelfBlock}{BuildBridgeScript(idJson, themeJson, initialDataJson, window.InternetApproved)}";
 
     // If the agent authored a full HTML document, inject tokens + bridge into <head>
     // and stamp data-theme on <html> so we never produce nested <html> documents.
