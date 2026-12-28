@@ -398,7 +398,7 @@ textarea{min-height:56px;resize:vertical}
         if (i > 0) move(grip, from, ids[i - 1]); else if (from === "backlog") move(grip, "upNext", null);
       } else if (i < ids.length - 1) move(grip, from, ids[i + 2] || null);
       else if (from === "upNext") move(grip, "backlog", v.backlog.length ? v.backlog[0].id : null);
-    } else if (e.key === "Escape" && drag) stop(false);
+    } else if (e.key === "Escape" && drag) { e.preventDefault(); stop(false); } // or full view would close too
   });
 
   // Pointer events, so dragging works with a mouse, pen or finger.
