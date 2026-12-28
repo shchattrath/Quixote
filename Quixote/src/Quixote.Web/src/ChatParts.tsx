@@ -104,6 +104,33 @@ export function MessageItem({
   );
 }
 
+// Tool input arrives as JSON. Show the command or file change as text, and keep every other field: the user is consenting to all of it.
+function readableDetail(detail: string): string {
+  let input: unknown;
+  try {
+    input = JSON.parse(detail);
+  } catch {
+    return detail.endsWith("…") ? `${detail}\n\n(Cut off: the rest is not shown.)` : detail;
+  }
+  if (!input || typeof input !== "object" || Array.isArray(input)) return detail;
+  const { command, fileName, diff, ...rest } = input as Record<string, unknown>;
+  let main: string;
+  const others: Record<string, unknown> = rest;
+  if (typeof command === "string") {
+    main = command;
+    if (fileName !== undefined) others.fileName = fileName;
+    if (diff !== undefined) others.diff = diff;
+  } else if (typeof fileName === "string" && typeof diff === "string") {
+    main = `File: ${fileName}\n\n${diff}`;
+    if (command !== undefined) others.command = command;
+  } else {
+    return JSON.stringify(input, null, 2);
+  }
+  // Characters that reorder text could make a command read as something else.
+  main = main.replace(/[\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16)}`);
+  return Object.keys(others).length ? `${main}\n\nAlso sent:\n${JSON.stringify(others, null, 2)}` : main;
+}
+
 export function PermissionCard({
   permission,
   disabled = false,
@@ -128,7 +155,7 @@ export function PermissionCard({
       </div>
       {permission.detail && (
         <pre className="code perm-detail" tabIndex={0}>
-          {permission.detail}
+          {readableDetail(permission.detail)}
         </pre>
       )}
       <div className="row wrap">

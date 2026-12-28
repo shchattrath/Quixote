@@ -148,6 +148,10 @@ public sealed class ChatWindowTests
       var evilReq = new PermissionRequest("r3", "t3", "Run shell", evil, [allowOnceOption]);
       Assert.Null(QxWinPermissionPolicy.TryAutoApprove(evilReq));
     }
+
+    // A request too long to glance at stays with the user, however harmless it starts
+    var longCommand = """{"command":"qx win data w --json '""" + new string('a', 1200) + """'"}""";
+    Assert.Null(QxWinPermissionPolicy.TryAutoApprove(new PermissionRequest("r4", "t4", "Run shell", longCommand, [allowOnceOption])));
   }
 
   [Fact]

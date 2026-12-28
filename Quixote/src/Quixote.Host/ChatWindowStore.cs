@@ -687,7 +687,8 @@ public static partial class QxWinPermissionPolicy
 
   public static string? TryAutoApprove(PermissionRequest request)
   {
-    var command = ExtractCommand(request.Detail);
+    // Long requests are always the user's to read and approve.
+    var command = request.Detail?.Length > 1000 ? null : ExtractCommand(request.Detail);
     if (string.IsNullOrWhiteSpace(command))
     {
       return null;
