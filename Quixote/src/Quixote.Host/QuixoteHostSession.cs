@@ -133,7 +133,10 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       : () => new AcpProviderRuntime(
           defaultInactivityTimeout: options.InactivityTimeout,
           autoApprovePermission: QxWinPermissionPolicy.TryAutoApprove);
-    var thread = new AgentThreadService(runtimeFactory(), options.SessionFraming);
+    var thread = new AgentThreadService(
+      runtimeFactory(),
+      options.SessionFraming,
+      options.PersistWindows ? new WindowStateFile(options.QuixoteDataDirectory) : null);
     var windowAgents = new WindowAgentPool(
       runtimeFactory,
       onChanged: windowId => thread.Notify("window_agent", new { windowId }));
@@ -810,6 +813,12 @@ public sealed class QuixoteHostSession : IAsyncDisposable
   private bool RunWindowAgent(string id, string promptText)
   {
     var mainSnap = _thread.GetSnapshot();
+    // A restored window is clickable before any session exists; do not guess a folder to run an agent in.
+    if (string.IsNullOrWhiteSpace(mainSnap.Cwd) && _thread.IsRestored(id))
+    {
+      throw new WindowBridgeException("NO_SESSION", "Start a session first, then try again.", 409);
+    }
+
     var providerId = !string.IsNullOrWhiteSpace(mainSnap.ProviderId)
       ? mainSnap.ProviderId
       : ProviderCatalog.BuiltIn.Values.FirstOrDefault()?.Id ?? "copilot";
