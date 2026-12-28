@@ -1,5 +1,5 @@
 import { Check, Copy, Globe, RotateCw, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { SandboxedHtmlFrame } from "./SandboxedHtmlFrame";
 import { useWindowAgentUi, WindowAgentButton, WindowAgentPanel } from "./WindowAgentPanel";
@@ -20,7 +20,13 @@ export function SubwindowRunner({ window: win, theme = "light", onClose }: Subwi
   const [internetDecision, setInternetDecision] = useState<{ seq: number; approved: boolean } | null>(null);
   const deniedContentRef = useRef<string | null>(null);
   const prevContentRef = useRef<string>(win.content);
-  const frameSrc = win.frameUrl ? `${win.frameUrl}${win.frameUrl.includes("?") ? "&" : "?"}v=${reloadKey}&theme=${theme}` : undefined;
+  // The theme is only for the first paint; a later switch is sent as a message, so typed text survives it.
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+  const frameSrc = useMemo(
+    () => (win.frameUrl ? `${win.frameUrl}${win.frameUrl.includes("?") ? "&" : "?"}v=${reloadKey}&theme=${themeRef.current}` : undefined),
+    [win.frameUrl, reloadKey],
+  );
   const { agent, open: agentOpen, setOpen: setAgentOpen, activity, onSubscribe, openChat, showButton } = useWindowAgentUi(win.id, frameSrc);
 
   useEffect(() => {
