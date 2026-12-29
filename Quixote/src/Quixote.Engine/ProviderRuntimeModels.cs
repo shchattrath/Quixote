@@ -15,9 +15,12 @@ public enum RuntimeConnectionState
   Error
 }
 
+/// <summary>A "text" block, or an "image" block with base64 <see cref="Data"/>.</summary>
 public sealed record PromptBlock(
   string Type,
-  string Text);
+  string Text,
+  string? Data = null,
+  string? MimeType = null);
 
 public sealed record McpServerConfig(
   string Name,

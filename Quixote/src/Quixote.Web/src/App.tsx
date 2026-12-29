@@ -233,6 +233,8 @@ export default function App() {
         adoptSessionRef.current();
         void refreshSession("turn").catch(() => {});
       },
+      // The check adds a note to the chat after its turn has already completed.
+      onWindowCheck: () => void refreshSession("turn").catch(() => {}),
       onWindowCreated: (win) => {
         bump();
         setSession((current) => applyWindowCreated(current, win));

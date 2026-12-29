@@ -261,6 +261,7 @@ public sealed class AcpProviderRuntime(
   public string? Cwd { get; private set; }
   public IReadOnlyList<ModelOption> AvailableModels { get; private set; } = [];
   public string? CurrentModelId { get; private set; }
+  public bool SupportsImages { get; private set; }
 
   public event Action<RuntimeConnectionState, string?>? OnStateChanged;
   public event Action<string>? OnTextChunk;
@@ -313,7 +314,12 @@ public sealed class AcpProviderRuntime(
       startTimeoutCts?.CancelAfter(_inactivityTimeout);
       var startToken = startTimeoutCts?.Token ?? ct;
 
-      await _client.InitializeAsync(ct: startToken).ConfigureAwait(false);
+      var initialized = await _client.InitializeAsync(ct: startToken).ConfigureAwait(false);
+      SupportsImages = initialized.ValueKind == System.Text.Json.JsonValueKind.Object &&
+        initialized.TryGetProperty("agentCapabilities", out var capabilities) &&
+        capabilities.TryGetProperty("promptCapabilities", out var prompts) &&
+        prompts.TryGetProperty("image", out var image) &&
+        image.ValueKind == System.Text.Json.JsonValueKind.True;
       var newSession = await _client.NewSessionAsync(Cwd, mcpServers, startToken).ConfigureAwait(false);
       SessionId = newSession.SessionId;
       AvailableModels = newSession.AvailableModels;

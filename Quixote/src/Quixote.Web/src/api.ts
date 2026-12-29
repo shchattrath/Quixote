@@ -70,6 +70,7 @@ export interface SessionEventHandlers {
   onWindowPatched: (data: ChatWindow) => void;
   onWindowClosed: (data: WindowClosedEvent) => void;
   onModelChanged?: (data: ModelChangedEvent) => void;
+  onWindowCheck?: () => void;
   onWindowOpen?: (data: import("./workspaceState").WorkspaceWindowPayload) => void;
   onWindowUpdate?: (data: import("./workspaceState").WorkspaceWindowPayload) => void;
 }
@@ -128,6 +129,9 @@ export const api = {
     }
     if (handlers.onWindowUpdate) {
       listen<import("./workspaceState").WorkspaceWindowPayload>("window.update", handlers.onWindowUpdate);
+    }
+    if (handlers.onWindowCheck) {
+      listen<unknown>("window_check", handlers.onWindowCheck);
     }
     listen<{ windowId: string }>("window_agent", (data) => {
       window.dispatchEvent(new CustomEvent("quixote:window_agent", { detail: data }));

@@ -13,6 +13,11 @@ public sealed record QuixoteHostOptions
   public string? PipeName { get; init; }
   public bool RequireWebUi { get; init; } = true;
   public bool InstallExternalIntegrations { get; init; } = true;
+  /// <summary>Show agents screenshots of the windows they changed. Costs a model turn, so the app opts in.</summary>
+  public bool VerifyWindows { get; init; }
+
+  // Tests use a fixed screenshot code, because their stand-in model cannot read pixels.
+  internal Func<string>? WindowCheckCode { get; init; }
   public TimeSpan? InactivityTimeout { get; init; }
   public Func<IProviderRuntime>? RuntimeFactory { get; init; }
   public string? SessionFraming { get; init; } = QuixoteHostSession.DefaultAgentFraming;

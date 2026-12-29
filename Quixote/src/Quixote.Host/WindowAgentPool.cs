@@ -42,8 +42,14 @@ internal sealed class WindowAgentPool : IAsyncDisposable
   private bool _disposed;
   private readonly Action<string>? _onChanged;
 
-  public WindowAgentPool(Func<IProviderRuntime> runtimeFactory, int maxConcurrentAgents = 4, Action<string>? onChanged = null)
+  private readonly TurnRunner _runTurn;
+
+  /// <summary>Runs one turn of a window's agent; the host wraps it to check what the turn built.</summary>
+  public delegate Task<TurnResult> TurnRunner(string windowId, AgentThreadService thread, string promptText, CancellationToken ct);
+
+  public WindowAgentPool(Func<IProviderRuntime> runtimeFactory, int maxConcurrentAgents = 4, Action<string>? onChanged = null, TurnRunner? runTurn = null)
   {
+    _runTurn = runTurn ?? ((_, thread, text, ct) => thread.SendPromptAsync([new PromptBlock("text", text)], ct));
     _onChanged = onChanged;
     _runtimeFactory = runtimeFactory ?? throw new ArgumentNullException(nameof(runtimeFactory));
     _maxConcurrentAgents = Math.Max(1, maxConcurrentAgents);
@@ -121,7 +127,7 @@ internal sealed class WindowAgentPool : IAsyncDisposable
         }
 
         linked.Token.ThrowIfCancellationRequested();
-        var send = entry.Thread.SendPromptAsync([new PromptBlock("text", promptText)], ct);
+        var send = _runTurn(windowId, entry.Thread, promptText, ct);
         // A Stop can arrive before the provider has begun the turn, so cancel again if it is still
         // running. Spaced out so the provider's own cancel timeout is not restarted each time.
         var nextCancel = DateTimeOffset.MinValue;
