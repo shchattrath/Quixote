@@ -20,6 +20,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     Allowed inside windows: HTML `<form>` submit handlers (always call `e.preventDefault()` — native `form-action` navigation is blocked), file downloads (`<a download>` with Blob/data URLs), and `confirm()` / `alert()` / `prompt()` dialogs.
     Blocked inside windows: `localStorage`, `sessionStorage`, `IndexedDB`, popups/top navigation, and any direct access to Quixote's local API or loopback (`127.0.0.1`, `localhost`, `[::1]`).
     Internet access: off by default (`connect-src 'none'`). If the app genuinely needs external HTTPS data (`fetch()`, `<img>`, `<audio>`), check `window.quixote.hasInternet` and call `await window.quixote.requestInternet("brief reason")`. The Quixote app UI prompts the user once per window; approving reloads the frame with HTTPS-only internet enabled (`connect-src https:`; external `<script>` tags remain blocked, and a new HTML version resets approval and asks again).
+    After a turn in which you create or change a window, Quixote may show you screenshots of it. Until you have seen them, say what you changed, not that it works.
     Windows stay open across sessions and app restarts: when the user mentions one you do not know, run `qx win list` and `qx win get <id>` before saying it does not exist or making a new one.
     Ready-made windows first (macOS/Linux): run `qx win templates "<what the user needs>"`, then `qx win template <name>` for its sample data, then `qx win template <name> --id <id> --title "<Title>" --json '{...}'`. To update a template window, run the same `qx win template` command with its id and the full new data (agent-tracker: use `qx win data` instead). Read a button choice with `qx win state <id>`. Write your own HTML only when nothing fits.
     1. Create/update: `qx win html --id <id> --title "<Title>" --file <path.html>` (optional `--height <px>`, `--bump`, repeatable `--lib <name>`). Local library shelf: run `qx win shelf "<keywords>"` to find offline libraries (`preact-htm`, `chartjs`, `lucide-icons`, `quixote-ui`) instead of inlining large libraries. Close: `qx win close <id>`.
@@ -38,6 +39,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
   private readonly HttpListener _listener;
   private readonly AgentThreadService _thread;
   private readonly WindowAgentPool _windowAgents;
+  private WindowCheck? _windowCheck;
   private readonly string? _wwwRoot;
   private readonly string? _scriptsDirectory;
   private readonly byte[] _sessionTokenBytes;
@@ -140,14 +142,28 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       runtimeFactory(),
       options.SessionFraming,
       options.PersistWindows ? new WindowStateFile(options.QuixoteDataDirectory) : null);
+    WindowCheck? check = null;
     var windowAgents = new WindowAgentPool(
       runtimeFactory,
-      onChanged: windowId => thread.Notify("window_agent", new { windowId }));
+      onChanged: windowId => thread.Notify("window_agent", new { windowId }),
+      runTurn: (windowId, agent, text, turnCt) => check is null
+        ? agent.SendPromptAsync([new PromptBlock("text", text)], turnCt)
+        : check.RunWindowAsync(windowId, agent, text, turnCt));
+    if (options.VerifyWindows)
+    {
+      check = new WindowCheck(
+        thread,
+        id => windowAgents.View(id).Working,
+        // The sandbox header the app's iframe attribute gives, and no internet during the check.
+        window => $"{baseUrl}api/windows/{Uri.EscapeDataString(window.Id)}/frame?check=1&token={Uri.EscapeDataString(window.FrameToken!)}",
+        WindowScreenshotter.FindBrowser(),
+        options.WindowCheckCode);
+    }
     var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
     var uiApprovalToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
     var scriptsDir = ResolveScriptsDirectory();
 
-    return Task.FromResult(new QuixoteHostSession(listener, baseUrl.TrimEnd('/'), thread, windowAgents, wwwRoot, scriptsDir, token, uiApprovalToken));
+    return Task.FromResult(new QuixoteHostSession(listener, baseUrl.TrimEnd('/'), thread, windowAgents, wwwRoot, scriptsDir, token, uiApprovalToken) { _windowCheck = check });
   }
 
   public async Task<QuixoteTeardownResult> StopAsync()
@@ -353,7 +369,9 @@ public sealed class QuixoteHostSession : IAsyncDisposable
             ct: _stop.Token).ConfigureAwait(false);
         }
 
-        var result = await _thread.SendPromptAsync(blocks, _stop.Token).ConfigureAwait(false);
+        var result = _windowCheck is null
+          ? await _thread.SendPromptAsync(blocks, _stop.Token).ConfigureAwait(false)
+          : await _windowCheck.RunMainAsync(blocks, _stop.Token).ConfigureAwait(false);
         await WriteJsonAsync(res, 200, result).ConfigureAwait(false);
         return;
       }
@@ -639,7 +657,10 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
         var shelfHead = Shelf.Value.RenderHeadHtml(window.Libs);
         var html = HtmlWindowFrameRenderer.Render(window, req.QueryString["theme"], shelfHead);
-        await WriteHtmlAsync(res, 200, html, HtmlWindowFrameRenderer.GetContentSecurityPolicy(window)).ConfigureAwait(false);
+        var policy = req.QueryString["check"] == "1"
+          ? HtmlWindowFrameRenderer.ContentSecurityPolicy + "; sandbox allow-scripts allow-forms allow-downloads allow-modals"
+          : HtmlWindowFrameRenderer.GetContentSecurityPolicy(window);
+        await WriteHtmlAsync(res, 200, html, policy).ConfigureAwait(false);
         return;
       }
 

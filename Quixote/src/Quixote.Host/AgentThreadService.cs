@@ -117,6 +117,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     bool reset = false,
     CancellationToken ct = default)
   {
+    Interlocked.Increment(ref _userTurn);
     await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
     try
     {
@@ -204,15 +205,38 @@ public sealed class AgentThreadService : IAsyncDisposable
     }
   }
 
-  public async Task<TurnResult> SendPromptAsync(IReadOnlyList<PromptBlock> blocks, CancellationToken ct = default)
+  /// <summary>Changes on every prompt or Stop from the user, so a queued follow-up can tell it is out of date.</summary>
+  public long UserTurn => Interlocked.Read(ref _userTurn);
+  public bool SupportsImages => _runtime.SupportsImages;
+  private long _userTurn;
+
+  /// <param name="note">Set for Quixote's own follow-up: shown instead of a user message, and sent only
+  /// if the user has done nothing since <paramref name="ifUserTurn"/>.</param>
+  public async Task<TurnResult> SendPromptAsync(
+    IReadOnlyList<PromptBlock> blocks,
+    CancellationToken ct = default,
+    string? note = null,
+    long? ifUserTurn = null)
   {
     if (blocks.Count == 0)
     {
       throw new ArgumentException("At least one prompt block is required.", nameof(blocks));
     }
 
+    if (note is null)
+    {
+      Interlocked.Increment(ref _userTurn);
+    }
+
     var state = _runtime.State;
-    if (state is RuntimeConnectionState.Working or RuntimeConnectionState.Stalled or RuntimeConnectionState.WaitingPermission)
+    if (note is not null)
+    {
+      if (state != RuntimeConnectionState.Ready || UserTurn != ifUserTurn)
+      {
+        return new TurnResult("cancelled");
+      }
+    }
+    else if (state is RuntimeConnectionState.Working or RuntimeConnectionState.Stalled or RuntimeConnectionState.WaitingPermission)
     {
       await CancelTurnAsync(ct).ConfigureAwait(false);
     }
@@ -229,7 +253,7 @@ public sealed class AgentThreadService : IAsyncDisposable
         throw new InvalidOperationException($"Cannot send prompt while runtime is {_runtime.State}.");
       }
 
-      var combined = string.Join("\n", blocks.Select(b => b.Text));
+      var combined = note ?? string.Join("\n", blocks.Select(b => b.Text));
       IReadOnlyList<PromptBlock> outboundBlocks = blocks;
       var prependedFraming = false;
       long startGeneration;
@@ -241,17 +265,26 @@ public sealed class AgentThreadService : IAsyncDisposable
         }
         startGeneration = _runtimeGeneration;
         EndStreams();
-        _messages.Add(new ThreadMessage(
-          Guid.NewGuid().ToString("N"),
-          "user",
-          combined,
-          DateTimeOffset.UtcNow));
+        // Quixote's follow-up passes an empty note: it has already said what it is doing.
+        if (note is null || combined.Length > 0)
+        {
+          _messages.Add(new ThreadMessage(
+            Guid.NewGuid().ToString("N"),
+            note is null ? "user" : "system",
+            combined,
+            DateTimeOffset.UtcNow));
+        }
 
         if (!_framingSent && _sessionFraming is not null)
         {
           prependedFraming = true;
           outboundBlocks = [new PromptBlock("text", _sessionFraming), .. blocks];
         }
+      }
+
+      if (note is not null && UserTurn != ifUserTurn)
+      {
+        return new TurnResult("cancelled");
       }
 
       var result = await _runtime.SendPromptAsync(outboundBlocks, ct).ConfigureAwait(false);
@@ -275,6 +308,7 @@ public sealed class AgentThreadService : IAsyncDisposable
 
   public Task CancelTurnAsync(CancellationToken ct = default)
   {
+    Interlocked.Increment(ref _userTurn);
     ClearPendingPermissions();
     return _runtime.CancelTurnAsync(ct);
   }
@@ -641,6 +675,7 @@ public sealed class AgentThreadService : IAsyncDisposable
 
   public async Task<SessionSnapshot> StopAsync(CancellationToken ct = default)
   {
+    Interlocked.Increment(ref _userTurn);
     await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
     try
     {

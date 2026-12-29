@@ -26,7 +26,9 @@ public sealed record ChatWindow(
   bool KeepState = false,
   [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Libs = null,
   // Last script error the window's page reported; live only, never saved or listed.
-  [property: JsonIgnore] string? LastError = null);
+  [property: JsonIgnore] string? LastError = null,
+  // Why the last save from the window was turned down; live only.
+  [property: JsonIgnore] string? RefusedSave = null);
 
 public sealed record CreateWindowResult(ChatWindow Window, bool Created);
 
@@ -237,6 +239,7 @@ public sealed partial class ChatWindowStore
 
       if (expectedRevision != existing.Revision)
       {
+        _windows[id] = existing with { RefusedSave = $"A save expected revision {expectedRevision} but the window was at {existing.Revision}." };
         return new StateCommitResult(
           false,
           existing.Revision,
@@ -252,7 +255,8 @@ public sealed partial class ChatWindowStore
         State = nextState.Clone(),
         Revision = nextRevision,
         StateSchemaVersion = nextSchema,
-        UpdatedAt = DateTimeOffset.UtcNow
+        UpdatedAt = DateTimeOffset.UtcNow,
+        RefusedSave = null
       };
       _windows[id] = updated;
       SaveLocked();
@@ -306,6 +310,7 @@ public sealed partial class ChatWindowStore
           FrameToken = frameToken,
           InternetApproved = htmlChanged ? false : existing.InternetApproved,
           LastError = htmlChanged ? null : existing.LastError,
+          RefusedSave = htmlChanged ? null : existing.RefusedSave,
           Libs = libs ?? existing.Libs
         };
         updated = DropForeignState(existing, updated);
@@ -554,7 +559,8 @@ public sealed partial class ChatWindowStore
         Error = error,
         Placement = placement,
         InternetApproved = htmlChanged ? false : existing.InternetApproved,
-        LastError = htmlChanged ? null : existing.LastError
+        LastError = htmlChanged ? null : existing.LastError,
+        RefusedSave = htmlChanged ? null : existing.RefusedSave
       };
       // The same rule when a template window's data is patched.
       updated = DropForeignState(existing, updated);

@@ -39,7 +39,7 @@ export interface HealthResponse {
 
 export interface SessionMessage {
   id: string;
-  role: "user" | "assistant" | "thought" | "tool" | "window";
+  role: "user" | "assistant" | "thought" | "tool" | "window" | "system";
   text: string;
   timestamp: string;
   toolCallId?: string | null;

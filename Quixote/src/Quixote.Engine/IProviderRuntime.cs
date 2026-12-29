@@ -8,6 +8,8 @@ public interface IProviderRuntime : IAsyncDisposable
   string? Cwd { get; }
   IReadOnlyList<ModelOption> AvailableModels { get; }
   string? CurrentModelId { get; }
+  /// <summary>Whether the provider said it accepts image prompt blocks.</summary>
+  bool SupportsImages => false;
 
   event Action<RuntimeConnectionState, string?>? OnStateChanged;
   event Action<string>? OnTextChunk;

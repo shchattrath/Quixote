@@ -249,6 +249,7 @@ static QuixoteHostOptions BuildOptions(string[] args)
     McpBridgePath = mcpBridge,
     QuixoteDataDirectory = quixoteDataDir,
     PersistWindows = true,
+    VerifyWindows = Environment.GetEnvironmentVariable("QUIXOTE_WINDOW_CHECK") != "0",
     AgentEngineDataDirectory = agentEngineDataDir,
     PipeName = pipeName,
     RequireWebUi = requireWebUi,

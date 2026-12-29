@@ -81,6 +81,24 @@ public sealed class InterruptOnSendTests
   }
 
   [Fact]
+  public async Task AcpTransportClient_SendsImageBlocksWithDataAndMimeType()
+  {
+    var sent = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var pipe = new TransportPipeFake((message, reply) =>
+    {
+      sent.TrySetResult(message);
+      reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = message["id"]!.GetValue<int>(), ["result"] = new JsonObject() });
+      return Task.CompletedTask;
+    });
+    await using var client = new AcpTransportClient(pipe.Reader, pipe.Writer);
+    client.Start();
+    await client.PromptAsync("s1", [new PromptBlock("image", "", "QUJD", "image/png")]);
+
+    var block = (await sent.Task)["params"]!["prompt"]![0]!;
+    Assert.Equal("""{"type":"image","data":"QUJD","mimeType":"image/png"}""", block.ToJsonString());
+  }
+
+  [Fact]
   public async Task AcpTransportClient_MapsPlanSessionUpdate_ToOnPlanUpdated()
   {
     var planJson = """

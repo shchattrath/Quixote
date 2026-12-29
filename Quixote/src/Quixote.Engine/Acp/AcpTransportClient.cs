@@ -198,11 +198,13 @@ public sealed class AcpTransportClient(TextReader reader, TextWriter writer) : I
     var prompt = new JsonArray();
     foreach (var block in blocks)
     {
-      prompt.Add(new JsonObject
-      {
-        ["type"] = string.IsNullOrWhiteSpace(block.Type) ? "text" : block.Type,
-        ["text"] = block.Text
-      });
+      prompt.Add(block.Type == "image"
+        ? new JsonObject { ["type"] = "image", ["data"] = block.Data, ["mimeType"] = block.MimeType }
+        : new JsonObject
+        {
+          ["type"] = string.IsNullOrWhiteSpace(block.Type) ? "text" : block.Type,
+          ["text"] = block.Text
+        });
     }
 
     var result = await SendRequestAsync(

@@ -79,7 +79,7 @@ export function MessageItem({
     return <ChatWindowCard window={win} theme={theme} onOpenAsTab={onOpenAsTab} inTab={tabIds?.includes(win.id)} onShowTab={onShowTab} />;
   }
 
-  if (isSystemNote) {
+  if (isSystemNote || message.role === "system") {
     return (
       <div
         className="system-note"
@@ -97,7 +97,8 @@ export function MessageItem({
   return (
     <article className="bubble agent" data-testid={`message:assistant:${message.id}`}>
       <div className="bubble-main">
-        <MarkdownContent text={message.text} />
+        {/* The window check's proof lines are for Quixote, not the reader. */}
+        <MarkdownContent text={message.text.replace(/^(SEEN:|WINDOW CHECK:).*$/gm, "")} />
         <div className="bubble-time">{time}</div>
       </div>
     </article>
