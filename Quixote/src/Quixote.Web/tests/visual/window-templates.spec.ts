@@ -88,6 +88,8 @@ test("checklist ticks are saved, survive a data update, and retry after a stale 
   await page.getByRole("checkbox", { name: "Hat" }).last().check();
   await expect(page.getByRole("status")).toHaveText("Saved");
   expect(await page.evaluate(() => Object.keys((window as any).saved.done).length)).toBe(2);
+  // The host restores typed input by name, so an inserted row must not inherit another row's tick.
+  await expect(page.getByRole("checkbox", { name: "Towel" })).toHaveAttribute("name", "a");
   await page.evaluate((next) => (window as any).push(next), { items: [...items, { label: "Book" }] });
   await expect(page.getByRole("checkbox", { name: "Towel" })).toBeChecked();
   await expect(page.getByRole("checkbox", { name: "Hat" }).first()).not.toBeChecked();

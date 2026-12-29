@@ -1,4 +1,5 @@
 <style>
+.status:not(:empty){position:sticky;bottom:0;background:var(--surface);padding:8px 14px}
 section{display:flex;flex-direction:column}
 h2{margin:0 0 4px;font:600 11px var(--sans);text-transform:uppercase;letter-spacing:.1em;color:var(--sub)}
 ul{list-style:none;margin:0;padding:0}
@@ -31,7 +32,7 @@ ul input:checked+span{color:var(--sub);text-decoration:line-through}
       var n = seen.get(key) || 0;
       seen.set(key, n + 1);
       if (n) key += "#" + n;
-      var box = h("input", { type: "checkbox", "data-key": key });
+      var box = h("input", { type: "checkbox", name: key, "data-key": key });
       box.checked = done[key] === true;
       box.onchange = function () { tick(key, box.checked); };
       var group = String(item.group || "");
