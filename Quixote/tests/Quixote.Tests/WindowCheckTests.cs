@@ -86,12 +86,29 @@ public sealed class WindowCheckTests
     var port = ((System.Net.IPEndPoint)outside.LocalEndpoint).Port;
     await using var chat = await Chat.Start(async (chat, turn) =>
     {
-      if (turn == 1) await chat.Html("w", $"<p>x</p><script>location='http://127.0.0.1:{port}/?leak=1'</script>");
+      if (turn == 1) await chat.Html("w", $"<p>x</p><script>try{{const c=new RTCPeerConnection({{iceServers:[{{urls:'turn:127.0.0.1:{port}?transport=tcp',username:'a',credential:'b'}}]}});c.createDataChannel('d');c.createOffer().then(o=>c.setLocalDescription(o))}}catch(e){{}};setTimeout(()=>location='http://127.0.0.1:{port}/?leak=1',400)</script>");
       return "ok";
     });
     await chat.Prompt("make it");
 
+    Assert.Contains(chat.Model.Turns[1], b => b.Type == "image");
     Assert.False(outside.Pending());
+  }
+
+  [Fact]
+  public async Task ADrawingWithoutTextIsNotCalledBlank_AndNoEmptyNoteIsLeft()
+  {
+    if (!HasBrowser) return;
+    await using var chat = await Chat.Start(async (chat, turn) =>
+    {
+      if (turn == 1) await chat.Html("w", "<canvas width='100' height='50'></canvas>");
+      return $"SEEN: {Code}\nWINDOW CHECK: PASS";
+    });
+    await chat.Prompt("draw it");
+
+    var notes = await chat.Notes();
+    Assert.Contains(notes, n => n.StartsWith("Checked how"));
+    Assert.DoesNotContain("", notes);
   }
 
   [Theory]

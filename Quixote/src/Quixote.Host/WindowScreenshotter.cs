@@ -17,6 +17,7 @@ public sealed record WindowShot(
   string Text,
   int ContentWidth,
   int ContentHeight,
+  bool Drawn,
   IReadOnlyList<string> Problems);
 
 /// <summary>
@@ -102,7 +103,8 @@ internal sealed class WindowScreenshotter : IAsyncDisposable
       string? line;
       do
       {
-        line = await process.StandardError.ReadLineAsync(timeout.Token).ConfigureAwait(false)
+        // WaitAsync as well: a redirected pipe on Windows does not notice the token mid-read.
+        line = await process.StandardError.ReadLineAsync(timeout.Token).AsTask().WaitAsync(timeout.Token).ConfigureAwait(false)
           ?? throw new InvalidOperationException("The browser closed while starting.");
       }
       while (!line.StartsWith(marker, StringComparison.Ordinal));
@@ -181,7 +183,8 @@ internal sealed class WindowScreenshotter : IAsyncDisposable
         (function(){
           var root=document.documentElement,body=document.body;
           var out={text:(body&&body.innerText||"").trim().slice(0,1200),w:root.scrollWidth,h:root.scrollHeight,
-            problems:window.__qxCheck.problems.slice(0,8),saved:window.__qxCheck.saved};
+            problems:window.__qxCheck.problems.slice(0,8),saved:window.__qxCheck.saved,
+            drawn:!!document.querySelector("canvas,svg,img,video,input,select,textarea,button")};
           var tag=document.createElement("div");tag.textContent="{{code}}";
           tag.style.cssText="position:fixed;right:2px;bottom:2px;z-index:2147483647;font:bold 11px monospace;background:#fff;color:#000;padding:0 3px;border:1px solid #000";
           root.appendChild(tag);return out;
@@ -196,7 +199,7 @@ internal sealed class WindowScreenshotter : IAsyncDisposable
       }
 
       return new WindowShot(size, width, height, png, code,
-        seen["text"]!.GetValue<string>(), seen["w"]!.GetValue<int>(), seen["h"]!.GetValue<int>(),
+        seen["text"]!.GetValue<string>(), seen["w"]!.GetValue<int>(), seen["h"]!.GetValue<int>(), seen["drawn"]!.GetValue<bool>(),
         [.. seen["problems"]!.AsArray().Select(p => p!.GetValue<string>())]);
     }
     finally
@@ -211,6 +214,8 @@ internal sealed class WindowScreenshotter : IAsyncDisposable
       var store={{{saved.ToJsonString()}}};
       var check=window.__qxCheck={height:0,problems:[],saved:null};
       var problem=function(t){t=String(t).slice(0,200);if(check.problems.indexOf(t)<0)check.problems.push(t)};
+      // WebRTC ignores both the request filter and the proxy for this computer's own ports.
+      ["RTCPeerConnection","webkitRTCPeerConnection"].forEach(function(n){Object.defineProperty(window,n,{value:undefined,configurable:false})});
       window.alert=function(){};window.confirm=function(){return false};window.prompt=function(){return null};
       document.addEventListener("securitypolicyviolation",function(e){problem("Blocked by the window sandbox: "+e.violatedDirective+" "+e.blockedURI)});
       window.addEventListener("message",function(e){

@@ -137,6 +137,9 @@ internal sealed partial class WindowCheck(
       var codes = new List<string>();
       var problems = new List<string>();
       var shown = new List<object>();
+      var cut = false;
+      // Taken before the screenshots, so a change made while they are taken is not passed off as seen.
+      var snapshot = Contents();
       var text = new StringBuilder();
       await using (var screenshots = await WindowScreenshotter.StartAsync(browser, ct, newCode).ConfigureAwait(false))
       {
@@ -144,12 +147,24 @@ internal sealed partial class WindowCheck(
         {
           if (Open(id) is not { } window) continue;
           var state = main.GetWindowState(id);
-          var shots = await screenshots.CaptureAsync(
-            frameUrl(window), state.State, state.Revision, Property(window, "data"), Height(window), ct).ConfigureAwait(false);
+          IReadOnlyList<WindowShot> shots;
+          try
+          {
+            shots = await screenshots.CaptureAsync(
+              frameUrl(window), state.State, state.Revision, Property(window, "data"), Height(window), ct).ConfigureAwait(false);
+          }
+          catch (TimeoutException)
+          {
+            problems.Add($"Window '{id}' stopped responding while loading.");
+            text.AppendLine($"Window '{id}' ({window.Title}) stopped responding while loading: look for an endless loop.");
+            continue;
+          }
+
+          var earlier = new[] { state.LastError is null ? null : "script error: " + state.LastError, window.RefusedSave }.OfType<string>().ToList();
+          cut |= shots.Any(s => s.ContentHeight > s.Height);
           var found = shots.SelectMany(s => s.Problems)
-            .Concat(new[] { state.LastError is null ? null : "Script error in the user's window: " + state.LastError, window.RefusedSave }.OfType<string>())
             .Concat(shots.Where(s => s.ContentWidth > s.Width).Select(s => $"{s.Size}: content is {s.ContentWidth}px wide in a {s.Width}px frame, so the right side is cut off."))
-            .Concat(shots.Where(s => s.Text.Length == 0).Select(s => $"{s.Size}: the page shows no text."))
+            .Concat(shots.Where(s => s.Text.Length == 0 && !s.Drawn).Select(s => $"{s.Size}: the page shows no text."))
             .Distinct().ToList();
           problems.AddRange(found);
           codes.AddRange(shots.Select(s => s.Code));
@@ -160,6 +175,7 @@ internal sealed partial class WindowCheck(
             blocks.Add(new PromptBlock("image", "", shot.Png, "image/png"));
           }
 
+          if (earlier.Count > 0) text.AppendLine("- Seen earlier in the user's window, may already be fixed: " + Clip(string.Join(" | ", earlier), 500));
           text.AppendLine(found.Count == 0 ? "- No errors detected." : "- Problems: " + Clip(string.Join(" | ", found), 800));
           shown.Add(new
           {
@@ -171,10 +187,10 @@ internal sealed partial class WindowCheck(
       }
 
       var captureMs = clock.ElapsedMilliseconds;
-      if (!images && problems.Count == 0)
+      if ((!images || codes.Count == 0) && problems.Count == 0)
       {
         Done(pending, ids);
-        Report(agent, "unverified", ids, "this provider cannot receive images", shown, captureMs);
+        Report(agent, "unverified", ids, images ? "there was nothing to screenshot" : "this provider cannot receive images", shown, captureMs);
         return;
       }
 
@@ -184,12 +200,11 @@ internal sealed partial class WindowCheck(
         {(images ? $"{blocks.Count} screenshots follow, in the order listed. Each has a short code in its bottom-right corner, added by Quixote; start your reply with `SEEN:` and every code." : "You cannot receive images here, so you must not say the window was visually checked.")}
         Compare them with what the user asked for: blank areas, clipped or overlapping content, missing items, edits that did not stick.
         {(last ? "This is the last check: do not change anything now; report what is still wrong." : "If something is wrong, fix it now with `qx win` (one round only); you will get one more look. If nothing is wrong, change nothing.")}
-        End with exactly one line: `WINDOW CHECK: PASS` or `WINDOW CHECK: FAIL - <what is wrong>`. Then, in a sentence, tell the user the outcome.
+        End with exactly one line: `WINDOW CHECK: PASS` or `WINDOW CHECK: FAIL - <what is wrong>`. Before it, say in a sentence what you changed or what is still wrong; do not call it verified, Quixote tells the user that.
 
         {text}
         """;
 
-      var snapshot = Contents();
       var replyStart = agent.GetSnapshot().Messages.Count;
       var result = await agent.SendPromptAsync(
         [new PromptBlock("text", prompt), .. (images ? blocks : [])],
@@ -215,7 +230,7 @@ internal sealed partial class WindowCheck(
       }
 
       Done(pending, ids);
-      var sawImages = images && codes.All(code => reply.Contains(code, StringComparison.OrdinalIgnoreCase));
+      var sawImages = images && codes.Count > 0 && codes.All(code => reply.Contains(code, StringComparison.OrdinalIgnoreCase));
       var verdict = Verdict().Matches(reply).LastOrDefault()?.Groups[1].Value.ToUpperInvariant();
       var (status, reason) =
         changed.Count > 0 || touched ? ("unverified", "the window changed after the last screenshot")
@@ -225,15 +240,15 @@ internal sealed partial class WindowCheck(
         : verdict == "PASS" ? ("verified", null)
         : verdict == "FAIL" ? ("needs_fix", "the agent still sees a problem")
         : ("unverified", (string?)"the agent gave no verdict");
-      Report(agent, status, ids, reason, shown, captureMs, sawImages);
+      Report(agent, status, ids, reason, shown, captureMs, sawImages, cut);
       return;
     }
   }
 
-  private void Report(AgentThreadService agent, string status, IReadOnlyList<string> ids, string? reason, object? windows, long captureMs, bool imagesSeen = false)
+  private void Report(AgentThreadService agent, string status, IReadOnlyList<string> ids, string? reason, object? windows, long captureMs, bool imagesSeen = false, bool cut = false)
   {
     agent.AddSystemNote(status == "verified"
-      ? $"Checked how {Titles(ids)} looks."
+      ? $"Checked how {Titles(ids)} looks{(cut ? " (only the part visible without scrolling)" : "")}."
       : $"Could not confirm that {Titles(ids)} works: {reason}.");
 
     Notify(status, ids, reason, windows, captureMs, imagesSeen);
@@ -261,7 +276,7 @@ internal sealed partial class WindowCheck(
 
   // What the page and its data are; the user's own saves change the state, not these.
   private Dictionary<string, string> Contents() =>
-    main.ListWindows().Where(w => w.Type == "html").ToDictionary(w => w.Id, w => w.Payload.GetRawText(), StringComparer.Ordinal);
+    main.ListWindows().Where(w => w.Type == "html").ToDictionary(w => w.Id, w => w.Payload.GetRawText() + string.Join(",", w.Libs ?? []), StringComparer.Ordinal);
 
   private static IEnumerable<string> Changed(Dictionary<string, string> before, Dictionary<string, string> after) =>
     after.Where(w => !before.TryGetValue(w.Key, out var old) || old != w.Value).Select(w => w.Key);

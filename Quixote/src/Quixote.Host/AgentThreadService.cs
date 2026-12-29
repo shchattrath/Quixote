@@ -265,11 +265,15 @@ public sealed class AgentThreadService : IAsyncDisposable
         }
         startGeneration = _runtimeGeneration;
         EndStreams();
-        _messages.Add(new ThreadMessage(
-          Guid.NewGuid().ToString("N"),
-          note is null ? "user" : "system",
-          combined,
-          DateTimeOffset.UtcNow));
+        // Quixote's follow-up passes an empty note: it has already said what it is doing.
+        if (note is null || combined.Length > 0)
+        {
+          _messages.Add(new ThreadMessage(
+            Guid.NewGuid().ToString("N"),
+            note is null ? "user" : "system",
+            combined,
+            DateTimeOffset.UtcNow));
+        }
 
         if (!_framingSent && _sessionFraming is not null)
         {
