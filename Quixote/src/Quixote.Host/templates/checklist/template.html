@@ -1,0 +1,83 @@
+<style>
+section{display:flex;flex-direction:column}
+h2{margin:0 0 4px;font:600 11px var(--sans);text-transform:uppercase;letter-spacing:.1em;color:var(--sub)}
+ul{list-style:none;margin:0;padding:0}
+ul label{display:flex;gap:10px;align-items:flex-start;min-height:32px;padding:6px 0;border-top:1px solid var(--line);cursor:pointer}
+ul input{flex:none;width:18px;height:18px;margin:0;accent-color:var(--sage)}
+ul input:focus-visible{outline:3px solid var(--sage);outline-offset:2px}
+ul span{min-width:0}
+ul input:checked+span{color:var(--sub);text-decoration:line-through}
+</style>
+<main></main>
+<p class="status sub" role="status"></p>
+<script>
+(function () {
+  var h = qxt.h, main = document.querySelector("main"), status = document.querySelector(".status");
+  var done = {}, pending = {}, revision = 0, saving = Promise.resolve(), data = {};
+  var count = h("p", { class: "sub" });
+
+  async function load() {
+    var s = await window.quixote.getState();
+    revision = s.revision;
+    // Ticks not saved yet win over what was just read.
+    done = Object.assign({}, s.state && s.state.done, pending);
+  }
+
+  function paint() {
+    var focused = document.activeElement && document.activeElement.dataset.key;
+    var seen = new Map(), groups = new Map();
+    qxt.list(data.items).forEach(function (item) {
+      var key = String(item.id || JSON.stringify([item.group || "", item.label]));
+      var n = seen.get(key) || 0;
+      seen.set(key, n + 1);
+      if (n) key += "#" + n;
+      var box = h("input", { type: "checkbox", "data-key": key });
+      box.checked = done[key] === true;
+      box.onchange = function () { tick(key, box.checked); };
+      var group = String(item.group || "");
+      if (!groups.has(group)) groups.set(group, []);
+      groups.get(group).push(h("li", {}, h("label", {}, box, h("span", {}, item.label || item.id))));
+    });
+    main.replaceChildren.apply(main, [
+      data.title ? h("h1", {}, data.title) : null,
+      count,
+      Array.from(groups, function (g) { return h("section", {}, g[0] ? h("h2", {}, g[0]) : null, h("ul", {}, g[1])); }),
+      groups.size ? null : h("p", { class: "sub" }, "Nothing to tick off.")
+    ].flat().filter(Boolean));
+    tally();
+    main.querySelectorAll("input").forEach(function (b) { if (b.dataset.key === focused) b.focus(); });
+  }
+
+  function tally() {
+    var boxes = main.querySelectorAll("input"), ticked = main.querySelectorAll("input:checked").length;
+    count.textContent = boxes.length ? ticked + " of " + boxes.length + " done" : "";
+  }
+
+  function tick(key, on) {
+    done[key] = pending[key] = on;
+    tally();
+    status.textContent = "Saving…";
+    saving = saving.then(async function () {
+      for (var attempt = 0; attempt < 2; attempt++) {
+        try {
+          var sent = Object.assign({}, done);
+          var result = await window.quixote.commitState({ done: sent }, revision);
+          revision = result.revision;
+          Object.keys(sent).forEach(function (k) { if (pending[k] === sent[k]) delete pending[k]; });
+          status.textContent = Object.keys(pending).length ? "Saving…" : "Saved";
+          return;
+        } catch (e) {
+          if (e.code !== "STALE_REVISION") break;
+          await load().then(paint).catch(function () {});
+        }
+      }
+      status.textContent = "Not saved yet. Tick any item to try again.";
+    });
+  }
+
+  // Saved ticks first, so the list never shows up unticked and then jumps.
+  load().catch(function () { status.textContent = "Could not load saved ticks."; }).then(function () {
+    window.quixote.onData(function (d) { data = d || {}; paint(); });
+  });
+})();
+</script>

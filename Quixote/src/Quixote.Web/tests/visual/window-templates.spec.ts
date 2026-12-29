@@ -79,3 +79,25 @@ test("the window colour fills the whole tab, not only behind the content", async
       await expect(page.locator(part), `${name} ${part}`).toHaveCSS("background-color", "rgb(1, 2, 3)");
   }
 });
+
+test("checklist ticks are saved, survive a data update, and retry after a stale save", async ({ page }) => {
+  const items = [{ id: "a", group: "Bag", label: "Towel" }, { label: "Hat" }, { label: "Hat" }];
+  await open(page, "checklist", { items }, 320, ["STALE_REVISION"]);
+  await page.getByRole("checkbox", { name: "Towel" }).press("Space");
+  await expect(page.getByRole("status")).toHaveText("Saved");
+  await page.getByRole("checkbox", { name: "Hat" }).last().check();
+  await expect(page.getByRole("status")).toHaveText("Saved");
+  expect(await page.evaluate(() => Object.keys((window as any).saved.done).length)).toBe(2);
+  await page.evaluate((next) => (window as any).push(next), { items: [...items, { label: "Book" }] });
+  await expect(page.getByRole("checkbox", { name: "Towel" })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Hat" }).first()).not.toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Hat" }).last()).toBeChecked();
+  await expect(page.getByText("2 of 4 done")).toBeVisible();
+});
+
+test("a checklist tick that cannot be saved stays and says so", async ({ page }) => {
+  await open(page, "checklist", { items: [{ label: "Hat" }] }, 320, ["BOOM"]);
+  await page.getByRole("checkbox", { name: "Hat" }).check();
+  await expect(page.getByRole("status")).toHaveText("Not saved yet. Tick any item to try again.");
+  await expect(page.getByRole("checkbox", { name: "Hat" })).toBeChecked();
+});

@@ -1,0 +1,1 @@
+{"useWhen":"Checklist or to-do list the user ticks off, such as packing, shopping or chores. Give items an id if their labels may change.","tags":["checklist","todo","tasks","packing","shopping","grocery","chores","tick"],"required":["items"],"keepState":true}
