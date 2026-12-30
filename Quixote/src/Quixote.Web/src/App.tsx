@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Square } from "lucide-react";
 import { ActivityStack, ThinkingIndicator } from "./ActivityStack";
+import { forgetWindowQueues } from "./WindowAgentPanel";
 import { api } from "./api";
 import { FollowUpQueue } from "./FollowUpQueue";
 import { isTurnActive, useFollowUpQueue } from "./useFollowUpQueue";
@@ -24,7 +25,6 @@ import {
   applyWindowCreated,
   applyWindowPatched,
   groupTranscriptItems,
-  pickAllowOptionId,
 } from "./sessionState";
 import type {
   ChatWindow,
@@ -81,6 +81,13 @@ function stateTone(state: ConnectionState): "ok" | "warn" | "danger" | "idle" {
 export default function App() {
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [session, setSession] = useState<SessionSnapshot>(EMPTY_SESSION);
+  // Follow-ups queued for a window's agent end with the session that owned it.
+  const queuedForSession = useRef<string | null>(null);
+  useEffect(() => {
+    if (!session.sessionId) return;
+    if (queuedForSession.current && queuedForSession.current !== session.sessionId) forgetWindowQueues();
+    queuedForSession.current = session.sessionId;
+  }, [session.sessionId]);
   const [providerId, setProviderId] = useState("");
   const [cwd, setCwd] = useState("");
   const [defaultCwd, setDefaultCwd] = useState("");
@@ -246,6 +253,7 @@ export default function App() {
         setSession((current) => applyWindowPatched(current, win));
       },
       onWindowClosed: (data) => {
+        forgetWindowQueues(data.id);
         bump();
         setSession((current) => applyWindowClosed(current, data));
       },
@@ -460,19 +468,6 @@ export default function App() {
       }));
     });
 
-  const handleAllowAll = (permission: PermissionRequest) =>
-    void runAction(async () => {
-      const allowOptionId = pickAllowOptionId(permission.options);
-      if (!allowOptionId) return;
-      await api.respondPermission(permission.requestId, allowOptionId, true);
-      setSession((current) => ({
-        ...current,
-        pendingPermissions: current.pendingPermissions.filter(
-          (item) => item.requestId !== permission.requestId,
-        ),
-      }));
-    });
-
   const isRunning =
     session.state === "Ready" ||
     session.state === "Working" ||
@@ -641,7 +636,6 @@ export default function App() {
             permission={permission}
             disabled={busy}
             onPick={(optionId) => handlePermission(permission.requestId, optionId)}
-            onAllowAll={() => handleAllowAll(permission)}
           />
         ))}
       </main>
@@ -726,6 +720,11 @@ export default function App() {
             <i className="dot" aria-hidden="true" />
             {STATE_LABELS[session.state]}
           </span>
+          {session.allowAll && (
+            <span className="muted small allow-all-label" data-testid="allow-all-label" title="Agent actions run without asking">
+              ALLOW ALL
+            </span>
+          )}
         </div>
 
         <div className="overlay-controls">

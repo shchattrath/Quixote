@@ -1,11 +1,13 @@
 // What a window's own agent is doing, and a way to talk to it. Quixote draws this; window code cannot remove it.
-import { MessageSquare, X } from "lucide-react";
+import { MessageSquare, TriangleAlert, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityStack, ThinkingIndicator } from "./ActivityStack";
 import { api } from "./api";
+import { FollowUpQueue } from "./FollowUpQueue";
+import { newQueueStore, useFollowUpQueue, type QueueStore } from "./useFollowUpQueue";
 import { ComposerSendButton, MessageItem, PermissionCard } from "./ChatParts";
 import { groupTranscriptItems } from "./sessionState";
-import type { WindowAgentView } from "./types";
+import type { SessionSnapshot, WindowAgentView } from "./types";
 
 const NO_AGENT: WindowAgentView = { hasAgent: false, working: false, queued: 0, error: null, messages: [], pendingPermissions: [] };
 
@@ -73,19 +75,141 @@ function agentActivity(agent: WindowAgentView) {
   };
 }
 
+// Queued follow-ups outlive the view: a window moves between the chat, a tab and its own pane.
+const savedQueues = new Map<string, QueueStore & { ended?: number }>();
+/** A new session or a closed window must not hand old follow-ups to a new agent with the same id. */
+export function forgetWindowQueues(windowId?: string) {
+  if (windowId) savedQueues.delete(windowId);
+  else savedQueues.clear();
+}
+
+// The follow-up queue is the main chat's; to it, a window's agent is a session that is busy or ready.
+function asSession(windowId: string, agent: WindowAgentView): SessionSnapshot {
+  const state = agent.pendingPermissions.length > 0 ? "WaitingPermission" : agent.working ? "Working" : "Ready";
+  return { state, sessionId: windowId, providerId: null, cwd: null, reason: null, messages: [], pendingPermissions: agent.pendingPermissions };
+}
+
+function useWindowQueue(windowId: string, agent: WindowAgentView | null) {
+  const [problem, setProblem] = useState("");
+  let saved = savedQueues.get(windowId);
+  if (!saved) savedQueues.set(windowId, (saved = newQueueStore()));
+  const send = (text: string, onFail: () => void, interrupt: boolean) => {
+    setProblem("");
+    api.messageWindowAgent(windowId, text, interrupt).catch((error) => {
+      setProblem(error instanceof Error ? error.message : String(error));
+      onFail();
+    });
+  };
+  const queue = useFollowUpQueue({
+    session: asSession(windowId, agent?.hasAgent ? agent : NO_AGENT),
+    disconnected: false,
+    starting: false,
+    readSession: async () => asSession(windowId, await api.windowAgent(windowId)),
+    send,
+    saved,
+  });
+  // The next follow-up goes only after a turn that ended cleanly.
+  useEffect(() => {
+    if (agent?.endedTurns === undefined) return;
+    if (saved.ended !== undefined && agent.endedTurns > saved.ended) queue.turnCompleted(agent.lastStopReason ?? undefined);
+    saved.ended = agent.endedTurns;
+  }, [agent?.endedTurns]);
+  return { ...queue, send, problem, setProblem };
+}
+
 export function WindowAgentButton({ agent, open, onToggle }: { agent: WindowAgentView; open: boolean; onToggle: () => void }) {
   const { tone, label } = status(agent);
+  const busy = tone === "working" || tone === "failed";
   return (
-    <button type="button" className={`btn compact-btn agent-button tone-${tone}${open && tone === "idle" ? " is-active" : ""}`} data-testid="window-agent-button" aria-expanded={open} onClick={onToggle}>
-      {tone === "idle" ? <MessageSquare size={13} /> : <span className="agent-dot" aria-hidden="true" />}
-      <span aria-live="polite">{label}</span>
+    <button type="button" className={`btn compact-btn agent-button tone-${busy ? tone : "idle"}${open ? " is-active" : ""}`} data-testid="window-agent-button" aria-expanded={open} title={busy ? label : undefined} onClick={onToggle}>
+      {busy ? <span className="agent-dot" aria-hidden="true" /> : <MessageSquare size={13} />}
+      <span>Open chat</span>
+      {busy && <span className="sr-only" aria-live="polite">{label}</span>}
     </button>
+  );
+}
+
+const BUBBLE_WIDTH = 320;
+
+/** Shown only while the agent is stuck on a request that allow-all could not answer. */
+export function WindowApproval({ windowId, agent }: { windowId: string; agent: WindowAgentView }) {
+  const waiting = agent.pendingPermissions.length > 0;
+  return (
+    <>
+      <span className="sr-only" role="status">{waiting ? "Needs approval" : ""}</span>
+      {waiting && <ApprovalWarning windowId={windowId} agent={agent} />}
+    </>
+  );
+}
+
+// Mounted only while something waits, so the next request never opens the bubble by itself.
+function ApprovalWarning({ windowId, agent }: { windowId: string; agent: WindowAgentView }) {
+  // Fixed, from the button's position: an inline window card clips anything that overflows it.
+  const [at, setAt] = useState<{ top: number; right: number } | null>(null);
+  const [problem, setProblem] = useState("");
+  const toggle = useRef<HTMLButtonElement>(null);
+  const open = at !== null;
+  useEffect(() => {
+    if (!open) return;
+    // A popped-out window has its own view, with its own size and events.
+    const view = toggle.current!.ownerDocument.defaultView!;
+    // Only a scroll that moves the button; a chat streaming elsewhere must not close the bubble.
+    const onScroll = (event: Event) => {
+      if (event.target instanceof view.Node && event.target.contains(toggle.current)) setAt(null);
+    };
+    const onResize = () => setAt(null);
+    view.addEventListener("scroll", onScroll, true);
+    view.addEventListener("resize", onResize);
+    return () => {
+      view.removeEventListener("scroll", onScroll, true);
+      view.removeEventListener("resize", onResize);
+    };
+  }, [open]);
+  const show = () => {
+    const box = toggle.current!.getBoundingClientRect();
+    const viewWidth = toggle.current!.ownerDocument.defaultView!.innerWidth;
+    const width = Math.min(BUBBLE_WIDTH, viewWidth - 16);
+    setAt({ top: box.bottom + 6, right: Math.max(8, Math.min(viewWidth - box.right, viewWidth - width - 8)) });
+  };
+  return (
+    <span
+      className="window-approval"
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || !open) return;
+        e.stopPropagation();
+        setAt(null);
+        toggle.current?.focus();
+      }}
+    >
+      <button ref={toggle} type="button" className="btn compact-btn window-approval-toggle" data-testid="window-approval-toggle" aria-label="Needs approval" title="Needs approval" aria-expanded={open} onClick={() => (open ? setAt(null) : show())}>
+        <TriangleAlert size={14} />
+      </button>
+      {at && (
+        <div className="window-approval-bubble" style={at} data-testid="window-approval-bubble" role="group" aria-label="Needs approval">
+          <b>Needs approval</b>
+          {problem && <div className="banner error small" role="alert">{problem}</div>}
+          {agent.pendingPermissions.map((request) => (
+            <PermissionCard
+              key={request.requestId}
+              permission={request}
+              onPick={(optionId) => {
+                setProblem("");
+                // The warning goes away with the last request; keep keyboard focus beside it.
+                toggle.current?.closest("div")?.querySelector<HTMLElement>('[data-testid="window-agent-button"]')?.focus();
+                api.answerWindowAgent(windowId, request.requestId, optionId).catch((error) => setProblem(error instanceof Error ? error.message : String(error)));
+              }}
+            />
+          ))}
+        </div>
+      )}
+    </span>
   );
 }
 
 /** What a place that shows a window needs for that window's agent. */
 export function useWindowAgentUi(windowId: string, frameSrc: string | undefined) {
   const agent = useWindowAgent(windowId);
+  const queue = useWindowQueue(windowId, agent);
   const [open, setOpen] = useState(false);
   // The page that asked to draw the agent itself; a reloaded or replaced page has to ask again.
   const [inlineFrame, setInlineFrame] = useState<string | null>(null);
@@ -95,7 +219,7 @@ export function useWindowAgentUi(windowId: string, frameSrc: string | undefined)
   const openChat = useCallback(() => setOpen(true), []);
   // A window that shows its own agent hides the button, except when the user has to act.
   const showButton = agent?.hasAgent && (!inline || open || agent.pendingPermissions.length > 0 || (!agent.working && !!agent.error));
-  return { agent, open, setOpen, activity, onSubscribe, openChat, showButton };
+  return { agent, queue, open, setOpen, activity, onSubscribe, openChat, showButton };
 }
 
 /** Marks a window's tab when its agent needs the user, so it shows from any other tab. */
@@ -112,9 +236,9 @@ function userText(text: string) {
   return request ? request[2] || request[1] : text;
 }
 
-export function WindowAgentPanel({ windowId, title, agent, onHide }: { windowId: string; title: string; agent: WindowAgentView; onHide: () => void }) {
+export function WindowAgentPanel({ windowId, title, agent, queue, onHide }: { windowId: string; title: string; agent: WindowAgentView; queue: ReturnType<typeof useWindowQueue>; onHide: () => void }) {
   const [draft, setDraft] = useState("");
-  const [problem, setProblem] = useState("");
+  const { problem, setProblem } = queue;
   const feed = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const follow = useRef(true);
@@ -123,6 +247,7 @@ export function WindowAgentPanel({ windowId, title, agent, onHide }: { windowId:
   const items = groupTranscriptItems(agent.messages);
   const last = items[items.length - 1];
   const stopping = agent.working && !draft.trim();
+  const willQueue = agent.working || queue.hasPending;
 
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
@@ -148,24 +273,18 @@ export function WindowAgentPanel({ windowId, title, agent, onHide }: { windowId:
     if (agent.error && text && !agent.messages.some((m) => m.role === "user" && m.text === text)) setDraft((current) => current || text);
   }, [agent]);
 
-  const attempt = async (action: () => Promise<unknown>) => {
-    setProblem("");
-    try {
-      await action();
-      return true;
-    } catch (error) {
-      setProblem(error instanceof Error ? error.message : String(error));
-      return false;
-    }
-  };
-
-  const send = async () => {
+  const send = () => {
     const text = draft.trim();
     if (!text) return;
     setDraft("");
-    sent.current = text;
     follow.current = true;
-    if (!(await attempt(() => api.messageWindowAgent(windowId, text)))) setDraft((current) => current || text);
+    if (willQueue) return queue.add(text);
+    sent.current = text;
+    queue.send(text, () => setDraft((current) => current || text), false);
+  };
+  const stop = () => {
+    queue.pause("turn cancelled");
+    api.stopWindowAgent(windowId).catch((error) => setProblem(error instanceof Error ? error.message : String(error)));
   };
 
   return (
@@ -175,8 +294,7 @@ export function WindowAgentPanel({ windowId, title, agent, onHide }: { windowId:
       onHide();
     }}>
       <header className="subwindow-toolbar">
-        <span className="subwindow-title">Chat</span>
-        <span className="muted small agent-window-name">{title}</span>
+        <span className="subwindow-title agent-window-name">Open chat</span>
         <button type="button" className="btn compact-btn" aria-label="Hide chat" title="Hide chat" onClick={onHide}>
           <X size={14} />
         </button>
@@ -212,17 +330,34 @@ export function WindowAgentPanel({ windowId, title, agent, onHide }: { windowId:
           );
         })}
         {agent.working && !asking && last?.kind !== "activity" && <ThinkingIndicator id={`thinking-${windowId}`} />}
-        {agent.pendingPermissions.map((request) => (
-          <PermissionCard
-            key={request.requestId}
-            permission={request}
-            onPick={(optionId) => void attempt(() => api.answerWindowAgent(windowId, request.requestId, optionId))}
-          />
-        ))}
       </div>
       <footer className="composer">
         {(problem || agent.error) && <div className="banner error small" role="alert">{problem || agent.error}</div>}
         {agent.queued > 0 && <span className="muted small">{agent.queued} waiting to run. Stop discards them.</span>}
+        <FollowUpQueue
+          items={queue.items}
+          paused={queue.paused}
+          sessionId={windowId}
+          state={asSession(windowId, agent).state}
+          canEdit={!draft.trim()}
+          onSend={(id) => {
+            queue.sendNow(id);
+            input.current?.focus();
+          }}
+          onRemove={(id) => {
+            queue.remove(id);
+            input.current?.focus();
+          }}
+          onEdit={(item) => {
+            queue.remove(item.id);
+            setDraft(item.text);
+            input.current?.focus();
+          }}
+          onResume={() => {
+            queue.resume();
+            input.current?.focus();
+          }}
+        />
         <div className="composer-card">
           <textarea
             ref={input}
@@ -235,16 +370,16 @@ export function WindowAgentPanel({ windowId, title, agent, onHide }: { windowId:
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                void send();
+                send();
               }
             }}
           />
           <ComposerSendButton
             mode={stopping ? "stop" : "send"}
-            sendLabel="Send to agent"
+            sendLabel={willQueue ? "Queue follow-up" : "Send to agent"}
             disabled={!agent.working && !draft.trim()}
-            onSend={() => void send()}
-            onStop={() => void attempt(() => api.stopWindowAgent(windowId))}
+            onSend={send}
+            onStop={stop}
           />
         </div>
       </footer>

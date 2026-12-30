@@ -2,7 +2,6 @@ import type {
   ChatWindow,
   ChunkEvent,
   ModelChangedEvent,
-  PermissionOption,
   PermissionRequest,
   PermissionResolvedEvent,
   SessionMessage,
@@ -157,10 +156,6 @@ const KNOWN_SLASH_COMMAND_RE =
 
 export function isSlashCommand(text: string): boolean {
   return KNOWN_SLASH_COMMAND_RE.test(text.trim());
-}
-
-export function pickAllowOptionId(options: PermissionOption[]): string | null {
-  return options.find((opt) => opt.kind.toLowerCase() === "allow_once")?.optionId ?? null;
 }
 
 function isShortStatusAcknowledgement(text: string): boolean {

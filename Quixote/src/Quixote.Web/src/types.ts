@@ -70,6 +70,7 @@ export interface ModelOption {
 }
 
 export interface SessionSnapshot {
+  allowAll?: boolean;
   state: ConnectionState;
   reason: string | null;
   providerId: string | null;
@@ -143,4 +144,7 @@ export interface WindowAgentView {
   error: string | null;
   messages: SessionMessage[];
   pendingPermissions: PermissionRequest[];
+  /** Turns that have finished, and how the last one ended. */
+  endedTurns?: number;
+  lastStopReason?: string | null;
 }

@@ -4,7 +4,7 @@ import { WINDOW_SANDBOX } from "./SandboxedHtmlFrame";
 import { useWindowBridgeRelay } from "./useWindowBridgeRelay";
 import { useKeptInput } from "./useKeptInput";
 import { useFrameAgent } from "./useFrameAgent";
-import { useWindowAgentUi, WindowAgentButton, WindowAgentPanel } from "./WindowAgentPanel";
+import { useWindowAgentUi, WindowAgentButton, WindowAgentPanel, WindowApproval } from "./WindowAgentPanel";
 import type { UiTheme, WindowRendererProps } from "./windowRegistry";
 
 const MIN_INLINE_HEIGHT = 120;
@@ -184,7 +184,7 @@ export function HtmlWindowRenderer({
   const tokenQuery = win.frameToken ? `&token=${encodeURIComponent(win.frameToken)}` : "";
   const src = `/api/windows/${encodeURIComponent(win.id)}/frame?v=${codeVersion}&theme=${encodeURIComponent(initialThemeRef.current)}${tokenQuery}`;
 
-  const { agent, open, setOpen, activity, onSubscribe, openChat, showButton } = useWindowAgentUi(win.id, src);
+  const { agent, queue, open, setOpen, activity, onSubscribe, openChat, showButton } = useWindowAgentUi(win.id, src);
   useFrameAgent(iframeRef, activity, onSubscribe, openChat);
 
   return (
@@ -236,6 +236,7 @@ export function HtmlWindowRenderer({
       )}
       {showButton && agent && (
         <div className="html-window-agent-bar">
+          {agent.hasAgent && <WindowApproval windowId={win.id} agent={agent} />}
           <WindowAgentButton agent={agent} open={open} onToggle={() => setOpen((o) => !o)} />
         </div>
       )}
@@ -249,7 +250,7 @@ export function HtmlWindowRenderer({
         style={isFullscreen ? undefined : { height: `${height}px` }}
         onLoad={handleLoad}
       />
-      {open && agent?.hasAgent && <WindowAgentPanel windowId={win.id} title={win.title} agent={agent} onHide={() => setOpen(false)} />}
+      {open && agent?.hasAgent && <WindowAgentPanel windowId={win.id} title={win.title} agent={agent} queue={queue} onHide={() => setOpen(false)} />}
     </div>
   );
 }

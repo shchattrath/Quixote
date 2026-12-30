@@ -15,7 +15,11 @@ public sealed class WindowAgentPanelTests
   {
     public readonly List<string> Prompts = [];
     public string? Answered;
-    private readonly TaskCompletionSource _cancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private TaskCompletionSource<string> _turn = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    /// <summary>True to hold each turn separately, ended by Finish or Cancel.</summary>
+    public bool Releases;
+    public void Finish() => _turn.TrySetResult("end_turn");
+    public TaskCompletionSource? Starting;
     public RuntimeConnectionState State { get; private set; } = RuntimeConnectionState.Offline;
     public string? ProviderId => "claude";
     public string? Cwd => ".";
@@ -33,24 +37,26 @@ public sealed class WindowAgentPanelTests
     public event Action<TurnResult>? OnTurnCompleted;
 #pragma warning restore CS0067
 
-    public Task<string> StartAsync(string cwd, IReadOnlyList<McpServerConfig>? mcpServers, RuntimeStartOptions options, CancellationToken ct = default)
+    public async Task<string> StartAsync(string cwd, IReadOnlyList<McpServerConfig>? mcpServers, RuntimeStartOptions options, CancellationToken ct = default)
     {
+      if (Starting is not null) await Starting.Task.WaitAsync(ct);
       State = RuntimeConnectionState.Ready;
-      return Task.FromResult("held");
+      return "held";
     }
 
     public async Task<TurnResult> SendPromptAsync(IReadOnlyList<PromptBlock> blocks, CancellationToken ct = default)
     {
+      if (Releases) _turn = new(TaskCreationOptions.RunContinuationsAsynchronously);
+      var turn = _turn;
       lock (Prompts) Prompts.Add(string.Join("\n", blocks.Select(b => b.Text ?? "")));
       OnThoughtChunk?.Invoke("checking the files");
       OnPermissionRequested?.Invoke(new PermissionRequest("p1", null, "Run a command", "rm build", [new PermissionOption("allow", "Allow", "allow_once")]));
-      await _cancelled.Task.WaitAsync(ct);
-      return new TurnResult("cancelled");
+      return new TurnResult(await turn.Task.WaitAsync(ct));
     }
 
     public Task CancelTurnAsync(CancellationToken ct = default)
     {
-      _cancelled.TrySetResult();
+      _turn.TrySetResult("cancelled");
       return Task.CompletedTask;
     }
     public Task RespondPermissionAsync(string requestId, string? optionId, CancellationToken ct = default)
@@ -161,6 +167,63 @@ public sealed class WindowAgentPanelTests
     var view = await UntilAsync(client, v => v.GetProperty("messages").ToString().Contains("checking the files") && runtimes[^1].Answered is not null);
     Assert.Equal("allow", runtimes[^1].Answered);
     Assert.Equal(0, view.GetProperty("pendingPermissions").GetArrayLength());
+  }
+
+  [Fact]
+  public async Task AnInterruptingMessageRunsNext_AndTheOthersStayQueued()
+  {
+    var runtime = new HeldRuntime { Releases = true };
+    await using var pool = new WindowAgentPool(() => runtime, allowAll: true);
+    var options = new RuntimeStartOptions("claude");
+    Task<TurnResult> Send(string text, bool interrupt = false) =>
+      pool.SendActionAsync("a", text, ".", options, null, CancellationToken.None, out _, interrupt);
+
+    var first = Send("first");
+    await UntilPromptsAsync(runtime, 1);
+    var waiting = Send("waiting");
+    var urgent = Send("urgent", interrupt: true);
+
+    await UntilPromptsAsync(runtime, 2);
+    Assert.Equal("urgent", runtime.Prompts[1]);
+    Assert.Equal(1, pool.View("a").Queued);
+    Assert.Equal("cancelled", pool.View("a").LastStopReason);
+
+    runtime.Finish();
+    await urgent;
+    await UntilPromptsAsync(runtime, 3);
+    Assert.Equal("waiting", runtime.Prompts[2]);
+    runtime.Finish();
+    await waiting;
+    Assert.Equal(("end_turn", 3), (pool.View("a").LastStopReason, pool.View("a").EndedTurns));
+    Assert.True(first.IsCompleted);
+  }
+
+  [Fact]
+  public async Task InterruptingAnAgentThatIsStillStarting_KeepsTheFirstMessage()
+  {
+    var runtime = new HeldRuntime { Releases = true, Starting = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+    await using var pool = new WindowAgentPool(() => runtime, allowAll: true);
+    Task<TurnResult> Send(string text, bool interrupt = false) =>
+      pool.SendActionAsync("a", text, ".", new RuntimeStartOptions("claude"), null, CancellationToken.None, out _, interrupt);
+
+    var first = Send("first");
+    var urgent = Send("urgent", interrupt: true);
+    runtime.Starting.SetResult();
+
+    await UntilPromptsAsync(runtime, 2);
+    Assert.Equal(["first", "urgent"], runtime.Prompts);
+    runtime.Finish();
+    await Task.WhenAll(first, urgent);
+  }
+
+  private static async Task UntilPromptsAsync(HeldRuntime runtime, int count)
+  {
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+    while (true)
+    {
+      lock (runtime.Prompts) if (runtime.Prompts.Count >= count) return;
+      await Task.Delay(20, timeout.Token);
+    }
   }
 
   [Fact]

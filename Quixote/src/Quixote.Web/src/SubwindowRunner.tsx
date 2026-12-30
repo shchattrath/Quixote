@@ -2,7 +2,7 @@ import { Check, Copy, Globe, RotateCw, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { SandboxedHtmlFrame } from "./SandboxedHtmlFrame";
-import { useWindowAgentUi, WindowAgentButton, WindowAgentPanel } from "./WindowAgentPanel";
+import { useWindowAgentUi, WindowAgentButton, WindowAgentPanel, WindowApproval } from "./WindowAgentPanel";
 import type { ChatWindow } from "./types";
 import type { WorkspaceWindow } from "./workspaceState";
 
@@ -33,7 +33,7 @@ export function SubwindowRunner({ window: win, live, theme = "light", onClose, s
     () => (win.frameUrl ? `${win.frameUrl}${win.frameUrl.includes("?") ? "&" : "?"}v=${reloadKey}&theme=${themeRef.current}` : undefined),
     [win.frameUrl, reloadKey],
   );
-  const { agent, open: agentOpen, setOpen: setAgentOpen, activity, onSubscribe, openChat, showButton } = useWindowAgentUi(win.id, frameSrc);
+  const { agent, queue, open: agentOpen, setOpen: setAgentOpen, activity, onSubscribe, openChat, showButton } = useWindowAgentUi(win.id, frameSrc);
 
   const sectionRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -121,6 +121,7 @@ export function SubwindowRunner({ window: win, live, theme = "light", onClose, s
           </span>
         </div>
         <div className="subwindow-toolbar-actions">
+          {agent?.hasAgent && <WindowApproval windowId={win.id} agent={agent} />}
           {showButton && agent && <WindowAgentButton agent={agent} open={agentOpen} onToggle={() => setAgentOpen((o) => !o)} />}
           {win.frameUrl && (
             <button
@@ -231,7 +232,7 @@ export function SubwindowRunner({ window: win, live, theme = "light", onClose, s
             internetDecision={internetDecision}
           />
         </div>
-        {agentOpen && agent?.hasAgent && <WindowAgentPanel windowId={win.id} title={win.title} agent={agent} onHide={() => setAgentOpen(false)} />}
+        {agentOpen && agent?.hasAgent && <WindowAgentPanel windowId={win.id} title={win.title} agent={agent} queue={queue} onHide={() => setAgentOpen(false)} />}
       </div>
     </section>
   );

@@ -2,7 +2,6 @@
 import { ArrowUp, Square } from "lucide-react";
 import { ChatWindowCard } from "./ChatWindowCard";
 import { MarkdownContent } from "./MarkdownContent";
-import { pickAllowOptionId } from "./sessionState";
 import type { ChatWindow, PermissionRequest, SessionMessage } from "./types";
 
 type ComposerSendMode = "send" | "stop";
@@ -150,12 +149,10 @@ export function PermissionCard({
   permission,
   disabled = false,
   onPick,
-  onAllowAll,
 }: {
   permission: PermissionRequest;
   disabled?: boolean;
   onPick: (optionId: string | null) => void;
-  onAllowAll?: () => void;
 }) {
   return (
     <section
@@ -187,18 +184,6 @@ export function PermissionCard({
             {option.name}
           </button>
         ))}
-        {onAllowAll && pickAllowOptionId(permission.options) && (
-          <button
-            type="button"
-            className="btn"
-            data-testid={`permission-allow-all:${permission.requestId}`}
-            title="Approve this and remaining permission prompts for this session"
-            disabled={disabled}
-            onClick={onAllowAll}
-          >
-            Allow all (session)
-          </button>
-        )}
         <button
           type="button"
           className="btn"
