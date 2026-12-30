@@ -53,6 +53,8 @@
 .cw-thread-content > * { flex-shrink: 0; }
 .cw-jump-bottom { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); z-index: 5; padding: 5px 12px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.15); background: var(--acc, #87523d); color: #fff; font-size: 11.5px; font-weight: 500; cursor: pointer; white-space: nowrap; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28); }
 .cw-jump-bottom:hover { filter: brightness(0.92); }
+.cw-new-divider { display: flex; align-items: center; gap: 8px; font-size: 10px; font-weight: 600; color: var(--acc, #87523d); margin: 4px 0; }
+.cw-new-divider::before, .cw-new-divider::after { content: ""; flex: 1; height: 1px; background: var(--rule, rgba(43, 39, 35, 0.16)); }
 .cw-thread > * { flex-shrink: 0; }
 .cw .cw-thread .bubble { display: block; box-sizing: border-box; width: auto; max-width: 88%; margin: 0; padding: 0; border: 0; border-radius: 0; font-size: 15.5px; line-height: 1.55; color: inherit; background: none; }
 .cw .cw-thread .bubble.agent { align-self: flex-start; }

@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { MessageItem } from "../../ChatParts";
 import { FollowUpQueue } from "../../FollowUpQueue";
 import { groupTranscriptItems } from "../../sessionState";
@@ -109,16 +109,20 @@ export function ChatPane({
         {items.map((item, index) => {
           if (item.kind !== "activity")
             return (
-              <Message
-                key={item.message.id}
-                message={item.message}
-                windows={item.message.windowId ? windows : undefined}
+              <Fragment key={item.message.id}>
+                {newFromIndex !== null && messages[newFromIndex]?.id === item.message.id && (
+                  <div className="cw-new-divider">New</div>
+                )}
+                <Message
+                  message={item.message}
+                  windows={item.message.windowId ? windows : undefined}
                 theme={theme}
                 isSystemNote={item.isSystemNote}
                 onOpenAsTab={onOpenAsTab}
                 tabIds={item.message.windowId ? tabIds : undefined}
                 onShowTab={onShowTab}
               />
+              </Fragment>
             );
           const next = items[index + 1];
           return (
