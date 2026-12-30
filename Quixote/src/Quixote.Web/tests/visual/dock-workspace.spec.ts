@@ -238,3 +238,24 @@ test("dragging a tab puts no plain text on the drag, so the desktop gets no stra
   await page.getByRole("tab", { name: "Report a" }).dispatchEvent("dragstart", { dataTransfer });
   expect(await dataTransfer.evaluate((data) => [...data.types])).toEqual(["application/x-quixote-tab"]);
 });
+
+test("Chat can be dragged around inside Quixote, but not closed or taken out", async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  const { open } = await openApp(page);
+  await open("a");
+  let popups = 0;
+  page.on("popup", () => popups++);
+  await page.getByRole("tab", { name: "Chat" }).click();
+  await page.getByTestId("chat-input").fill("half typed");
+  await dragTab(page, "Chat", 1180, 400);
+  await expect(page.locator(".flexlayout__splitter")).toHaveCount(1);
+  const chat = (await page.getByRole("tab", { name: "Chat" }).boundingBox())!;
+  const report = (await page.getByRole("tab", { name: "Report a" }).boundingBox())!;
+  expect(chat.x).toBeGreaterThan(report.x);
+  await expect(page.getByTestId("chat-input")).toHaveValue("half typed");
+  await page.screenshot({ path: "test-results/chat-dragged.png", animations: "disabled" });
+  await dragOut(page, "Chat");
+  await expect(page.getByRole("tab", { name: "Chat" })).toBeVisible();
+  await expect(page.locator(".flexlayout__tab_button", { hasText: "Chat" }).locator(".flexlayout__tab_button_trailing")).toHaveCount(0);
+  expect(popups).toBe(0);
+});

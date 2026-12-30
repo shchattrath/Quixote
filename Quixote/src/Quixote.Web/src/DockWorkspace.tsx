@@ -22,7 +22,7 @@ const JSON_MODEL: IJsonModel = {
       {
         type: "tabset",
         id: "main",
-        children: [{ type: "tab", id: CHAT_WINDOW_ID, name: "Chat", component: "chat", enableClose: false, enablePopout: false, enableDrag: false }],
+        children: [{ type: "tab", id: CHAT_WINDOW_ID, name: "Chat", component: "chat", enableClose: false, enablePopout: false }],
       },
     ],
   },
