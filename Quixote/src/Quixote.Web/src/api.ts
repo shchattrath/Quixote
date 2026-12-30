@@ -19,8 +19,15 @@ import type {
   WindowCreatedEvent,
 } from "./types";
 
-/** The chat this page shows. Without one the host answers for its default chat. */
-export const threadId = new URLSearchParams(window.location.search).get("thread");
+/** The chat this page shows. */
+export let threadId = new URLSearchParams(window.location.search).get("thread");
+/** Ties a page opened without a chat to one, so it never follows the host's default to another. */
+export function pinThread(id: string) {
+  threadId = id;
+  const url = new URL(window.location.href);
+  url.searchParams.set("thread", id);
+  window.history.replaceState(null, "", url);
+}
 const inThread = (path: string) =>
   threadId && /^\/api\/(session|events)/.test(path) ? `${path}?thread=${encodeURIComponent(threadId)}` : path;
 

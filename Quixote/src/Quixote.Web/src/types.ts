@@ -70,7 +70,6 @@ export interface ModelOption {
 }
 
 export interface SessionSnapshot {
-  threadId?: string;
   allowAll?: boolean;
   state: ConnectionState;
   reason: string | null;

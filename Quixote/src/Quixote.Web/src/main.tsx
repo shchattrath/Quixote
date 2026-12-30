@@ -9,7 +9,16 @@ import "@fontsource/inter/latin-600.css";
 import "@fontsource/jetbrains-mono/latin-400.css";
 import "@fontsource/jetbrains-mono/latin-500.css";
 import App from "./App";
+import { api, pinThread, threadId } from "./api";
 import "./styles.css";
 
 // No StrictMode: its dev-only double mount closes a popped-out window as soon as it opens (flexlayout).
-createRoot(document.getElementById("root")!).render(<App />);
+const root = createRoot(document.getElementById("root")!);
+const render = () => root.render(<App />);
+if (threadId) render();
+else
+  api
+    .threads()
+    .then((list) => list.defaultThreadId && pinThread(list.defaultThreadId))
+    .catch(() => {})
+    .finally(render);

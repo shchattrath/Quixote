@@ -5,24 +5,25 @@ import type { ThreadList } from "./types";
 const chatUrl = (id: string) => `/?thread=${encodeURIComponent(id)}`;
 
 /** Every saved chat. Click to switch, double-click to rename, arrow for its own window. */
-export function ChatList() {
+export function ChatList({ hidden }: { hidden: boolean }) {
   const [list, setList] = useState<ThreadList | null>(null);
   const [problem, setProblem] = useState("");
   const [renaming, setRenaming] = useState<string | null>(null);
-  // The default chat lives at "/", so what was left unsent there is found again.
-  const open = useCallback((id: string, defaultId?: string) => window.location.assign(id === defaultId ? "/" : chatUrl(id)), []);
+  const open = useCallback((id: string) => window.location.assign(chatUrl(id)), []);
   // Polled: the host announces changes only on the default chat's event stream.
   const read = useCallback(async () => {
     try {
       const next = await api.threads();
       if (!next.threads) return;
       // This page's chat was deleted elsewhere.
-      if (threadId && !next.threads.some((t) => t.id === threadId)) open(next.defaultThreadId, next.defaultThreadId);
-      else setList(next);
+      if (!threadId || next.threads.some((t) => t.id === threadId)) setList(next);
+      // A popped-out window has nothing left to show.
+      else if (hidden) window.close();
+      else open(next.defaultThreadId);
     } catch {
       // The connection banner already says the host is away.
     }
-  }, [open]);
+  }, [open, hidden]);
   useEffect(() => {
     void read();
     const timer = window.setInterval(() => void read(), 3000);
@@ -34,6 +35,7 @@ export function ChatList() {
     work.then(read).catch((error) => setProblem(error instanceof Error ? error.message : String(error)));
   };
   const current = threadId ?? list?.defaultThreadId;
+  if (hidden) return null;
 
   return (
     <nav className="chat-list" aria-label="Chats" data-testid="chat-list">
@@ -67,18 +69,18 @@ export function ChatList() {
                 className="chat-list-open"
                 aria-current={chat.id === current ? "page" : undefined}
                 title={`${chat.title} (double-click or F2 to rename)`}
-                onClick={() => chat.id !== current && open(chat.id, list.defaultThreadId)}
+                onClick={() => chat.id !== current && open(chat.id)}
                 onDoubleClick={() => setRenaming(chat.id)}
                 onKeyDown={(e) => e.key === "F2" && setRenaming(chat.id)}
               >
-                {chat.title}
+                <span>{chat.title}</span>
                 {chat.status !== "idle" && <small>{chat.status}</small>}
               </button>
             )}
             <button type="button" aria-label={`Open ${chat.title} in its own window`} title="Open in its own window" onClick={() => window.open(`${chatUrl(chat.id)}&solo=1`, `chat-${chat.id}`, "width=720,height=800")}>
               ↗
             </button>
-            <button type="button" aria-label={`Delete ${chat.title}`} title="Delete" onClick={() => window.confirm(`Delete "${chat.title}"?`) && act(api.deleteThread(chat.id).then((r) => chat.id === current && open(r.defaultThreadId, r.defaultThreadId)))}>
+            <button type="button" aria-label={`Delete ${chat.title}`} title="Delete" onClick={() => window.confirm(`Delete "${chat.title}"?`) && act(api.deleteThread(chat.id).then((r) => chat.id === current && open(r.defaultThreadId)))}>
               ×
             </button>
           </li>

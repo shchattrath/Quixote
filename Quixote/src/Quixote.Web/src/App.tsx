@@ -1,5 +1,5 @@
 import { ChatList } from "./ChatList";
-import { keepUnsent, readUnsent } from "./keptChat";
+import { dropUnsent, keepUnsent, readUnsent } from "./keptChat";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Square } from "lucide-react";
 import { ActivityStack, ThinkingIndicator } from "./ActivityStack";
@@ -82,6 +82,8 @@ function stateTone(state: ConnectionState): "ok" | "warn" | "danger" | "idle" {
 
 // A chat popped into its own window shows only itself.
 const solo = new URLSearchParams(window.location.search).has("solo");
+
+const tabsKey = () => `${TABS_STORAGE_KEY}:${threadId ?? ""}`;
 
 export default function App() {
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
@@ -186,7 +188,7 @@ export default function App() {
     const ids = workspace.windows.filter((w) => !w.isPinned).map((w) => w.id);
     try {
       window.sessionStorage.setItem(
-        `${TABS_STORAGE_KEY}:${threadId ?? ""}`,
+        tabsKey(),
         JSON.stringify({ sessionId: session.sessionId, ids, active: workspace.activeWindowId }),
       );
     } catch {
@@ -439,6 +441,7 @@ export default function App() {
 
   const readSession = useCallback(() => refreshSession("turn"), [refreshSession]);
   const queue = useFollowUpQueue({ session, disconnected: sseDisconnected, starting, readSession, send: sendPrompt, saved: unsent.queue });
+  useEffect(dropUnsent, []);
   useEffect(() => {
     const keep = () => keepUnsent(draft, unsent.queue);
     window.addEventListener("pagehide", keep);
@@ -545,7 +548,7 @@ export default function App() {
     tabsRestoredRef.current = true;
     setTabsRestored(true);
     try {
-      const saved = JSON.parse(window.sessionStorage.getItem(`${TABS_STORAGE_KEY}:${threadId ?? ""}`) ?? "null");
+      const saved = JSON.parse(window.sessionStorage.getItem(tabsKey()) ?? "null");
       if (!saved || saved.sessionId !== snapshot.sessionId) return;
       for (const id of saved.ids as string[]) {
         const win = snapshot.windows?.[id];
@@ -813,7 +816,7 @@ export default function App() {
       )}
 
       <div className="workspace-body" data-testid="workspace-body">
-        {!solo && <ChatList />}
+        <ChatList hidden={solo} />
         <DockWorkspace
           windows={workspace.windows}
           activeWindowId={workspace.activeWindowId}

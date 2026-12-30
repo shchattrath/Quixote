@@ -22,9 +22,9 @@ async function openChats(page: Page) {
     if (request.method() === "PATCH") threads = threads.map((t) => (url.pathname.endsWith(t.id) ? { ...t, title: request.postDataJSON().title } : t));
     if (request.method() === "DELETE") {
       threads = threads.filter((t) => !url.pathname.endsWith(t.id));
-      return route.fulfill({ json: { deletedId: "x", defaultThreadId: "t1" } });
+      return route.fulfill({ json: { deletedId: "x", defaultThreadId: threads[0].id } });
     }
-    return route.fulfill({ json: { threads, defaultThreadId: "t1", maxRunning: 1 } });
+    return route.fulfill({ json: { threads, defaultThreadId: threads.some((t) => t.id === "t1") ? "t1" : threads[0].id, maxRunning: 1 } });
   });
   // page.route from mockHost would answer first.
   await page.unroute("**/api/**");
@@ -60,7 +60,7 @@ test("chats are listed, switched, created, renamed and deleted", async ({ page }
 
   page.on("dialog", (dialog) => void dialog.accept());
   await list.getByRole("button", { name: "Delete Ideas" }).click();
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page).toHaveURL(/thread=t1/);
   await expect(list.getByRole("button", { name: "Ideas", exact: true })).toHaveCount(0);
 });
 
@@ -73,4 +73,15 @@ test("a chat opens in its own window with only itself", async ({ page }) => {
   await expect(popup).toHaveURL(/thread=t2&solo=1/);
   await expect(popup.getByTestId("chat-input")).toBeVisible();
   await expect(popup.getByTestId("chat-list")).toHaveCount(0);
+});
+
+test("deleting the open chat keeps its unsent text out of the next one", async ({ page }) => {
+  await openChats(page);
+  const input = page.getByTestId("chat-input");
+  await expect(page).toHaveURL(/thread=t1/);
+  await input.fill("meant for the report");
+  page.on("dialog", (dialog) => void dialog.accept());
+  await page.getByRole("button", { name: "Delete Sales report" }).click();
+  await expect(page).toHaveURL(/thread=t2/);
+  await expect(input).toHaveValue("");
 });
