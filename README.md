@@ -16,7 +16,7 @@ If I'm doing this across several lead agents at once, do I really need to jump b
 
 These are just two common cases where chatting with your agent isn't always necessary. There are dozens more depending on your use case, and they span disciplines. A 3D or UX designer, for example, might prefer to prompt visually.
 
-Quixote is meant to become my personal operations center: one place to do everything development-related, in a way that's easy to track.
+Quixote is meant to become my dynamic personal operations center: one place to do everything development-related, in a way that's easy to track. I hope that, as I continue to use it & develop on it, it will become a solution that is more ergonomic to my needs than any off-the-shelf alternative could ever get.
 
 Its main interface is, well, chat. But the more you use it, the more you can create new agent interfaces and start relying on them, saving them, templating them, and building them into how you work. The concept is simple. I call them "windows": programmable UXs with their own custom harness logic, specced by the user and the agent, and displayed in a way the user curates themselves.
 
