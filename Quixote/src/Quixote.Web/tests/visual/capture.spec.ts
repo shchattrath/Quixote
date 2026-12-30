@@ -3,7 +3,6 @@ import { expect, test } from "@playwright/test";
 
 test("starts a session, sends a prompt, and allows cancel while prompt is in flight", async ({ page }) => {
   await keepStreamOpen(page);
-  let started = false;
 
   await page.route("**/api/events", async (route) => {
     await route.fulfill({
@@ -25,29 +24,6 @@ test("starts a session, sends a prompt, and allows cancel while prompt is in fli
   });
 
   await page.route("**/api/session", async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        state: started ? "Ready" : "Offline",
-        reason: null,
-        providerId: started ? "copilot" : null,
-        cwd: started ? "." : null,
-        sessionId: started ? "sess-1" : null,
-        messages: started
-          ? [
-              { id: "m1", role: "thought", text: "Checking repository...", timestamp: "2026-12-24T17:00:00Z" },
-              { id: "m2", role: "tool", text: "git status", toolCallId: "t1", toolKind: "shell", toolStatus: "completed", timestamp: "2026-12-24T17:00:01Z" },
-              { id: "m3", role: "assistant", text: "Everything is clean.", timestamp: "2026-12-24T17:00:02Z" },
-            ]
-          : [],
-        pendingPermissions: [],
-      }),
-    });
-  });
-
-  await page.route("**/api/session/start", async (route) => {
-    started = true;
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -92,9 +68,6 @@ test("starts a session, sends a prompt, and allows cancel while prompt is in fli
   });
 
   await page.goto("/");
-  await expect(page.getByTestId("connection-status")).toHaveAttribute("data-state", "Offline");
-
-  await page.getByTestId("session-start").click();
   await expect(page.getByTestId("connection-status")).toHaveAttribute("data-state", "Ready");
   const activityStack = page.getByTestId("activity-stack:m1");
   await expect(activityStack).toBeVisible();

@@ -856,7 +856,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     // A restored window is clickable before any session exists; do not guess a folder to run an agent in.
     if (string.IsNullOrWhiteSpace(mainSnap.Cwd) && _thread.IsRestored(id))
     {
-      throw new WindowBridgeException("NO_SESSION", "Start a session first, then try again.", 409);
+      throw new WindowBridgeException("NO_SESSION", "Send a chat message first, then try again.", 409);
     }
 
     var providerId = !string.IsNullOrWhiteSpace(mainSnap.ProviderId)
