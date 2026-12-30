@@ -1,7 +1,7 @@
 // Tabs, split, docking and pop-out windows, on top of flexlayout-react.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Actions, DockLocation, Layout, Model, TabNode, TabSetNode, type IJsonModel } from "flexlayout-react";
-import { AppWindow, Columns2, Globe, MessageSquare } from "lucide-react";
+import { AppWindow, Globe, MessageSquare } from "lucide-react";
 import { TabAgentStatus } from "./WindowAgentPanel";
 import { CHAT_WINDOW_ID, type WorkspaceWindow } from "./workspaceState";
 import "flexlayout-react/style/light.css";
@@ -74,7 +74,7 @@ export function DockWorkspace({ windows, activeWindowId, onSelectWindow, onClose
     for (const win of windows) {
       const tab = present.get(win.id);
       if (!tab) {
-        // In split view new windows join the other side, not the chat's (and never a popped-out window).
+        // When split, new windows join the other side, not the chat's (and never a popped-out window).
         const chatGroup = groupOf(model, CHAT_WINDOW_ID);
         const other = tabs(model, Model.MAIN_LAYOUT_ID).find((t) => t.getParent()!.getId() !== chatGroup);
         model.doAction(
@@ -117,25 +117,6 @@ export function DockWorkspace({ windows, activeWindowId, onSelectWindow, onClose
     model.doAction(Actions.updateModelAttributes({ tabSetMinWidth: min }));
   }, [model, width, groups]);
 
-  const isSplit = groups > 1;
-
-  const toggleSplit = () => {
-    const chatGroup = groupOf(model, CHAT_WINDOW_ID);
-    const others = docked.filter((tab) => tab.getId() !== CHAT_WINDOW_ID);
-    if (isSplit) {
-      for (const tab of others) model.doAction(Actions.moveNode(tab.getId(), chatGroup, DockLocation.CENTER, -1, tab.getId() === activeWindowId));
-      return;
-    }
-    const first = others.find((tab) => tab.getId() === activeWindowId) ?? others[others.length - 1];
-    if (!first) return;
-    model.doAction(Actions.moveNode(first.getId(), chatGroup, DockLocation.RIGHT, -1, true));
-    const target = groupOf(model, first.getId());
-    for (const tab of others) {
-      if (tab.getId() !== first.getId()) model.doAction(Actions.moveNode(tab.getId(), target, DockLocation.CENTER, -1, false));
-    }
-    model.doAction(Actions.selectTab(CHAT_WINDOW_ID));
-  };
-
   return (
     <div ref={host} className={`dock-host${windows.length === 1 ? " is-single" : ""}`} data-testid="dock-host">
       <Layout
@@ -158,15 +139,6 @@ export function DockWorkspace({ windows, activeWindowId, onSelectWindow, onClose
               {kind !== "chat" && <TabAgentStatus windowId={node.getId()} />}
             </>
           );
-        }}
-        onRenderTabSet={(node, values) => {
-          if (docked.length > 1 && node.getChildren().some((c) => c.getId() === CHAT_WINDOW_ID)) {
-            values.buttons.push(
-              <button key="split" type="button" className={`btn compact-btn ${isSplit ? "is-active" : ""}`} aria-pressed={isSplit} data-testid="toggle-split-view" aria-label="Split View" title="Split View" onClick={toggleSplit}>
-                <Columns2 size={13} /> {width / Math.max(groups, 1) >= 300 && "Split View"}
-              </button>,
-            );
-          }
         }}
         onAction={(action) => {
           if (action.type === Actions.SELECT_TAB) {
@@ -193,7 +165,7 @@ export function DockWorkspace({ windows, activeWindowId, onSelectWindow, onClose
         }}
         onModelChange={() => {
           setRevision((r) => r + 1);
-          // Unsplitting, dragging or closing a pop-out can hide the active window; tell Quixote what shows now.
+          // Dragging or closing a pop-out can hide the active window; tell Quixote what shows now.
           const active = model.getNodeById(lastActive.current) as TabNode | undefined;
           if (syncing.current || !active || active.isSelected()) return;
           const shown = (model.getNodeById(CHAT_WINDOW_ID)!.getParent() as TabSetNode).getSelectedNode() as TabNode;
