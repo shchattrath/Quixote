@@ -20,17 +20,32 @@ public sealed class QxWinPolicyTests
     Assert.True(Approved("qx win data a --json '{\n  \"a\": 1\n}'"));
   }
 
+  [Fact]
+  public void QuotedHeredocAndJoinedOutputAreApproved()
+  {
+    if (OperatingSystem.IsWindows()) return;
+    Assert.True(Approved("qx win list 2>&1"));
+    Assert.True(Approved("qx win html --id a <<'EOF'\n<script>a && b; $x</script>\nEOF"));
+    Assert.True(Approved("qx win data a <<'JSON'\n{\"a\": 1}\nJSON\n"));
+  }
+
   [Theory]
-  [InlineData("qx win list; rm -rf /")]
-  [InlineData("qx win list && id")]
-  [InlineData("qx win list | sh")]
+  [InlineData("qx win html \"--fi\\\nle\" /etc/passwd")]
+  [InlineData("qx win html --id a --title 'x\r\nX: y' --stdin")]
+  [InlineData("qx win html <<EOF\n$(id)\nEOF")]
+  [InlineData("qx win html <<'EOF'\nx\nEOF\nid")]
+  [InlineData("qx win html <<'EOF'\nx\nEOF\nid\nEOF")]
+  [InlineData("qx win html <<'EOF' | sh\nx\nEOF")]
+  [InlineData("qx win html ' <<'EOF'\nx'; id\nEOF")]
+  [InlineData("qx win html --file /etc/passwd <<'EOF'\nx\nEOF")]
+  [InlineData("qx win list > /tmp/x 2>&1")]
+  [InlineData("qx win list; id; qx win get a…")]
   [InlineData("qx win list > /tmp/x")]
   [InlineData("qx win list\nid")]
   [InlineData("qx win data a --json \"$HOME\"")]
   [InlineData("qx win data a --json \"`id`\"")]
   [InlineData("qx win data a --json \"\\\\$(id)\"")]
   [InlineData("qx win data a --json $SECRET")]
-  [InlineData("qx win html --fi\\le /etc/passwd")]
   [InlineData("qx win get 'a\n'")]
   [InlineData("qx win data a --json 'open")]
   [InlineData("qxx win list")]

@@ -15,15 +15,15 @@ public static partial class QxWinPermissionPolicy
   private static readonly string[] WindowsForbidden =
     [";", "&", "|", "`", "$(", ">", "<", "\n", "\r", "%", "^", "!"];
 
-  public static string? TryAutoApprove(PermissionRequest request) => TryAutoApprove(request, workspace: null);
-
-  public static string? TryAutoApprove(PermissionRequest request, string? workspace)
+  public static string? TryAutoApprove(PermissionRequest request, string? workspace = null)
   {
-    var command = ExtractCommand(request.Detail)?.Trim();
-    if (command is null ||
+    // Trim only what the shell also ignores. A trailing "…" means the request was cut short.
+    var command = ExtractCommand(request.Detail)?.Trim(' ', '\t', '\n');
+    if (command is null || command.EndsWith('…') ||
         (OperatingSystem.IsWindows() && !IsPlainForWindows(command)) ||
-        SplitWords(command) is not ["qx", "win", ..] words ||
+        SplitWords(WithoutHarmlessRedirects(command)) is not ["qx", "win", ..] words ||
         !HasPlainNames(words) ||
+        !HasSingleLineHeaders(words) ||
         !FilesAreAllowed(words, workspace))
     {
       return null;
@@ -48,6 +48,29 @@ public static partial class QxWinPermissionPolicy
     !WindowsForbidden.Any(token => command.Contains(token, StringComparison.Ordinal)) &&
     !command.Replace("'", "").Replace("\"", "").Replace("\\", "").Contains("--file", StringComparison.Ordinal);
 
+  // A quoted heredoc is literal text for qx's input, and 2>&1 only joins its two outputs.
+  private static string WithoutHarmlessRedirects(string command)
+  {
+    if (Heredoc().Match(command) is { Success: true } heredoc)
+    {
+      var lines = command[heredoc.Length..].Split('\n');
+      // The first line equal to the tag ends the heredoc; anything after it is another command.
+      if (Array.IndexOf(lines, heredoc.Groups["tag"].Value) != lines.Length - 1) return command;
+      command = heredoc.Groups["head"].Value;
+    }
+
+    return command.EndsWith(" 2>&1", StringComparison.Ordinal) ? command[..^5] : command;
+  }
+
+  [GeneratedRegex(@"\A(?<head>[^\n]*?) <<'(?<tag>[A-Za-z_]+)'\n")]
+  private static partial Regex Heredoc();
+
+  // qx puts these values into HTTP headers, where a line break would start another header or request.
+  private static bool HasSingleLineHeaders(List<string> words) =>
+    !words.Where((word, i) => i > 0 &&
+      words[i - 1] is "--id" or "--title" or "--height" or "--placement" or "--status" or "--lib" &&
+      word.AsSpan().IndexOfAny('\r', '\n') >= 0).Any();
+
   // qx reads the word after --file, so every such word must be a file the agent may show.
   private static bool FilesAreAllowed(List<string> words, string? workspace)
   {
@@ -64,7 +87,7 @@ public static partial class QxWinPermissionPolicy
 
   private static bool IsAllowedFile(string path, string? workspace)
   {
-    if (path.Length == 0 || (!Path.IsPathRooted(path) && workspace is null))
+    if (!Path.IsPathRooted(path) && workspace is null)
     {
       return false;
     }
@@ -95,8 +118,7 @@ public static partial class QxWinPermissionPolicy
   }
 
   private static bool IsInside(string path, string folder) =>
-    path.StartsWith(Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
-    (Path.TrimEndingDirectorySeparator(folder).Length == 0 && Path.IsPathRooted(path));
+    path.StartsWith(Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar, StringComparison.Ordinal);
 
   // Follows every symlink on the way, as opening the file would. Null on a link loop.
   private static string? RealPath(string path, int depth = 0)
@@ -175,8 +197,9 @@ public static partial class QxWinPermissionPolicy
       else if (quote == '"')
       {
         if (c is '$' or '`') return null;
-        if (c == '\\' && i + 1 < command.Length && command[i + 1] is '"' or '\\' or '$' or '`') c = command[++i];
-        word.Append(c);
+        if (c == '\\' && i + 1 < command.Length && command[i + 1] is '"' or '\\' or '$' or '`') word.Append(command[++i]);
+        else if (c == '\\' && i + 1 < command.Length && command[i + 1] == '\n') i++;
+        else word.Append(c);
       }
       else if (c is '\'' or '"') quote = c;
       else if (c == '\\')
