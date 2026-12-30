@@ -49,7 +49,25 @@ export function ChatPane({
 
   useEffect(() => {
     const el = listRef.current;
-    if (el && atBottom.current) el.scrollTop = el.scrollHeight;
+    if (!el || !atBottom.current) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
+    let raf = 0;
+    const step = () => {
+      if (!atBottom.current) return;
+      const target = el.scrollHeight - el.clientHeight;
+      const diff = target - el.scrollTop;
+      if (diff <= 1) {
+        el.scrollTop = target;
+        return;
+      }
+      el.scrollTop += diff * 0.28;
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
   }, [messages.length, last?.text.length, last?.windowId && windows[last.windowId]?.version, pendingPermissions.length, state]);
 
   // A new width wraps the text again, and a hidden tab loses its place.
