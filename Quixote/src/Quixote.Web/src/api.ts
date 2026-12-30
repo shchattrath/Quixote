@@ -90,11 +90,11 @@ export const api = {
     call<{ updated: boolean }>("POST", "/api/session/config", { key, value }),
   setModel: (modelId: string) =>
     call<{ modelId: string; availableModels: ModelOption[] }>("POST", "/api/session/model", { modelId }),
-  respondPermission: (requestId: string, optionId: string | null, allowAllForSession?: boolean) =>
+  respondPermission: (requestId: string, optionId: string | null) =>
     call<{ resolved: boolean }>(
       "POST",
       `/api/session/permissions/${enc(requestId)}`,
-      allowAllForSession ? { optionId, allowAllForSession: true } : { optionId },
+      { optionId },
     ),
   subscribeEvents: (handlers: SessionEventHandlers): (() => void) => {
     const source = new EventSource("/api/events");
@@ -144,8 +144,8 @@ export const api = {
   },
 
   windowAgent: (windowId: string) => call<WindowAgentView>("GET", `/api/windows/${enc(windowId)}/agent`),
-  messageWindowAgent: (windowId: string, text: string) =>
-    call<{ ok: boolean }>("POST", `/api/windows/${enc(windowId)}/agent/message`, { text }),
+  messageWindowAgent: (windowId: string, text: string, interrupt?: boolean) =>
+    call<{ ok: boolean }>("POST", `/api/windows/${enc(windowId)}/agent/message`, interrupt ? { text, interrupt } : { text }),
   stopWindowAgent: (windowId: string) => call<{ ok: boolean }>("POST", `/api/windows/${enc(windowId)}/agent/stop`, {}),
   answerWindowAgent: (windowId: string, requestId: string, optionId: string | null) =>
     call<{ ok: boolean }>("POST", `/api/windows/${enc(windowId)}/agent/permissions/${enc(requestId)}`, { optionId }),

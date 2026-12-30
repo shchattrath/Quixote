@@ -24,7 +24,6 @@ import {
   applyWindowCreated,
   applyWindowPatched,
   groupTranscriptItems,
-  pickAllowOptionId,
 } from "./sessionState";
 import type {
   ChatWindow,
@@ -460,19 +459,6 @@ export default function App() {
       }));
     });
 
-  const handleAllowAll = (permission: PermissionRequest) =>
-    void runAction(async () => {
-      const allowOptionId = pickAllowOptionId(permission.options);
-      if (!allowOptionId) return;
-      await api.respondPermission(permission.requestId, allowOptionId, true);
-      setSession((current) => ({
-        ...current,
-        pendingPermissions: current.pendingPermissions.filter(
-          (item) => item.requestId !== permission.requestId,
-        ),
-      }));
-    });
-
   const isRunning =
     session.state === "Ready" ||
     session.state === "Working" ||
@@ -641,7 +627,6 @@ export default function App() {
             permission={permission}
             disabled={busy}
             onPick={(optionId) => handlePermission(permission.requestId, optionId)}
-            onAllowAll={() => handleAllowAll(permission)}
           />
         ))}
       </main>
@@ -726,6 +711,11 @@ export default function App() {
             <i className="dot" aria-hidden="true" />
             {STATE_LABELS[session.state]}
           </span>
+          {session.allowAll && (
+            <span className="muted small allow-all-label" data-testid="allow-all-label" title="Agent actions run without asking">
+              ALLOW ALL
+            </span>
+          )}
         </div>
 
         <div className="overlay-controls">

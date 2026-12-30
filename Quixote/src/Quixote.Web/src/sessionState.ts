@@ -159,10 +159,6 @@ export function isSlashCommand(text: string): boolean {
   return KNOWN_SLASH_COMMAND_RE.test(text.trim());
 }
 
-export function pickAllowOptionId(options: PermissionOption[]): string | null {
-  return options.find((opt) => opt.kind.toLowerCase() === "allow_once")?.optionId ?? null;
-}
-
 function isShortStatusAcknowledgement(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed || trimmed.length > 240) return false;

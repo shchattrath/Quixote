@@ -41,7 +41,9 @@ test("a window can draw its own agent and open the chat", async ({ page }) => {
   view = { ...view, pendingPermissions: [{ requestId: "p1", title: "Run tests", options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }] }] };
   await host.emit("window_agent", { windowId: "w2" });
   await expect(frame.locator("#line")).toHaveAttribute("data-status", "needs_approval");
-  await expect(button).toHaveText("Needs your OK");
+  await expect(button).toHaveText("Open chat");
+  const warning = page.getByTestId("window-approval-toggle");
+  await expect(warning).toBeVisible();
 
   // The same is visible from any other tab, on the window's tab.
   await page.getByRole("tab", { name: "Chat" }).click();
@@ -49,7 +51,9 @@ test("a window can draw its own agent and open the chat", async ({ page }) => {
   await page.getByRole("tab", { name: /Tracker/ }).click();
 
   await frame.locator("#more").click();
-  await expect(page.getByTestId("window-agent-panel")).toContainText("Run tests");
+  await expect(page.getByTestId("window-agent-panel")).toBeVisible();
+  await warning.click();
+  await expect(page.getByTestId("window-approval-bubble")).toContainText("Run tests");
   await page.screenshot({ path: "test-results/agent-inline.png", animations: "disabled" });
 });
 

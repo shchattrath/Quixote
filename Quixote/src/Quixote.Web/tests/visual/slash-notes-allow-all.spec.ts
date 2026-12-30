@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 
 const PROOF_DIR = process.env.QUIXOTE_PROOF_DIR || "";
 
-test("renders slash-command replies as quiet inline system notes and supports Allow all (session)", async ({
+test("renders slash-command replies as quiet inline system notes and shows the allow all label", async ({
   page,
 }) => {
   const prompts: string[] = [];
@@ -32,6 +32,7 @@ test("renders slash-command replies as quiet inline system notes and supports Al
         providerId: "copilot",
         cwd: ".",
         sessionId: "sess-slash",
+        allowAll: true,
         messages: [
           {
             id: "u1",
@@ -114,9 +115,8 @@ test("renders slash-command replies as quiet inline system notes and supports Al
   await expect(normalReply).toBeVisible();
   await expect(normalReply).toHaveClass(/bubble agent/);
 
-  // Allow all (session) button is visible and does not overflow at 420px
-  const allowAllBtn = page.getByTestId("permission-allow-all:perm-1");
-  await expect(allowAllBtn).toBeVisible();
+  await expect(page.getByTestId("allow-all-label")).toHaveText("ALLOW ALL");
+  await expect(page.getByRole("button", { name: /Allow all/ })).toHaveCount(0);
 
   if (PROOF_DIR) {
     await page.evaluate(() => {
@@ -136,10 +136,7 @@ test("renders slash-command replies as quiet inline system notes and supports Al
   );
   expect(hasOverflow).toBe(false);
 
-  // Clicking Allow all (session) uses session-scoped allow_once without sending a new prompt
-  await allowAllBtn.click();
-  await expect.poll(() => permResponses).toEqual([
-    { requestId: "perm-1", optionId: "allow_once", allowAllForSession: true },
-  ]);
+  await page.getByTestId("permission-option:perm-1:allow_once").click();
+  await expect.poll(() => permResponses).toEqual([{ requestId: "perm-1", optionId: "allow_once", allowAllForSession: undefined }]);
   expect(prompts).toEqual([]);
 });
