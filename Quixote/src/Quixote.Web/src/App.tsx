@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Play, RotateCw, Square } from "lucide-react";
+import { Square } from "lucide-react";
 import { ActivityStack, ThinkingIndicator } from "./ActivityStack";
 import { api } from "./api";
 import { FollowUpQueue } from "./FollowUpQueue";
@@ -756,26 +756,19 @@ export default function App() {
             onChange={(event) => setCwd(event.target.value)}
           />
 
-          {isRunning ? (
+          {/* No Start button: sending a message starts the session. */}
+          {isRunning && (
             <button
               type="button"
               className="btn"
               data-testid="session-stop"
               disabled={busy}
-              onClick={handleStop}
+              onClick={() => {
+                inputRef.current?.focus(); // this button disappears; keep keyboard focus
+                void handleStop();
+              }}
             >
               <Square size={14} /> Stop
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="btn primary"
-              data-testid="session-start"
-              disabled={busy || (!providerId && providers.length === 0)}
-              onClick={handleStart}
-            >
-              {session.state === "Error" ? <RotateCw size={14} /> : <Play size={14} />}
-              {session.state === "Error" ? "Retry" : "Start"}
             </button>
           )}
         </div>
@@ -793,7 +786,10 @@ export default function App() {
               </button>
             )}
             {!isRunning && (
-              <button type="button" className="btn" disabled={busy} onClick={handleStart}>
+              <button type="button" className="btn" disabled={busy} onClick={() => {
+                inputRef.current?.focus(); // Retry disappears once running; keep keyboard focus
+                handleStart();
+              }}>
                 Retry
               </button>
             )}
