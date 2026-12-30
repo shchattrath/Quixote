@@ -128,6 +128,7 @@ test("the chat list collapses, stays collapsed, and lies over a narrow chat", as
   await list.getByRole("button", { name: /^Fix the build/ }).first().click();
   await expect(page).toHaveURL(/thread=t2/);
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(toggle).toBeFocused();
 });
 
 test("deleting the open chat keeps its unsent text out of the next one", async ({ page }) => {

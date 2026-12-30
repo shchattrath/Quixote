@@ -106,12 +106,17 @@ function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onWindowTab
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [session, setSession] = useState<SessionSnapshot>(EMPTY_SESSION);
   // Follow-ups queued for a window's agent end with the session that owned it.
-  const queuedForSession = useRef<string | null>(null);
+  // Only this chat's windows: other chats' queues wait while they are not shown.
+  const queuedForSession = useRef<{ sessionId: string; windowIds: string[] } | null>(null);
   useEffect(() => {
     if (!session.sessionId) return;
-    if (queuedForSession.current && queuedForSession.current !== session.sessionId) forgetWindowQueues();
-    queuedForSession.current = session.sessionId;
-  }, [session.sessionId]);
+    const before = queuedForSession.current;
+    if (before && before.sessionId !== session.sessionId) before.windowIds.forEach(forgetWindowQueues);
+    queuedForSession.current = {
+      sessionId: session.sessionId,
+      windowIds: session.messages.flatMap((m) => (m.windowId ? [m.windowId] : [])),
+    };
+  }, [session.sessionId, session.messages]);
   const [providerId, setProviderId] = useState("");
   const [cwd, setCwd] = useState("");
   const [defaultCwd, setDefaultCwd] = useState("");
@@ -448,6 +453,8 @@ function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onWindowTab
     const text = draft.trim();
     if (!text || !canCompose) return;
     if (willQueue) {
+      // Until the chat is read back its session is unknown, and the text stays in the box.
+      if (!session.sessionId && !starting) return;
       queue.add(text);
       setDraft("");
       return;
@@ -767,7 +774,8 @@ export default function App() {
 
   // Which tabs are open survives a page reload. Only ids are kept: the content comes from the host again.
   useEffect(() => {
-    void (async () => {
+    let retry = 0;
+    const restore = async () => {
       try {
         const list = await pageApi.windows();
         addWindows(list);
@@ -776,15 +784,19 @@ export default function App() {
           const win = list.find((w) => w.id === id);
           if (win && win.status !== "closed") handleOpenChatWindowAsTab(win);
         }
-        if (saved)
+        // Chat is where a page starts anyway; choosing it again would cover a window opened meanwhile.
+        if (saved?.ids.includes(saved.active))
           setWorkspace((current) =>
             current.windows.some((w) => w.id === saved.active) ? { ...current, activeWindowId: saved.active } : current,
           );
+        setTabsRestored(true);
       } catch {
-        // An unreachable host or a blocked store only means no tabs come back.
+        // Saving now would wipe the tabs still to be restored.
+        retry = window.setTimeout(() => void restore(), 2000);
       }
-      setTabsRestored(true);
-    })();
+    };
+    void restore();
+    return () => window.clearTimeout(retry);
   }, []);
 
   useEffect(() => {

@@ -78,10 +78,12 @@ function agentActivity(agent: WindowAgentView) {
 // Queued follow-ups outlive the view: a window moves between the chat, a tab and its own pane.
 const savedQueues = new Map<string, QueueStore & { ended?: number }>();
 /** A new session or a closed window must not hand old follow-ups to a new agent with the same id. */
-export function forgetWindowQueues(windowId?: string) {
-  if (windowId) savedQueues.delete(windowId);
-  else savedQueues.clear();
+export function forgetWindowQueues(windowId: string) {
+  savedQueues.delete(windowId);
+  savedDrafts.delete(windowId);
 }
+// Half-typed text outlives the view too: switching chats removes an inline window.
+const savedDrafts = new Map<string, string>();
 
 // The follow-up queue is the main chat's; to it, a window's agent is a session that is busy or ready.
 function asSession(windowId: string, agent: WindowAgentView): SessionSnapshot {
@@ -237,7 +239,8 @@ function userText(text: string) {
 }
 
 export function WindowAgentPanel({ windowId, title, agent, queue, onHide }: { windowId: string; title: string; agent: WindowAgentView; queue: ReturnType<typeof useWindowQueue>; onHide: () => void }) {
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(() => savedDrafts.get(windowId) ?? "");
+  useEffect(() => void savedDrafts.set(windowId, draft), [windowId, draft]);
   const { problem, setProblem } = queue;
   const feed = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);

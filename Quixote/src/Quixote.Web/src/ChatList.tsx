@@ -46,6 +46,8 @@ export function ChatList({ onOpen }: { onOpen: (id: string) => void }) {
     }
   };
   const open = useCallback((id: string) => {
+    // The overlaid list is about to close under the keyboard.
+    if (nav.current?.classList.contains("is-overlay") && nav.current.contains(document.activeElement)) toggle.current?.focus();
     setOverlayOpen(false);
     onOpen(id);
   }, [onOpen]);
