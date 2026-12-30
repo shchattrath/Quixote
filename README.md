@@ -10,6 +10,8 @@ One day, while hopping between CLI sessions, I realized it'd be nice to have my 
 
 That led me to realize chat isn't always the best interface. Say you're spinning up your project on a Kubernetes cluster. Do you really need to see the agent's entire inner monologue about the standup? Or would a progress bar like this work better?
 
+(_note: these are very rough renders of an early stage version of this app)_
+
 ![A Cluster window starting a preview: a progress bar and the status of each service](docs/readme/cluster-window.png)
 
 Another example: I'm confident enough in my agents' skills and instructions that I'm often completely hands-off for the whole development cycle of the work items I assign. I write a high-level spec and let the agent do its job.
