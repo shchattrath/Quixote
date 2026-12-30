@@ -60,6 +60,8 @@ Commit proof screenshots to the feature branch (e.g. `docs/pr-proofs/<pr-slug>/`
 
 If no new tests were added, explain why under `# Testing` and list the exact checks run.
 
+Test types, commands and how to write tests: [testing guidelines](development-tools/skills/testing-guidelines/SKILL.md).
+
 ### Testing asynchronous chat changes
 
 - For a change to prompts, streaming, cancellation or permissions, extend one existing scenario with the event order most likely to break the user’s task. Keep the component under review real. Use the fake ACP transport for provider behavior and Playwright for what the user can see and do.
