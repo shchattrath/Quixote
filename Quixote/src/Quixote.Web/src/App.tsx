@@ -11,6 +11,7 @@ import { DockWorkspace } from "./DockWorkspace";
 import {
   closeWorkspaceWindow,
   createInitialWorkspaceState,
+  buildWindowFrameUrl,
   openOrUpdateWorkspaceWindow,
 } from "./workspaceState";
 import {
@@ -254,8 +255,9 @@ export default function App() {
       onWindowOpen: (data) => {
         bump();
         if (data.displayMode === "inline") return;
+        const frameUrl = data.frameUrl ?? buildWindowFrameUrl(data.id, data.kind ?? "html", data.frameToken);
         setWorkspace((current) =>
-          openOrUpdateWorkspaceWindow(current, data, {
+          openOrUpdateWorkspaceWindow(current, { ...data, frameUrl }, {
             activate: data.displayMode !== "inline+tab",
           }),
         );
@@ -263,8 +265,9 @@ export default function App() {
       onWindowUpdate: (data) => {
         bump();
         if (data.displayMode === "inline") return;
+        const frameUrl = data.frameUrl ?? buildWindowFrameUrl(data.id, data.kind ?? "html", data.frameToken);
         setWorkspace((current) =>
-          openOrUpdateWorkspaceWindow(current, data, {
+          openOrUpdateWorkspaceWindow(current, { ...data, frameUrl }, {
             activate: data.displayMode !== "inline+tab",
           }),
         );
@@ -566,10 +569,7 @@ export default function App() {
           title: win.title,
           kind: win.type === "html" ? "html" : "app",
           content: htmlContent,
-          frameUrl:
-            win.type === "html"
-              ? `/api/windows/${encodeURIComponent(win.id)}/frame${win.frameToken ? `?token=${encodeURIComponent(win.frameToken)}` : ""}`
-              : undefined,
+          frameUrl: buildWindowFrameUrl(win.id, win.type, win.frameToken),
           updatedAt: win.updatedAt,
         },
         { activate: true },

@@ -6,6 +6,7 @@ export interface WorkspaceWindow {
   kind: WorkspaceWindowKind;
   content: string;
   frameUrl?: string;
+  frameToken?: string;
   isPinned: boolean;
   updatedAt: string;
 }
@@ -16,6 +17,7 @@ export interface WorkspaceWindowPayload {
   kind: WorkspaceWindowKind;
   content: string;
   frameUrl?: string;
+  frameToken?: string;
   displayMode?: "inline" | "inline+tab";
   isPinned?: boolean;
   updatedAt?: string;
@@ -27,6 +29,16 @@ export interface WorkspaceState {
 }
 
 export const CHAT_WINDOW_ID = "chat";
+
+export function buildWindowFrameUrl(
+  id: string,
+  kind: WorkspaceWindowKind | string | undefined,
+  frameToken?: string | null,
+): string | undefined {
+  if (kind !== "html") return undefined;
+  const tokenQuery = frameToken ? `?token=${encodeURIComponent(frameToken)}` : "";
+  return `/api/windows/${encodeURIComponent(id)}/frame${tokenQuery}`;
+}
 
 export function createInitialWorkspaceState(): WorkspaceState {
   return {
