@@ -28,11 +28,11 @@ export function pinThread(id: string) {
   url.searchParams.set("thread", id);
   window.history.replaceState(null, "", url);
 }
-const inThread = (path: string) =>
-  threadId && /^\/api\/(session|events)/.test(path) ? `${path}?thread=${encodeURIComponent(threadId)}` : path;
+const inThread = (path: string, thread: string | null) =>
+  thread && /^\/api\/(session|events)/.test(path) ? `${path}?thread=${encodeURIComponent(thread)}` : path;
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const response = await fetch(inThread(path), {
+async function request<T>(thread: string | null, method: string, path: string, body?: unknown): Promise<T> {
+  const response = await fetch(inThread(path, thread), {
     method,
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -92,7 +92,9 @@ export interface SessionEventHandlers {
 
 const enc = encodeURIComponent;
 
-export const api = {
+function makeApi(thread: () => string | null) {
+const call = <T,>(method: string, path: string, body?: unknown) => request<T>(thread(), method, path, body);
+return {
   threads: () => call<ThreadList>("GET", "/api/threads"),
   newThread: () => call<ThreadSummary>("POST", "/api/threads"),
   renameThread: (id: string, title: string) => call<ThreadSummary>("PATCH", `/api/threads/${enc(id)}`, { title }),
@@ -116,7 +118,7 @@ export const api = {
       { optionId },
     ),
   subscribeEvents: (handlers: SessionEventHandlers): (() => void) => {
-    const source = new EventSource(inThread("/api/events"));
+    const source = new EventSource(inThread("/api/events", thread()));
     source.onopen = () => {
       window.dispatchEvent(new CustomEvent("quixote:reconnected"));
       handlers.onOpen();
@@ -163,6 +165,8 @@ export const api = {
     return () => source.close();
   },
 
+  windows: () =>
+    call<ChatWindow[]>("GET", "/api/windows?includeClosed=true").then((list) => (Array.isArray(list) ? list : [])),
   windowAgent: (windowId: string) => call<WindowAgentView>("GET", `/api/windows/${enc(windowId)}/agent`),
   messageWindowAgent: (windowId: string, text: string, interrupt?: boolean) =>
     call<{ ok: boolean }>("POST", `/api/windows/${enc(windowId)}/agent/message`, interrupt ? { text, interrupt } : { text }),
@@ -178,3 +182,9 @@ export const api = {
     );
   },
 };
+}
+
+/** Follows the chat on screen. */
+export const api = makeApi(() => threadId);
+/** Bound to one chat, so work still running after a switch never reaches another. */
+export const chatApi = (id: string) => makeApi(() => id || null);

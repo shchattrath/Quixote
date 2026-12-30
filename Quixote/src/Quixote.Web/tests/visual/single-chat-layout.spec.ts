@@ -51,7 +51,8 @@ test("a single chat has no rail or tabs", async ({ page }) => {
   await expect(page.getByRole("tab")).toHaveCount(0);
   await expect(page.getByTestId("provider-select")).toHaveValue("copilot");
   const pane = await page.locator(".workspace-chat-pane").boundingBox();
-  expect(pane!.x).toBe(208); // only the chat list beside it
+  expect(pane!.x).toBe(0); // the chat list is inside the Chat tab
+  expect((await page.locator(".chat-thread").boundingBox())!.x).toBe(208);
   await proof(page, "single-chat");
 });
 

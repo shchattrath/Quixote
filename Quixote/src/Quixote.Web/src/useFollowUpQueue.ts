@@ -104,7 +104,7 @@ export function useFollowUpQueue({ session, disconnected, starting, readSession,
   const next = items.find((item) => item.sessionId === session.sessionId || item.sessionId === PENDING_SESSION);
 
   useEffect(() => {
-    if (starting || !store.items.some((item) => item.sessionId === PENDING_SESSION)) return;
+    if (starting || !session.sessionId || !store.items.some((item) => item.sessionId === PENDING_SESSION)) return;
     update(
       store.items.map((item) =>
         item.sessionId === PENDING_SESSION ? { ...item, sessionId: session.sessionId } : item,
@@ -114,7 +114,7 @@ export function useFollowUpQueue({ session, disconnected, starting, readSession,
 
   useEffect(() => {
     if (isTurnActive(session.state)) setReleased(false);
-    else if (session.state !== "Ready" && !(starting && session.state === "Starting")) pause("session stopped");
+    else if (session.state !== "Ready" && !(starting && session.state === "Starting") && !store.paused) pause("session stopped");
   }, [session.state]);
 
   useEffect(() => {
