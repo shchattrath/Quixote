@@ -43,6 +43,7 @@ export function ChatPane({
 }: ChatPaneProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
+  const programmaticScroll = useRef(false);
   const readingAt = useRef(0);
   const { messages, pendingPermissions, state } = session;
   const last = messages[messages.length - 1];
@@ -59,15 +60,20 @@ export function ChatPane({
       if (!atBottom.current) return;
       const target = el.scrollHeight - el.clientHeight;
       const diff = target - el.scrollTop;
+      programmaticScroll.current = true;
       if (diff <= 1) {
         el.scrollTop = target;
+        requestAnimationFrame(() => { programmaticScroll.current = false; });
         return;
       }
       el.scrollTop += diff * 0.28;
       raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      programmaticScroll.current = false;
+    };
   }, [messages.length, last?.text.length, last?.windowId && windows[last.windowId]?.version, pendingPermissions.length, state]);
 
   // A new width wraps the text again, and a hidden tab loses its place.
@@ -96,7 +102,7 @@ export function ChatPane({
 
   const items = useMemo(() => groupTranscriptItems(messages), [messages]);
   const working = state === "Working" || (state === "Starting" && messages.length > 0);
-  const thinking = working && items[items.length - 1]?.kind !== "activity";
+  const thinking = working && items[items.length - 1]?.kind !== "activity" && !(last?.role === "assistant" && last.text.length > 0);
   const stop = canCancel && !draft.trim();
   const unable = stop ? busy : willQueue ? !canCompose : busy || !canSend;
   const turnActive = state === "Working" || state === "WaitingPermission" || state === "Stalled";
@@ -114,7 +120,9 @@ export function ChatPane({
           const el = e.currentTarget;
           if (!el.clientHeight) return; // hidden behind a tab: its numbers mean nothing
           readingAt.current = el.scrollTop;
-          atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          if (!programmaticScroll.current) {
+            atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          }
         }}
       >
         {loaded && messages.length === 0 && !working && state !== "Starting" && setup}
