@@ -2567,8 +2567,8 @@ select.input { width: auto; cursor: pointer; }
 }
 
 .workspace-chat-pane {
+  position: relative;
   display: flex;
-  flex-direction: column;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -2714,5 +2714,9 @@ select.input { width: auto; cursor: pointer; }
 .chat-list-open { display: flex; align-items: baseline; gap: 6px; }
 .chat-list-open span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-list-open small { flex: none; opacity: 0.7; }
-@media (max-width: 600px) { .chat-list { display: none; } }
+.dock-pane.workspace-chat-pane { flex-direction: row; } /* the list sits beside the conversation */
+.chat-list-toggle { flex: none; align-self: flex-start; display: flex; }
+.chat-list.is-collapsed { width: auto; border-right: 0; }
+.chat-list.is-overlay:not(.is-collapsed) { position: absolute; z-index: 5; top: 0; bottom: 0; left: 0; max-width: 100%; background: var(--canvas); }
+.chat-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .chat-list-limit { margin: 0; padding: 6px 8px; border-bottom: 1px solid currentColor; }

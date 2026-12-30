@@ -128,6 +128,24 @@ export function applyWindowPatched(current: SessionSnapshot, win: ChatWindow): S
   return { ...current, windows: { ...(current.windows ?? {}), [win.id]: win } };
 }
 
+/** Window records from any chat; an older version never replaces a newer one. */
+export function mergeWindows(current: Record<string, ChatWindow>, incoming: ChatWindow[]): Record<string, ChatWindow> {
+  let next = current;
+  for (const win of incoming) {
+    const prev = next[win.id];
+    if (prev === win || (prev && win.version < prev.version)) continue;
+    next = { ...next, [win.id]: win };
+  }
+  return next;
+}
+
+// The version moves on so that a record read before the close cannot reopen it.
+export function closeWindowRecord(current: Record<string, ChatWindow>, id: string): Record<string, ChatWindow> {
+  const win = current[id];
+  if (!win || win.status === "closed") return current;
+  return { ...current, [id]: { ...win, status: "closed", version: win.version + 1 } };
+}
+
 // The agent brought the window forward: its anchor moves to the end of this chat.
 export function applyWindowBumped(current: SessionSnapshot, data: WindowCreatedEvent): SessionSnapshot {
   const others = current.messages.filter((item) => item.windowId !== data.window.id);

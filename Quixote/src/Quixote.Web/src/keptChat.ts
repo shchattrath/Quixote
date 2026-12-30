@@ -1,37 +1,46 @@
-// Switching chats reloads the page, so what has not been sent yet is kept per chat.
-import { threadId } from "./api";
+// What has not been sent yet stays with its chat, across switching and page reloads.
 import { newQueueStore, type QueueStore } from "./useFollowUpQueue";
 
-const key = () => `quixote.unsent:${threadId ?? ""}`;
+interface Kept {
+  draft: string;
+  queue: QueueStore;
+  /** Redraws the composer showing this chat now, which may not be the one that started a send. */
+  show?: (draft: string) => void;
+}
 
-export function readUnsent(): { draft: string; queue: QueueStore } {
-  const queue = newQueueStore();
-  let draft = "";
+const chats = new Map<string, Kept>();
+const key = (id: string) => `quixote.unsent:${id}`;
+
+export function keptChat(id: string): Kept {
+  let kept = chats.get(id);
+  if (kept) return kept;
+  kept = { draft: "", queue: newQueueStore() };
+  chats.set(id, kept);
   try {
-    const saved = JSON.parse(window.sessionStorage.getItem(key()) ?? "null");
-    draft = saved?.draft ?? "";
-    queue.items = saved?.items ?? [];
-    // Never send by itself after coming back: the chat may have moved on.
-    if (queue.items.length > 0) queue.paused = "you left this chat";
+    const saved = JSON.parse(window.sessionStorage.getItem(key(id)) ?? "null");
+    // Once restored, the copy goes, so it cannot be sent twice.
+    window.sessionStorage.removeItem(key(id));
+    kept.draft = saved?.draft ?? "";
+    kept.queue.items = saved?.items ?? [];
+    leaveChat(kept);
   } catch {
     // A broken or blocked store only means nothing comes back.
   }
-  return { draft, queue };
+  return kept;
 }
 
-/** Once restored, the copy goes, so a window opened from this one cannot send it again. */
-export function dropUnsent() {
-  try {
-    window.sessionStorage.removeItem(key());
-  } catch {
-    // Ignore storage access errors.
-  }
+/** Never send by itself after coming back: the chat may have moved on. */
+export function leaveChat({ queue }: Kept) {
+  queue.pauseCount += 1; // stops a send that is still checking the session
+  if (queue.items.length > 0) queue.paused = "you left this chat";
 }
 
-export function keepUnsent(draft: string, queue: QueueStore) {
-  try {
-    window.sessionStorage.setItem(key(), JSON.stringify({ draft, items: queue.items }));
-  } catch {
-    // Ignore storage access errors.
+window.addEventListener("pagehide", () => {
+  for (const [id, { draft, queue }] of chats) {
+    try {
+      if (draft || queue.items.length) window.sessionStorage.setItem(key(id), JSON.stringify({ draft, items: queue.items }));
+    } catch {
+      // Ignore storage access errors.
+    }
   }
-}
+});

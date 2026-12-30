@@ -96,7 +96,7 @@ test("reading column stays capped at 720px across 1100px breakpoint and markdown
   for (const width of [1101, 1100]) {
     await page.setViewportSize({ width, height: 720 });
     // The layout resizes its panes just after the window does.
-    await expect.poll(async () => (await page.locator(".chat-thread").boundingBox())!.width).toBe(width - 208); // beside the chat list
+    await expect.poll(async () => (await page.locator(".chat-thread").boundingBox())!.width).toBe(width - 208); // beside the chat list, inside the Chat tab
     const userBox = await page.locator(".bubble.user").first().boundingBox();
     const composerBox = await page.locator(".composer-card").boundingBox();
     expect(userBox).not.toBeNull();

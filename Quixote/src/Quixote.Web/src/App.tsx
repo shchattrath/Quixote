@@ -1,10 +1,11 @@
 import { ChatList } from "./ChatList";
-import { dropUnsent, keepUnsent, readUnsent } from "./keptChat";
+import { keptChat, leaveChat } from "./keptChat";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Square } from "lucide-react";
 import { ActivityStack, ThinkingIndicator } from "./ActivityStack";
 import { forgetWindowQueues } from "./WindowAgentPanel";
-import { api, threadId } from "./api";
+import { createPortal } from "react-dom";
+import { api as pageApi, chatApi, pinThread, threadId } from "./api";
 import { FollowUpQueue } from "./FollowUpQueue";
 import { isTurnActive, useFollowUpQueue } from "./useFollowUpQueue";
 import { ComposerSendButton, MessageItem, PermissionCard } from "./ChatParts";
@@ -15,6 +16,7 @@ import {
   closeWorkspaceWindow,
   createInitialWorkspaceState,
   openOrUpdateWorkspaceWindow,
+  type WorkspaceWindowPayload,
 } from "./workspaceState";
 import {
   applyChunk,
@@ -27,6 +29,8 @@ import {
   applyWindowCreated,
   applyWindowBumped,
   applyWindowPatched,
+  closeWindowRecord,
+  mergeWindows,
   groupTranscriptItems,
 } from "./sessionState";
 import type {
@@ -81,59 +85,68 @@ function stateTone(state: ConnectionState): "ok" | "warn" | "danger" | "idle" {
   return "idle";
 }
 
-// A chat popped into its own window shows only itself.
-const solo = new URLSearchParams(window.location.search).has("solo");
+interface ChatSessionProps {
+  chat: string;
+  /** The place inside the Chat tab where this chat's conversation is drawn. */
+  slot: HTMLElement;
+  windows: Record<string, ChatWindow>;
+  onWindows: (windows: ChatWindow[]) => void;
+  onWindowGone: (id: string) => void;
+  onWindowTab: (window: WorkspaceWindowPayload) => void;
+  onOpenAsTab: (window: ChatWindow) => void;
+  tabIds: string[];
+  onShowTab: (id: string) => void;
+  theme: Theme;
+  onToggleTheme: () => void;
+}
 
-const tabsKey = () => `${TABS_STORAGE_KEY}:${threadId ?? ""}`;
-
-export default function App() {
+// Everything that belongs to one chat. Switching replaces it; tabs and windows outside it stay.
+function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onWindowTab, onOpenAsTab, tabIds, onShowTab, theme, onToggleTheme }: ChatSessionProps) {
+  const [api] = useState(() => chatApi(chat));
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [session, setSession] = useState<SessionSnapshot>(EMPTY_SESSION);
   // Follow-ups queued for a window's agent end with the session that owned it.
-  const queuedForSession = useRef<string | null>(null);
+  // Only this chat's windows: other chats' queues wait while they are not shown.
+  const queuedForSession = useRef<{ sessionId: string; windowIds: string[] } | null>(null);
   useEffect(() => {
     if (!session.sessionId) return;
-    if (queuedForSession.current && queuedForSession.current !== session.sessionId) forgetWindowQueues();
-    queuedForSession.current = session.sessionId;
-  }, [session.sessionId]);
+    const before = queuedForSession.current;
+    if (before && before.sessionId !== session.sessionId) before.windowIds.forEach(forgetWindowQueues);
+    queuedForSession.current = {
+      sessionId: session.sessionId,
+      windowIds: session.messages.flatMap((m) => (m.windowId ? [m.windowId] : [])),
+    };
+  }, [session.sessionId, session.messages]);
   const [providerId, setProviderId] = useState("");
   const [cwd, setCwd] = useState("");
   const [defaultCwd, setDefaultCwd] = useState("");
-  const [unsent] = useState(readUnsent);
-  const [draft, setDraft] = useState(unsent.draft);
+  const [kept] = useState(() => keptChat(chat));
+  const [draft, showDraft] = useState(kept.draft);
+  const setDraft = useCallback((next: string | ((current: string) => string)) => {
+    kept.draft = typeof next === "function" ? next(kept.draft) : next;
+    kept.show?.(kept.draft);
+  }, [kept]);
+  useEffect(() => {
+    kept.show = showDraft;
+    showDraft(kept.draft);
+    return () => leaveChat(kept);
+  }, [kept]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [modelBusy, setModelBusy] = useState(false);
   const [modelError, setModelError] = useState<string | null>(null);
-  const [workspace, setWorkspace] = useState(createInitialWorkspaceState);
   const [sseDisconnected, setSseDisconnected] = useState(false);
-  const [theme, setTheme] = useState<Theme>(readInitialTheme);
   const listRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
   const scrollTopRef = useRef(0);
-  const [showRequest, setShowRequest] = useState({ id: "", n: 0 });
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const hadDisconnectRef = useRef(false);
   const sessionEpochRef = useRef(0);
+  const messagesRef = useRef<SessionMessage[]>([]);
+  messagesRef.current = session.messages;
   const openingStateEpoch = useRef(0);
-  const tabsRestoredRef = useRef(false);
-  const [tabsRestored, setTabsRestored] = useState(false);
   const turnCompletedRef = useRef<(stopReason?: string, error?: string | null) => void>(() => {});
   const adoptSessionRef = useRef<() => void>(() => {});
-
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-  }, [theme]);
-
-  const toggleTheme = () => {
-    const next: Theme = theme === "dark" ? "light" : "dark";
-    setTheme(next);
-    try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, next);
-    } catch {
-      // Ignore storage access errors.
-    }
-  };
 
   const handleSelectModel = async (modelId: string) => {
     setModelBusy(true);
@@ -173,7 +186,6 @@ export default function App() {
       setProviderId((current) => current || snapshot.providerId || health.providers[0]?.id || "");
       setCwd((current) => current || snapshot.cwd || "");
       setError("");
-      restoreTabs(snapshot);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
@@ -183,29 +195,22 @@ export default function App() {
     void loadInitial();
   }, [loadInitial]);
 
-  // Which tabs are open survives a page reload. Only ids are kept: the content comes from the host again.
-  useEffect(() => {
-    if (!tabsRestored || !session.sessionId) return;
-    const ids = workspace.windows.filter((w) => !w.isPinned).map((w) => w.id);
-    try {
-      window.sessionStorage.setItem(
-        tabsKey(),
-        JSON.stringify({ sessionId: session.sessionId, ids, active: workspace.activeWindowId }),
-      );
-    } catch {
-      // Ignore storage access errors.
-    }
-  }, [tabsRestored, workspace, session.sessionId]);
+  useEffect(() => onWindows(Object.values(session.windows ?? {})), [session.windows]);
+  const shownWindows = useMemo(() => mergeWindows(windows, Object.values(session.windows ?? {})), [windows, session.windows]);
 
   useEffect(() => {
     const bump = () => {
       sessionEpochRef.current += 1;
     };
     let awaitingState = true;
+    // Every chat hears about every window; only its own may outdate what it is reading.
+    const mine = (id: string) => messagesRef.current.some((m) => m.windowId === id);
     return api.subscribeEvents({
       onOpen: () => {
         awaitingState = true;
         setSseDisconnected(false);
+        // Window changes made while no stream was open are not replayed.
+        void api.windows().then(onWindows).catch(() => {});
         if (hadDisconnectRef.current) {
           hadDisconnectRef.current = false;
           void refreshSession("connect").catch(() => {});
@@ -258,7 +263,8 @@ export default function App() {
         setSession((current) => applyWindowCreated(current, win));
       },
       onWindowPatched: (win) => {
-        bump();
+        if (mine(win.id)) bump();
+        onWindows([win]);
         setSession((current) => applyWindowPatched(current, win));
       },
       onWindowBumped: (data) => {
@@ -267,7 +273,8 @@ export default function App() {
       },
       onWindowClosed: (data) => {
         forgetWindowQueues(data.id);
-        bump();
+        if (mine(data.id)) bump();
+        onWindowGone(data.id);
         setSession((current) => applyWindowClosed(current, data));
       },
       onModelChanged: (data) => {
@@ -276,21 +283,11 @@ export default function App() {
       },
       onWindowOpen: (data) => {
         bump();
-        if (data.displayMode === "inline") return;
-        setWorkspace((current) =>
-          openOrUpdateWorkspaceWindow(current, data, {
-            activate: data.displayMode !== "inline+tab",
-          }),
-        );
+        onWindowTab(data);
       },
       onWindowUpdate: (data) => {
         bump();
-        if (data.displayMode === "inline") return;
-        setWorkspace((current) =>
-          openOrUpdateWorkspaceWindow(current, data, {
-            activate: data.displayMode !== "inline+tab",
-          }),
-        );
+        onWindowTab(data);
       },
     });
   }, [refreshSession]);
@@ -299,7 +296,7 @@ export default function App() {
   const lastMessageLength = lastMessage?.text.length ?? 0;
   const lastWindowVersion =
     lastMessage?.role === "window" && lastMessage.windowId
-      ? (session.windows?.[lastMessage.windowId]?.version ?? 0)
+      ? (shownWindows[lastMessage.windowId]?.version ?? 0)
       : 0;
 
   const handleThreadScroll = () => {
@@ -445,13 +442,7 @@ export default function App() {
   };
 
   const readSession = useCallback(() => refreshSession("turn"), [refreshSession]);
-  const queue = useFollowUpQueue({ session, disconnected: sseDisconnected, starting, readSession, send: sendPrompt, saved: unsent.queue });
-  useEffect(dropUnsent, []);
-  useEffect(() => {
-    const keep = () => keepUnsent(draft, unsent.queue);
-    window.addEventListener("pagehide", keep);
-    return () => window.removeEventListener("pagehide", keep);
-  }, [draft, unsent]);
+  const queue = useFollowUpQueue({ session, disconnected: sseDisconnected, starting, readSession, send: sendPrompt, saved: kept.queue });
   turnCompletedRef.current = queue.turnCompleted;
 
   const canCancel = isTurnActive(session.state);
@@ -462,6 +453,8 @@ export default function App() {
     const text = draft.trim();
     if (!text || !canCompose) return;
     if (willQueue) {
+      // Until the chat is read back its session is unknown, and the text stays in the box.
+      if (!session.sessionId && !starting) return;
       queue.add(text);
       setDraft("");
       return;
@@ -505,93 +498,6 @@ export default function App() {
   const lastTranscriptItem = transcriptItems[transcriptItems.length - 1];
   const showStandaloneThinking =
     session.state === "Working" && lastTranscriptItem?.kind !== "activity";
-
-  // Closing a tab removes the focused button, so hand focus to what took its place.
-  const windowCount = useRef(workspace.windows.length);
-  useEffect(() => {
-    const closed = workspace.windows.length < windowCount.current;
-    windowCount.current = workspace.windows.length;
-    if (!closed) return;
-    // Wait for the layout to remove the tab and show what took its place.
-    // Two frames: the chat is mounted again only after the layout reports it visible.
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      if (workspace.windows.length === 1) return inputRef.current?.focus();
-      document
-        .querySelector(`[data-testid="workspace-tab-${CSS.escape(workspace.activeWindowId)}"]`)
-        ?.closest<HTMLElement>('[role="tab"]')
-        ?.focus();
-    }));
-  }, [workspace.windows.length]);
-
-  // Open tabs follow the agent: a renamed window is renamed, a closed one leaves.
-  useEffect(() => {
-    setWorkspace((current) =>
-      current.windows.reduce((next, tab) => {
-        const live = session.windows?.[tab.id];
-        if (live?.status === "closed") return closeWorkspaceWindow(next, tab.id);
-        if (!live || live.title === tab.title) return next;
-        return { ...next, windows: next.windows.map((w) => (w.id === tab.id ? { ...w, title: live.title } : w)) };
-      }, current),
-    );
-  }, [session.windows]);
-
-  const handleSelectWorkspaceWindow = (id: string) => {
-    setWorkspace((current) => ({ ...current, activeWindowId: id }));
-  };
-
-  const handleShowTab = (id: string) => {
-    handleSelectWorkspaceWindow(id);
-    setShowRequest((current) => ({ id, n: current.n + 1 }));
-  };
-
-  const handleCloseWorkspaceWindow = (id: string) => {
-    setWorkspace((current) => closeWorkspaceWindow(current, id));
-  };
-
-  function restoreTabs(snapshot: SessionSnapshot) {
-    if (tabsRestoredRef.current) return;
-    tabsRestoredRef.current = true;
-    setTabsRestored(true);
-    try {
-      const saved = JSON.parse(window.sessionStorage.getItem(tabsKey()) ?? "null");
-      if (!saved || saved.sessionId !== snapshot.sessionId) return;
-      for (const id of saved.ids as string[]) {
-        const win = snapshot.windows?.[id];
-        if (win && win.status !== "closed") handleOpenChatWindowAsTab(win);
-      }
-      setWorkspace((current) =>
-        current.windows.some((w) => w.id === saved.active) ? { ...current, activeWindowId: saved.active } : current,
-      );
-    } catch {
-      // A broken or blocked store only means no tabs come back.
-    }
-  }
-
-  function handleOpenChatWindowAsTab(win: ChatWindow) {
-    const htmlContent =
-      typeof win.payload?.html === "string"
-        ? win.payload.html
-        : typeof win.payload?.code === "string"
-          ? `<pre style="padding:16px;font-family:monospace;white-space:pre-wrap;">${win.payload.code.replace(/</g, "&lt;")}</pre>`
-          : `<pre style="padding:16px;font-family:monospace;white-space:pre-wrap;">${JSON.stringify(win.payload, null, 2).replace(/</g, "&lt;")}</pre>`;
-    setWorkspace((current) =>
-      openOrUpdateWorkspaceWindow(
-        current,
-        {
-          id: win.id,
-          title: win.title,
-          kind: win.type === "html" ? "html" : "app",
-          content: htmlContent,
-          frameUrl:
-            win.type === "html"
-              ? `/api/windows/${encodeURIComponent(win.id)}/frame${win.frameToken ? `?token=${encodeURIComponent(win.frameToken)}` : ""}`
-              : undefined,
-          updatedAt: win.updatedAt,
-        },
-        { activate: true },
-      ),
-    );
-  }
 
   const chatPane = (
     <>
@@ -637,12 +543,12 @@ export default function App() {
             <MessageItem
               key={item.message.id}
               message={item.message}
-              windows={session.windows}
+              windows={shownWindows}
               theme={theme}
               isSystemNote={item.isSystemNote}
-              onOpenAsTab={handleOpenChatWindowAsTab}
-              tabIds={workspace.windows.map((w) => w.id)}
-              onShowTab={handleShowTab}
+              onOpenAsTab={onOpenAsTab}
+              tabIds={tabIds}
+              onShowTab={onShowTab}
             />
           );
         })}
@@ -725,7 +631,7 @@ export default function App() {
   );
 
   return (
-    <div className="overlay-shell">
+    <>
       <header className="topbar overlay-topbar">
         <div className="overlay-brand">
           <strong>Quixote</strong>
@@ -815,27 +721,196 @@ export default function App() {
         </div>
       )}
 
-      <div className="workspace-body" data-testid="workspace-body">
-        <ChatList hidden={solo} />
-        <DockWorkspace
-          windows={workspace.windows}
-          activeWindowId={workspace.activeWindowId}
-          onSelectWindow={handleSelectWorkspaceWindow}
-          onCloseWindow={handleCloseWorkspaceWindow}
-          chat={chatPane}
-          renderWindow={(win) => <SubwindowRunner window={win} live={session.windows?.[win.id]} theme={theme} onClose={handleCloseWorkspaceWindow} showRequest={showRequest.id === win.id ? showRequest.n : 0} />}
-        />
-      </div>
+      {createPortal(chatPane, slot)}
 
       <SettingsMenu
         theme={theme}
-        onToggleTheme={toggleTheme}
+        onToggleTheme={onToggleTheme}
         models={session.availableModels}
         currentModelId={session.currentModelId}
         modelDisabled={modelBusy || session.state !== "Ready"}
         modelError={modelError}
         onSelectModel={handleSelectModel}
       />
+    </>
+  );
+}
+
+export default function App() {
+  const [chat, setChat] = useState(threadId ?? "");
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  const [theme, setTheme] = useState<Theme>(readInitialTheme);
+  const [workspace, setWorkspace] = useState(createInitialWorkspaceState);
+  const [showRequest, setShowRequest] = useState({ id: "", n: 0 });
+  const [windows, setWindows] = useState<Record<string, ChatWindow>>({});
+  const [tabsRestored, setTabsRestored] = useState(false);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  const toggleTheme = () => {
+    const next: Theme = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage access errors.
+    }
+  };
+
+  const openChat = useCallback((id: string) => {
+    pinThread(id);
+    setChat(id);
+  }, []);
+  const addWindows = useCallback((incoming: ChatWindow[]) => setWindows((current) => mergeWindows(current, incoming)), []);
+  const windowGone = useCallback((id: string) => setWindows((current) => closeWindowRecord(current, id)), []);
+  const openWindowTab = useCallback((data: WorkspaceWindowPayload) => {
+    if (data.displayMode === "inline") return;
+    setWorkspace((current) =>
+      openOrUpdateWorkspaceWindow(current, data, { activate: data.displayMode !== "inline+tab" }),
+    );
+  }, []);
+
+  // Which tabs are open survives a page reload. Only ids are kept: the content comes from the host again.
+  useEffect(() => {
+    let retry = 0;
+    const restore = async () => {
+      try {
+        const list = await pageApi.windows();
+        addWindows(list);
+        const saved = JSON.parse(window.sessionStorage.getItem(TABS_STORAGE_KEY) ?? "null");
+        for (const id of (saved?.ids ?? []) as string[]) {
+          const win = list.find((w) => w.id === id);
+          if (win && win.status !== "closed") handleOpenChatWindowAsTab(win, false);
+        }
+        // Chat is where a page starts anyway; choosing it again would cover a window opened meanwhile.
+        if (saved?.ids.includes(saved.active))
+          setWorkspace((current) =>
+            current.windows.some((w) => w.id === saved.active) ? { ...current, activeWindowId: saved.active } : current,
+          );
+        setTabsRestored(true);
+      } catch {
+        // Saving now would wipe the tabs still to be restored.
+        retry = window.setTimeout(() => void restore(), 2000);
+      }
+    };
+    void restore();
+    return () => window.clearTimeout(retry);
+  }, []);
+
+  useEffect(() => {
+    if (!tabsRestored) return;
+    const ids = workspace.windows.filter((w) => !w.isPinned).map((w) => w.id);
+    try {
+      window.sessionStorage.setItem(TABS_STORAGE_KEY, JSON.stringify({ ids, active: workspace.activeWindowId }));
+    } catch {
+      // Ignore storage access errors.
+    }
+  }, [tabsRestored, workspace]);
+
+  // Closing a tab removes the focused button, so hand focus to what took its place.
+  const windowCount = useRef(workspace.windows.length);
+  useEffect(() => {
+    const closed = workspace.windows.length < windowCount.current;
+    windowCount.current = workspace.windows.length;
+    if (!closed) return;
+    // Wait for the layout to remove the tab and show what took its place.
+    // Two frames: the chat is mounted again only after the layout reports it visible.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (workspace.windows.length === 1) return document.querySelector<HTMLElement>(".chat-composer-input")?.focus();
+      document
+        .querySelector(`[data-testid="workspace-tab-${CSS.escape(workspace.activeWindowId)}"]`)
+        ?.closest<HTMLElement>('[role="tab"]')
+        ?.focus();
+    }));
+  }, [workspace.windows.length]);
+
+  // Open tabs follow the agent: a renamed window is renamed, a closed one leaves.
+  useEffect(() => {
+    setWorkspace((current) =>
+      current.windows.reduce((next, tab) => {
+        const live = windows?.[tab.id];
+        if (live?.status === "closed") return closeWorkspaceWindow(next, tab.id);
+        if (!live || live.title === tab.title) return next;
+        return { ...next, windows: next.windows.map((w) => (w.id === tab.id ? { ...w, title: live.title } : w)) };
+      }, current),
+    );
+  }, [windows]);
+
+  const handleSelectWorkspaceWindow = (id: string) => {
+    setWorkspace((current) => ({ ...current, activeWindowId: id }));
+  };
+
+  const handleShowTab = (id: string) => {
+    handleSelectWorkspaceWindow(id);
+    setShowRequest((current) => ({ id, n: current.n + 1 }));
+  };
+
+  const handleCloseWorkspaceWindow = (id: string) => {
+    setWorkspace((current) => closeWorkspaceWindow(current, id));
+  };
+
+  function handleOpenChatWindowAsTab(win: ChatWindow, activate = true) {
+    const htmlContent =
+      typeof win.payload?.html === "string"
+        ? win.payload.html
+        : typeof win.payload?.code === "string"
+          ? `<pre style="padding:16px;font-family:monospace;white-space:pre-wrap;">${win.payload.code.replace(/</g, "&lt;")}</pre>`
+          : `<pre style="padding:16px;font-family:monospace;white-space:pre-wrap;">${JSON.stringify(win.payload, null, 2).replace(/</g, "&lt;")}</pre>`;
+    setWorkspace((current) =>
+      openOrUpdateWorkspaceWindow(
+        current,
+        {
+          id: win.id,
+          title: win.title,
+          kind: win.type === "html" ? "html" : "app",
+          content: htmlContent,
+          frameUrl:
+            win.type === "html"
+              ? `/api/windows/${encodeURIComponent(win.id)}/frame${win.frameToken ? `?token=${encodeURIComponent(win.frameToken)}` : ""}`
+              : undefined,
+          updatedAt: win.updatedAt,
+        },
+        { activate },
+      ),
+    );
+  }
+
+  return (
+    <div className="overlay-shell">
+      {slot && (
+        <ChatSession
+          key={chat}
+          chat={chat}
+          slot={slot}
+          windows={windows}
+          onWindows={addWindows}
+          onWindowGone={windowGone}
+          onWindowTab={openWindowTab}
+          onOpenAsTab={handleOpenChatWindowAsTab}
+          tabIds={workspace.windows.map((w) => w.id)}
+          onShowTab={handleShowTab}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+        />
+      )}
+
+      <div className="workspace-body" data-testid="workspace-body">
+        <DockWorkspace
+          windows={workspace.windows}
+          activeWindowId={workspace.activeWindowId}
+          onSelectWindow={handleSelectWorkspaceWindow}
+          onCloseWindow={handleCloseWorkspaceWindow}
+          chat={
+            <>
+              <ChatList onOpen={openChat} />
+              <div className="chat-main" ref={setSlot} />
+            </>
+          }
+          renderWindow={(win) => <SubwindowRunner window={win} live={windows[win.id]} theme={theme} onClose={handleCloseWorkspaceWindow} showRequest={showRequest.id === win.id ? showRequest.n : 0} />}
+        />
+      </div>
     </div>
   );
 }
