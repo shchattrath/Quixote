@@ -44,10 +44,7 @@ export function ChatPane({
 }: ChatPaneProps) {
   const { scrollRef, contentRef, isAtBottom, scrollToBottom } = useStickToBottom({
     initial: "instant",
-    resize: "smooth",
-    stiffness: 0.45,
-    damping: 0.95,
-    mass: 0.35,
+    resize: "instant",
   });
   const { messages, pendingPermissions, state } = session;
   const last = messages[messages.length - 1];
