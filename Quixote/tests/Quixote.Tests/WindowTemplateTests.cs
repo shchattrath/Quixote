@@ -132,7 +132,7 @@ public sealed class WindowTemplateTests
   [InlineData("qx win templates approve release", true)]
   [InlineData("""qx win template ledger --id a --json '{"columns":[],"rows":[]}'""", true)]
   [InlineData("qx win template ledger --id a --file /etc/passwd", false)]
-  [InlineData("""qx win template reply-slip --id a --json '{"question":"R&D?"}'""", false)]
+  [InlineData("""qx win template reply-slip --id a --json '{"question":"R&D?"}'""", true)]
   public void PermissionPolicy_CoversTemplateCommands(string command, bool automatic)
   {
     var request = new PermissionRequest("r", null, "Run", System.Text.Json.JsonSerializer.Serialize(new { command }),

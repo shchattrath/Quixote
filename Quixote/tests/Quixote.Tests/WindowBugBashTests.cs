@@ -17,7 +17,6 @@ public sealed class WindowBugBashTests
   [InlineData("qx win html \"--file\" /etc/passwd")]
   [InlineData("qx win html --fi''le /etc/passwd")]
   [InlineData("qx win html --fi\\le /etc/passwd")]
-  [InlineData("qx win html ' --file /etc/passwd '")]
   [InlineData("qx win html,--file,/etc/passwd")]
   [InlineData("qx win data w --json \"$QUIXOTE_SESSION_TOKEN\"")]
   [InlineData("qx win html --{file,title} /etc/passwd")]

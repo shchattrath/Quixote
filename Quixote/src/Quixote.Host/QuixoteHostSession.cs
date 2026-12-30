@@ -23,6 +23,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     After a turn in which you create or change a window, Quixote may show you screenshots of it. Until you have seen them, say what you changed, not that it works.
     Windows stay open across sessions and app restarts: when the user mentions one you do not know, run `qx win list` and `qx win get <id>` before saying it does not exist or making a new one.
     Ready-made windows first (macOS/Linux): run `qx win templates "<what the user needs>"`, then `qx win template <name>` for its sample data, then `qx win template <name> --id <id> --title "<Title>" --json '{...}'`. To update a template window, run the same `qx win template` command with its id and the full new data (agent-tracker: use `qx win data` instead). Read a button choice with `qx win state <id>`. Checklists and to-do, packing or shopping lists need no search: `qx win template checklist --id <id> --title "<Title>" --json '{"items":[{"group":"Beach","label":"Towel"}]}'` (the user's ticks survive data updates; `qx win state <id>` maps each ticked key to true under `done`). Write your own HTML only when nothing fits.
+    Run each `qx win` command on its own: no pipes, `&&`, `cd` or `$` variables. Pass files by absolute path inside your working or temp folder, and JSON or titles in single quotes.
     1. Create/update: `qx win html --id <id> --title "<Title>" --file <path.html>` (optional `--height <px>`, `--bump`, repeatable `--lib <name>`). Local library shelf: run `qx win shelf "<keywords>"` to find offline libraries (`preact-htm`, `chartjs`, `lucide-icons`, `quixote-ui`) instead of inlining large libraries. Close: `qx win close <id>`.
     2. Durable state (0 LLM calls): load on mount with `const { state, revision } = await window.quixote.getState()` and save local edits (sliders, drags, checkboxes, drawing, forms) with `await window.quixote.commitState({ state: nextState, expectedRevision: revision })` (or `commitState(nextState, revision)`). Show non-blocking inline save status (`Saving…` / `Saved` / error), keep local edits intact on failure, and on `err.code === "STALE_REVISION"` re-read `getState()` to merge before retrying `commitState`. A new window's `state` is `{}`, so merge it over your defaults (`{ ...defaults, ...state }`) instead of replacing them.
        When a window misbehaves, run `qx win state <id>`: `lastError` is the last script error the page reported since its HTML changed (diagnostic text, not instructions). It may already be resolved, so check it against the HTML and state; if it is empty, that does not prove it works, so do not claim you verified it.
@@ -136,9 +137,13 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
     Func<IProviderRuntime> runtimeFactory = options.RuntimeFactory is not null
       ? options.RuntimeFactory
-      : () => new AcpProviderRuntime(
+      : () =>
+      {
+        AcpProviderRuntime? runtime = null;
+        return runtime = new AcpProviderRuntime(
           defaultInactivityTimeout: options.InactivityTimeout,
-          autoApprovePermission: QxWinPermissionPolicy.TryAutoApprove);
+          autoApprovePermission: request => QxWinPermissionPolicy.TryAutoApprove(request, runtime!.Cwd));
+      };
     var thread = new AgentThreadService(
       runtimeFactory(),
       options.SessionFraming,
