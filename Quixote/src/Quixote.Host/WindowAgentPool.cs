@@ -245,9 +245,9 @@ internal sealed class WindowAgentPool : IAsyncDisposable
     await entry.Thread.CancelTurnAsync(ct).ConfigureAwait(false);
   }
 
-  /// <summary>Stops every window's turns; one provider failing to cancel does not spare the others.</summary>
-  public Task StopAllTurnsAsync(CancellationToken ct = default) =>
-    Task.WhenAll(_entries.Keys.Select(async id =>
+  /// <summary>Stops these windows' turns; one provider failing to cancel does not spare the others.</summary>
+  public Task StopAllTurnsAsync(IReadOnlyList<string> ids, CancellationToken ct = default) =>
+    Task.WhenAll(ids.Select(async id =>
     {
       try
       {

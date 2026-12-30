@@ -10,6 +10,8 @@ public interface IProviderRuntime : IAsyncDisposable
   string? CurrentModelId { get; }
   /// <summary>Whether the provider said it accepts image prompt blocks.</summary>
   bool SupportsImages => false;
+  /// <summary>Whether the last start reloaded the provider's own memory of an earlier session.</summary>
+  bool SessionResumed => false;
 
   event Action<RuntimeConnectionState, string?>? OnStateChanged;
   event Action<string>? OnTextChunk;

@@ -25,18 +25,18 @@ if "%SUB%"=="html" goto sub_html
 if "%SUB%"=="data" goto sub_data
 if "%SUB%"=="create" (
   if "%~2"=="--json" (
-    echo %~3| curl --fail-with-body -sS -X POST -H "Authorization: Bearer %QUIXOTE_SESSION_TOKEN%" -H "Content-Type: application/json" --data-binary @- "%BASE%"
+    echo %~3| curl --fail-with-body -sS -X POST -H "Authorization: Bearer %QUIXOTE_SESSION_TOKEN%" -H "X-Quixote-Thread: %QUIXOTE_THREAD_ID%" -H "Content-Type: application/json" --data-binary @- "%BASE%"
     exit /b !errorlevel!
   )
-  curl --fail-with-body -sS -X POST -H "Authorization: Bearer %QUIXOTE_SESSION_TOKEN%" -H "Content-Type: application/json" --data-binary @- "%BASE%"
+  curl --fail-with-body -sS -X POST -H "Authorization: Bearer %QUIXOTE_SESSION_TOKEN%" -H "X-Quixote-Thread: %QUIXOTE_THREAD_ID%" -H "Content-Type: application/json" --data-binary @- "%BASE%"
   exit /b !errorlevel!
 )
 if "%SUB%"=="patch" (
   if "%~3"=="--json" (
-    echo %~4| curl --fail-with-body -sS -X PATCH -H "Authorization: Bearer %QUIXOTE_SESSION_TOKEN%" -H "Content-Type: application/json" --data-binary @- "%BASE%/%~2"
+    echo %~4| curl --fail-with-body -sS -X PATCH -H "Authorization: Bearer %QUIXOTE_SESSION_TOKEN%" -H "X-Quixote-Thread: %QUIXOTE_THREAD_ID%" -H "Content-Type: application/json" --data-binary @- "%BASE%/%~2"
     exit /b !errorlevel!
   )
-  curl --fail-with-body -sS -X PATCH -H "Authorization: Bearer %QUIXOTE_SESSION_TOKEN%" -H "Content-Type: application/json" --data-binary @- "%BASE%/%~2"
+  curl --fail-with-body -sS -X PATCH -H "Authorization: Bearer %QUIXOTE_SESSION_TOKEN%" -H "X-Quixote-Thread: %QUIXOTE_THREAD_ID%" -H "Content-Type: application/json" --data-binary @- "%BASE%/%~2"
   exit /b !errorlevel!
 )
 echo Unknown subcommand: %SUB% 1>&2
@@ -66,7 +66,7 @@ exit /b 2
 :html_run
 set "DATA_ARG=@-"
 if not "!WIN_FILE!"=="" if not "!WIN_FILE!"=="-" set "DATA_ARG=@!WIN_FILE!"
-curl --fail-with-body -sS -X POST -H "Authorization: Bearer %QUIXOTE_SESSION_TOKEN%" -H "Content-Type: text/html; charset=utf-8" -H "X-Quixote-Id: !WIN_ID!" -H "X-Quixote-Title: !WIN_TITLE!" -H "X-Quixote-Height: !WIN_HEIGHT!" -H "X-Quixote-Placement: !WIN_PLACEMENT!" -H "X-Quixote-Status: !WIN_STATUS!" -H "X-Quixote-Bump: !WIN_BUMP!" --data-binary "!DATA_ARG!" "%BASE%"
+curl --fail-with-body -sS -X POST -H "Authorization: Bearer %QUIXOTE_SESSION_TOKEN%" -H "X-Quixote-Thread: %QUIXOTE_THREAD_ID%" -H "Content-Type: text/html; charset=utf-8" -H "X-Quixote-Id: !WIN_ID!" -H "X-Quixote-Title: !WIN_TITLE!" -H "X-Quixote-Height: !WIN_HEIGHT!" -H "X-Quixote-Placement: !WIN_PLACEMENT!" -H "X-Quixote-Status: !WIN_STATUS!" -H "X-Quixote-Bump: !WIN_BUMP!" --data-binary "!DATA_ARG!" "%BASE%"
 exit /b !errorlevel!
 
 :sub_data
@@ -86,5 +86,5 @@ if "!WIN_JSON!"=="" (
   echo Provide JSON via --json '{"key":"value"}'. 1>&2
   exit /b 2
 )
-echo {"payload":{"data":!WIN_JSON!}}| curl --fail-with-body -sS -X PATCH -H "Authorization: Bearer %QUIXOTE_SESSION_TOKEN%" -H "Content-Type: application/json" -H "X-Quixote-Bump: !WIN_BUMP!" --data-binary @- "%BASE%/!WIN_ID!"
+echo {"payload":{"data":!WIN_JSON!}}| curl --fail-with-body -sS -X PATCH -H "Authorization: Bearer %QUIXOTE_SESSION_TOKEN%" -H "X-Quixote-Thread: %QUIXOTE_THREAD_ID%" -H "Content-Type: application/json" -H "X-Quixote-Bump: !WIN_BUMP!" --data-binary @- "%BASE%/!WIN_ID!"
 exit /b !errorlevel!
