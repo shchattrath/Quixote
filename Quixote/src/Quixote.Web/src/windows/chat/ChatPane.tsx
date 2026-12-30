@@ -132,8 +132,8 @@ export function ChatPane({
             if (el.scrollTop < prev) {
               atBottom.current = false;
               cancelAnimationFrame(rafRef.current);
-            } else {
-              atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 4;
+            } else if (el.scrollHeight - el.scrollTop - el.clientHeight <= 4) {
+              atBottom.current = true;
             }
           }
         }}
