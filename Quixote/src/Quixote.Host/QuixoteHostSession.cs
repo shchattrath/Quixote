@@ -136,9 +136,13 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
     Func<IProviderRuntime> runtimeFactory = options.RuntimeFactory is not null
       ? options.RuntimeFactory
-      : () => new AcpProviderRuntime(
+      : () =>
+      {
+        AcpProviderRuntime? runtime = null;
+        return runtime = new AcpProviderRuntime(
           defaultInactivityTimeout: options.InactivityTimeout,
-          autoApprovePermission: QxWinPermissionPolicy.TryAutoApprove);
+          autoApprovePermission: request => QxWinPermissionPolicy.TryAutoApprove(request, runtime!.Cwd));
+      };
     var thread = new AgentThreadService(
       runtimeFactory(),
       options.SessionFraming,

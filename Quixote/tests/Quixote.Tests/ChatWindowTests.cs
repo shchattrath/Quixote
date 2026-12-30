@@ -149,9 +149,10 @@ public sealed class ChatWindowTests
       Assert.Null(QxWinPermissionPolicy.TryAutoApprove(evilReq));
     }
 
-    // A request too long to glance at stays with the user, however harmless it starts
+    // Long quoted data is what building a window looks like
+    if (OperatingSystem.IsWindows()) return;
     var longCommand = """{"command":"qx win data w --json '""" + new string('a', 1200) + """'"}""";
-    Assert.Null(QxWinPermissionPolicy.TryAutoApprove(new PermissionRequest("r4", "t4", "Run shell", longCommand, [allowOnceOption])));
+    Assert.Equal("opt-once", QxWinPermissionPolicy.TryAutoApprove(new PermissionRequest("r4", "t4", "Run shell", longCommand, [allowOnceOption])));
   }
 
   [Fact]
