@@ -81,6 +81,24 @@ public sealed class ChatsTests : IDisposable
     Assert.Equal(4, (await Threads(http)).Count);
   }
 
+  [Fact]
+  public async Task WindowsWithNoSavedConversation_AreKeptButJoinNoChat()
+  {
+    await using (var host = await StartAsync())
+    {
+      using var http = Client(host);
+      await Post(http, "/api/windows", new { id = "map", type = "mermaid", title = "Map", payload = new { source = "graph LR; A-->B;" } });
+    }
+
+    Directory.Delete(Path.Combine(_data, "chats"), recursive: true);
+
+    await using var again = await StartAsync();
+    using var client = Client(again);
+    var snapshot = await client.GetFromJsonAsync<SessionSnapshot>("/api/session");
+    Assert.Empty(snapshot!.Messages);
+    Assert.True(snapshot.Windows!.ContainsKey("map"));
+  }
+
   private Task<QuixoteHostSession> StartAsync() => QuixoteHostSession.StartAsync(new QuixoteHostOptions
   {
     RequireWebUi = false,

@@ -121,8 +121,11 @@ export function applyWindowCreated(
   return { ...current, windows, messages };
 }
 
+// Every chat hears about a patched window, so this must not add it to one that does not show it.
 export function applyWindowPatched(current: SessionSnapshot, win: ChatWindow): SessionSnapshot {
-  return applyWindowCreated(current, win);
+  const prev = current.windows?.[win.id];
+  if (prev && win.version < prev.version) return current;
+  return { ...current, windows: { ...(current.windows ?? {}), [win.id]: win } };
 }
 
 export function applyWindowClosed(

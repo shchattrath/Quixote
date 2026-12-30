@@ -68,15 +68,8 @@ internal sealed class Chats : IAsyncDisposable
     }
 
     _defaultId = saved.Count > 0 ? saved[0].Id : Add(null).Service.Id;
-    // A window no saved chat shows would be out of reach.
-    foreach (var window in windows.Store.List())
-    {
-      if (!_chats.Values.Any(c => c.Service.Shows(window.Id)))
-      {
-        Default.AddWindowAnchor(window);
-      }
-    }
-
+    // A window whose conversation was not saved stays on disk but is put in no chat, where it
+    // would look like part of another conversation. Its agent can bring it back with a bump.
     _published = JsonSerializer.Serialize(List(), JsonOptions);
   }
 
