@@ -259,3 +259,29 @@ test("Chat can be dragged around inside Quixote, but not closed or taken out", a
   await expect(page.locator(".flexlayout__tab_button", { hasText: "Chat" }).locator(".flexlayout__tab_button_trailing")).toHaveCount(0);
   expect(popups).toBe(0);
 });
+
+test("Chat cannot be dropped into a popped-out window", async ({ page }) => {
+  const { open } = await openApp(page);
+  await open("a");
+  await open("b");
+  const [popout] = await Promise.all([page.waitForEvent("popup"), dragOut(page, "Report b")]);
+  await popout.locator(".flexlayout__tab_button").first().waitFor();
+  const dropInPopout = async (name: string) => {
+    const tab = page.getByRole("tab", { name });
+    const data = await page.evaluateHandle(() => ((window as any).draggedData = new DataTransfer()));
+    await tab.dispatchEvent("dragstart", { dataTransfer: data });
+    await popout.evaluate(() => {
+      const target = document.querySelector(".flexlayout__layout")!;
+      const r = target.getBoundingClientRect();
+      const at = { bubbles: true, cancelable: true, dataTransfer: (window.opener as any).draggedData, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 };
+      for (const type of ["dragenter", "dragover", "drop"]) target.dispatchEvent(new DragEvent(type, at));
+    });
+    if (await tab.count()) await tab.dispatchEvent("dragend", { dataTransfer: data });
+  };
+  await dropInPopout("Chat");
+  await expect(page.getByRole("tab", { name: "Chat" })).toBeVisible();
+  await expect(popout.locator(".flexlayout__tab_button", { hasText: "Chat" })).toHaveCount(0);
+  // The same hand-over does move an ordinary tab, so the refusal above is real.
+  await dropInPopout("Report a");
+  await expect(popout.locator(".flexlayout__tab_button", { hasText: "Report a" })).toHaveCount(1);
+});
