@@ -49,9 +49,10 @@
 .cw-thread { position: relative; flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 8px; scrollbar-width: none; } /* no scroll bar over the text, the user asked; scrolling still works */
 .cw-thread::-webkit-scrollbar { display: none; }
 .cw-thread-content { display: flex; flex-direction: column; gap: 8px; }
+.cw-thread-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .cw-thread-content > * { flex-shrink: 0; }
-.cw-jump-bottom { position: sticky; bottom: 10px; align-self: center; z-index: 5; padding: 5px 12px; border-radius: 999px; border: 0; background: #87523d; color: #fff; font-size: 11.5px; font-weight: 500; cursor: pointer; white-space: nowrap; box-shadow: 0 3px 10px rgba(135, 82, 61, 0.32); }
-.cw-jump-bottom:hover { background: #734330; }
+.cw-jump-bottom { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); z-index: 5; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--line, rgba(43, 39, 35, 0.16)); background: var(--bg, #faf8f4); color: var(--ink, #2b2723); font-size: 11.5px; font-weight: 500; cursor: pointer; white-space: nowrap; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1); }
+.cw-jump-bottom:hover { border-color: var(--mut, rgba(43, 39, 35, 0.3)); }
 .cw-thread > * { flex-shrink: 0; }
 .cw .cw-thread .bubble { display: block; box-sizing: border-box; width: auto; max-width: 88%; margin: 0; padding: 0; border: 0; border-radius: 0; font-size: 15.5px; line-height: 1.55; color: inherit; background: none; }
 .cw .cw-thread .bubble.agent { align-self: flex-start; }

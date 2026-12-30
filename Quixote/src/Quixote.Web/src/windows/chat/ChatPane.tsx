@@ -44,12 +44,17 @@ export function ChatPane({
   const listRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const [scrolledUp, setScrolledUp] = useState(false);
+  const [newFromIndex, setNewFromIndex] = useState<number | null>(null);
   const { messages, pendingPermissions, state } = session;
   const last = messages[messages.length - 1];
 
   useEffect(() => {
     const el = listRef.current;
-    if (el && atBottom.current) el.scrollTop = el.scrollHeight;
+    if (el && atBottom.current) {
+      el.scrollTop = el.scrollHeight;
+    } else if (!atBottom.current && newFromIndex === null && messages.length > 0) {
+      setNewFromIndex(messages.length - 1);
+    }
   }, [messages.length, last?.text.length, last?.windowId && windows[last.windowId]?.version, pendingPermissions.length, state]);
 
   useEffect(() => {
@@ -75,25 +80,31 @@ export function ChatPane({
 
   return (
     <>
-      <div
-        className={`cw-thread${opening.current === messages.length ? " is-enter" : ""}`}
-        data-testid="message-list"
-        ref={listRef}
-        onWheel={(e) => {
-          if (e.deltaY < 0) {
-            atBottom.current = false;
-            setScrolledUp(true);
-          }
-        }}
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          if (!el.clientHeight) return;
-          if (el.scrollHeight - el.scrollTop - el.clientHeight <= 4) {
-            atBottom.current = true;
-            setScrolledUp(false);
-          }
-        }}
-      >
+      <div className="cw-thread-wrap">
+        <div
+          className={`cw-thread${opening.current === messages.length ? " is-enter" : ""}`}
+          data-testid="message-list"
+          ref={listRef}
+          onWheel={(e) => {
+            if (e.deltaY < 0) {
+              atBottom.current = false;
+              setScrolledUp(true);
+            }
+          }}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            if (!el.clientHeight) return;
+            const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+            if (dist <= 4) {
+              atBottom.current = true;
+              setScrolledUp(false);
+              setNewFromIndex(null);
+            } else if (!atBottom.current || dist > 24) {
+              atBottom.current = false;
+              setScrolledUp(true);
+            }
+          }}
+        >
         {loaded && messages.length === 0 && !working && state !== "Starting" && setup}
         {items.map((item, index) => {
           if (item.kind !== "activity")
@@ -135,6 +146,7 @@ export function ChatPane({
         ) : (
           thinking && <Dots />
         )}
+        </div>
         {scrolledUp && (
           <button
             type="button"
@@ -142,10 +154,11 @@ export function ChatPane({
             onClick={() => {
               atBottom.current = true;
               setScrolledUp(false);
+              setNewFromIndex(null);
               listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
             }}
           >
-            ↓ New messages
+            {newFromIndex !== null ? "↓ New messages" : "↓ Scroll to bottom"}
           </button>
         )}
       </div>
