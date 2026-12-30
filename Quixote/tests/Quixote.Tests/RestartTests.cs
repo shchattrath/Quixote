@@ -214,6 +214,38 @@ public sealed class RestartTests : IDisposable
   [Theory]
   [InlineData(false)]
   [InlineData(true)]
+  public async Task WindowAgentInterruptedMidTask_DoesNotStartAgain_AndItsWindowTakesANewMessage(bool killed)
+  {
+    var data = Data;
+    await using (var app = await OpenAsync())
+    {
+      await app.Say("build me a map");
+      await app.Window("map");
+      await app.TellWindow("map", "hold please");
+      await WaitFor(() => _runtimes.Any(r => r.Working));
+      await app.TellWindow("map", "queued behind it");
+      await WaitFor(async () => (await app.WindowAgent("map")).GetProperty("queued").GetInt32() == 1);
+      if (killed) Copy(Data, data = Path.Combine(_root, "after-kill"));
+    }
+
+    var started = _runtimes.Sum(r => r.Starts);
+    await using var again = await OpenAsync(data);
+    Assert.Equal(["map"], Anchors(await again.Session()));
+    var view = await again.WindowAgent("map");
+    Assert.False(view.GetProperty("working").GetBoolean());
+    Assert.Equal(0, view.GetProperty("queued").GetInt32());
+    // Its own conversation is not saved.
+    Assert.Equal(0, view.GetProperty("messages").GetArrayLength());
+    Assert.Equal(started, _runtimes.Sum(r => r.Starts));
+
+    await again.TellWindow("map", "carry on");
+    await WaitFor(() => _runtimes[^1].LastPrompt.Contains("carry on"));
+    Assert.DoesNotContain("queued behind it", _runtimes[^1].LastPrompt);
+  }
+
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
   public async Task TheNextMessage_UsesTheSavedProviderAndFolder_UnlessTheFolderIsGone(bool deleted)
   {
     var project = Directory.CreateDirectory(Path.Combine(_root, "project")).FullName;
@@ -326,6 +358,12 @@ public sealed class RestartTests : IDisposable
     Assert.True(done());
   }
 
+  private static async Task WaitFor(Func<Task<bool>> done)
+  {
+    for (var i = 0; i < 200 && !await done(); i++) await Task.Delay(25);
+    Assert.True(await done());
+  }
+
   private async Task<App> OpenAsync(string? data = null)
   {
     var host = await QuixoteHostSession.StartAsync(new QuixoteHostOptions
@@ -382,6 +420,21 @@ public sealed class RestartTests : IDisposable
       if (chat is not null) request.Headers.Add("X-Quixote-Thread", chat);
       (await Http.SendAsync(request)).EnsureSuccessStatusCode();
     }
+
+    /// <summary>What the user types into a window's own agent.</summary>
+    public async Task TellWindow(string id, string text)
+    {
+      // Not Http: its token marks a request as an agent's, and only the user may do this.
+      using var user = new HttpClient { BaseAddress = Http.BaseAddress };
+      using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/windows/{id}/agent/message") { Content = JsonContent.Create(new { text }) };
+      request.Headers.Add("Origin", Address);
+      request.Headers.Add("X-Quixote-Ui-Token", _host.UiApprovalToken);
+      var response = await user.SendAsync(request);
+      Assert.True(response.IsSuccessStatusCode, $"{response.StatusCode} {await response.Content.ReadAsStringAsync()}");
+    }
+
+    public async Task<JsonElement> WindowAgent(string id) =>
+      await Http.GetFromJsonAsync<JsonElement>($"/api/windows/{id}/agent");
 
     public async Task<string> NewChat() =>
       (await (await Post("/api/threads", new { })).Content.ReadFromJsonAsync<ChatSummary>())!.Id;
