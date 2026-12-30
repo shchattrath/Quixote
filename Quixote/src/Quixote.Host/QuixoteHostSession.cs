@@ -921,7 +921,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
         try
         {
-          var window = ChatFor(id, req).PublishWindowFolder(dir, id, title, placement, height, bump, resolvedLibs);
+          var window = ChatFor(id, req).PublishWindowFolder(dir, id, title, placement, height, bump, resolvedLibs, Shelf.Value.Resolve);
           await WriteJsonAsync(res, 200, window).ConfigureAwait(false);
         }
         catch (ArgumentException ex)
@@ -994,6 +994,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         if (req.HttpMethod == "DELETE")
         {
           var closed = _thread.CloseWindow(id);
+          _chats.RemoveWindowAnchors(closed.Id);
           _ = _windowAgents.CloseWindowAsync(id);
           await WriteJsonAsync(res, 200, closed).ConfigureAwait(false);
           return;

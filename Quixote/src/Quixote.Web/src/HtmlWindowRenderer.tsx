@@ -73,13 +73,16 @@ export function HtmlWindowRenderer({
   onEscape,
 }: WindowRendererProps) {
   const html = typeof win.payload?.html === "string" ? win.payload.html : "";
+  const renderIdentity = win.contentHash
+    ? `${win.contentHash}|${(win.libs ?? []).join(",")}`
+    : `${html}|${(win.libs ?? []).join(",")}`;
   const data = win.payload?.data;
   const requestedHeight = readRequestedHeight(win.payload);
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
   useWindowBridgeRelay({ iframeRef, windowId: win.id, frameToken: win.frameToken ?? undefined });
   const initialThemeRef = useRef<UiTheme>(theme);
-  const prevHtmlRef = useRef<string>(html);
+  const prevRenderIdentityRef = useRef<string>(renderIdentity);
   const prevRequestedHeightRef = useRef<number | null>(requestedHeight);
   const [codeVersion, setCodeVersion] = useState(1);
   const [height, setHeight] = useState(requestedHeight ?? DEFAULT_INLINE_HEIGHT);
@@ -97,16 +100,16 @@ export function HtmlWindowRenderer({
     }
   }, [requestedHeight]);
 
-  // Reload iframe only when payload.html changes; data-only patches stay in-place.
+  // Reload iframe whenever HTML, bundle hash, or resolved libs change; data-only patches stay in-place.
   useEffect(() => {
-    if (prevHtmlRef.current !== html) {
-      prevHtmlRef.current = html;
+    if (prevRenderIdentityRef.current !== renderIdentity) {
+      prevRenderIdentityRef.current = renderIdentity;
       deniedVersionRef.current = null;
       setInternetPrompt(null);
       setCodeVersion((v) => v + 1);
       onRuntimeError?.(null);
     }
-  }, [html, onRuntimeError]);
+  }, [renderIdentity, onRuntimeError]);
 
   const postToFrame = useCallback((message: Record<string, unknown>) => {
     iframeRef.current?.contentWindow?.postMessage(message, "*");

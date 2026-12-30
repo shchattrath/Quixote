@@ -608,9 +608,10 @@ public sealed class AgentThreadService : IAsyncDisposable
     string? placement = null,
     int? height = null,
     bool bump = false,
-    IReadOnlyList<string>? libs = null)
+    IReadOnlyList<string>? libs = null,
+    Func<IReadOnlyList<string>, IReadOnlyList<string>>? resolveLibs = null)
   {
-    var result = _windows.PublishFolder(folderPath, id, title, placement, height, libs);
+    var result = _windows.PublishFolder(folderPath, id, title, placement, height, libs, resolveLibs);
     return PublishUpsertedWindow(result, bump);
   }
 
@@ -725,15 +726,34 @@ public sealed class AgentThreadService : IAsyncDisposable
     throw new ArgumentException($"Window field '{propertyName}' must be a boolean.");
   }
 
+  public bool RemoveWindowAnchors(string windowId)
+  {
+    var removed = false;
+    lock (_gate)
+    {
+      for (var i = _messages.Count - 1; i >= 0; i--)
+      {
+        if (string.Equals(_messages[i].WindowId, windowId, StringComparison.Ordinal))
+        {
+          RemoveMessageAtLocked(i);
+          removed = true;
+        }
+      }
+    }
+
+    if (removed)
+    {
+      Changed?.Invoke();
+    }
+
+    return removed;
+  }
+
   public ChatWindow CloseWindow(string id)
   {
     var closed = _windows.Close(id);
     _bridge.OnWindowClosed(closed.Id);
-    lock (_gate)
-    {
-      _messages.RemoveAll(m => string.Equals(m.WindowId, closed.Id, StringComparison.Ordinal));
-    }
-    Changed?.Invoke();
+    RemoveWindowAnchors(closed.Id);
     BroadcastToAllChats("window_closed", new { id = closed.Id });
     return closed;
   }

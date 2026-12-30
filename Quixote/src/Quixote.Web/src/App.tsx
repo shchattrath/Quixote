@@ -881,20 +881,22 @@ export default function App() {
   return (
     <div className="overlay-shell">
       {slot && (
-        <ChatSession
-          key={chat}
-          chat={chat}
-          slot={slot}
-          windows={windows}
-          onWindows={addWindows}
-          onWindowGone={windowGone}
-          onWindowTab={openWindowTab}
-          onOpenAsTab={handleOpenChatWindowAsTab}
-          tabIds={workspace.windows.map((w) => w.id)}
-          onShowTab={handleShowTab}
-          theme={theme}
-          onToggleTheme={toggleTheme}
-        />
+        <PrivilegedChatWindow threadId={chat}>
+          <ChatSession
+            key={chat}
+            chat={chat}
+            slot={slot}
+            windows={windows}
+            onWindows={addWindows}
+            onWindowGone={windowGone}
+            onWindowTab={openWindowTab}
+            onOpenAsTab={handleOpenChatWindowAsTab}
+            tabIds={workspace.windows.map((w) => w.id)}
+            onShowTab={handleShowTab}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+          />
+        </PrivilegedChatWindow>
       )}
 
       <div className="workspace-body" data-testid="workspace-body">
@@ -904,7 +906,7 @@ export default function App() {
           onSelectWindow={handleSelectWorkspaceWindow}
           onCloseWindow={handleCloseWorkspaceWindow}
           chat={
-            <PrivilegedChatWindow>
+            <PrivilegedChatWindow threadId={chat}>
               <ChatList onOpen={openChat} />
               <div className="chat-main" ref={setSlot} />
             </PrivilegedChatWindow>

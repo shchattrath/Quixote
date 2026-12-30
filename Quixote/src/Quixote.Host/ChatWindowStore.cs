@@ -180,7 +180,10 @@ public sealed partial class ChatWindowStore
   {
     lock (_gate)
     {
-      if (_windows.Remove(id)) SaveLocked();
+      if (_windows.Remove(id))
+      {
+        _file?.DeleteWindowFolder(id);
+      }
     }
   }
 
@@ -188,8 +191,11 @@ public sealed partial class ChatWindowStore
   {
     lock (_gate)
     {
+      foreach (var id in _windows.Keys.ToList())
+      {
+        _file?.DeleteWindowFolder(id);
+      }
       _windows.Clear();
-      SaveLocked();
     }
   }
 
@@ -328,6 +334,9 @@ public sealed partial class ChatWindowStore
           ? (existing.FrameToken ?? GenerateFrameToken())
           : null;
         var htmlChanged = !string.Equals(ExtractHtml(existing.Payload), ExtractHtml(payload), StringComparison.Ordinal);
+        var effectiveLibs = libs ?? existing.Libs;
+        var libsChanged = !SequenceEqualsOrdinal(existing.Libs, effectiveLibs);
+        var contentChanged = htmlChanged || libsChanged;
         var updated = existing with
         {
           Type = type,
@@ -339,10 +348,11 @@ public sealed partial class ChatWindowStore
           Error = error,
           Placement = placement,
           FrameToken = frameToken,
-          InternetApproved = htmlChanged ? false : existing.InternetApproved,
-          LastError = htmlChanged ? null : existing.LastError,
-          RefusedSave = htmlChanged ? null : existing.RefusedSave,
-          Libs = libs ?? existing.Libs
+          InternetApproved = contentChanged ? false : existing.InternetApproved,
+          LastError = contentChanged ? null : existing.LastError,
+          RefusedSave = contentChanged ? null : existing.RefusedSave,
+          Libs = effectiveLibs,
+          ContentHash = contentChanged ? null : existing.ContentHash
         };
         updated = DropForeignState(existing, updated);
         _windows[id] = updated;
@@ -522,7 +532,8 @@ public sealed partial class ChatWindowStore
     string? title = null,
     string? placement = null,
     int? height = null,
-    IReadOnlyList<string>? libs = null)
+    IReadOnlyList<string>? libs = null,
+    Func<IReadOnlyList<string>, IReadOnlyList<string>>? resolveLibs = null)
   {
     var resolvedId = string.IsNullOrWhiteSpace(id) ? $"win_{Guid.NewGuid():N}"[..16] : id;
     ValidateId(resolvedId);
@@ -533,7 +544,11 @@ public sealed partial class ChatWindowStore
     }
 
     var bundle = WindowFolderBundle.AssembleFromDirectory(folderPath);
-    var resolvedLibs = libs is { Count: > 0 } ? libs : (bundle.Manifest.Libs.Count > 0 ? bundle.Manifest.Libs : null);
+    var requestedLibs = libs is not null ? libs : bundle.Manifest.Libs;
+    IReadOnlyList<string>? effectiveLibs = requestedLibs.Count > 0
+      ? (resolveLibs is not null ? resolveLibs(requestedLibs) : requestedLibs)
+      : (libs is not null ? [] : null);
+    var effectiveHash = ComputeEffectiveBundleHash(bundle.ContentHash, effectiveLibs);
     var resolvedTitle = !string.IsNullOrWhiteSpace(title)
       ? title
       : (!string.IsNullOrWhiteSpace(bundle.Manifest.Title) ? bundle.Manifest.Title : null);
@@ -542,7 +557,35 @@ public sealed partial class ChatWindowStore
     {
       var existing = _windows.GetValueOrDefault(resolvedId);
 
-      // Preserve prior working render & state.json if stateSchemaVersion is incompatible.
+      // Reject publishing over a protected/failed-load record so we never silently fail to persist.
+      if (existing?.LoadError is not null || _file?.IsProtected(resolvedId) == true)
+      {
+        throw new InvalidOperationException(
+          $"Window '{resolvedId}' failed to load and is protected on disk. Repair or remove its folder before publishing.");
+      }
+
+      // Validate placement and capacity BEFORE touching disk!
+      var resolvedPlacement = string.IsNullOrWhiteSpace(placement)
+        ? (existing?.Placement ?? "inline")
+        : placement;
+      ValidatePlacement(resolvedPlacement);
+
+      if (existing is null)
+      {
+        if (_windows.Count >= MaxWindows &&
+            _windows.Values.Where(w => w.Status == "closed").MinBy(w => w.UpdatedAt) is { } oldest)
+        {
+          _windows.Remove(oldest.Id);
+          _file?.DeleteWindowFolder(oldest.Id);
+        }
+
+        if (_windows.Count >= MaxWindows)
+        {
+          throw new InvalidOperationException($"Maximum window limit ({MaxWindows}) reached.");
+        }
+      }
+
+      // Preserve prior working render & state if stateSchemaVersion is incompatible.
       if (existing is not null &&
           existing.KeepState &&
           existing.State is { ValueKind: not JsonValueKind.Undefined and not JsonValueKind.Null } &&
@@ -553,15 +596,10 @@ public sealed partial class ChatWindowStore
       }
 
       // Write immutable content-<hash>/ snapshot before committing record.json.
-      _file?.WriteBundleFiles(resolvedId, bundle.ContentHash, bundle.Files);
+      _file?.WriteBundleFiles(resolvedId, effectiveHash, bundle.Files);
 
       var hashChanged = existing is null ||
-        !string.Equals(existing.ContentHash, bundle.ContentHash, StringComparison.Ordinal);
-
-      var resolvedPlacement = string.IsNullOrWhiteSpace(placement)
-        ? (existing?.Placement ?? "inline")
-        : placement;
-      ValidatePlacement(resolvedPlacement);
+        !string.Equals(existing.ContentHash, effectiveHash, StringComparison.Ordinal);
 
       var payloadObj = new JsonObject
       {
@@ -612,8 +650,8 @@ public sealed partial class ChatWindowStore
           FrameToken = existing.FrameToken ?? GenerateFrameToken(),
           StateSchemaVersion = bundle.Manifest.StateSchemaVersion,
           KeepState = bundle.Manifest.KeepState,
-          Libs = resolvedLibs ?? existing.Libs,
-          ContentHash = bundle.ContentHash,
+          Libs = effectiveLibs is { Count: > 0 } ? effectiveLibs : null,
+          ContentHash = effectiveHash,
           InternetApproved = hashChanged ? false : existing.InternetApproved,
           LastError = hashChanged ? null : existing.LastError,
           RefusedSave = hashChanged ? null : existing.RefusedSave
@@ -624,20 +662,9 @@ public sealed partial class ChatWindowStore
           updated = updated with { State = null, Revision = existing.Revision + 1 };
         }
 
+        _file?.SaveWindowStrict(updated);
         _windows[resolvedId] = updated;
-        SaveLocked();
         return new CreateWindowResult(updated, Created: false);
-      }
-
-      if (_windows.Count >= MaxWindows &&
-          _windows.Values.Where(w => w.Status == "closed").MinBy(w => w.UpdatedAt) is { } oldest)
-      {
-        _windows.Remove(oldest.Id);
-      }
-
-      if (_windows.Count >= MaxWindows)
-      {
-        throw new InvalidOperationException($"Maximum window limit ({MaxWindows}) reached.");
       }
 
       var created = new ChatWindow(
@@ -652,13 +679,27 @@ public sealed partial class ChatWindowStore
         FrameToken: GenerateFrameToken(),
         StateSchemaVersion: bundle.Manifest.StateSchemaVersion,
         KeepState: bundle.Manifest.KeepState,
-        Libs: resolvedLibs,
-        ContentHash: bundle.ContentHash);
+        Libs: effectiveLibs is { Count: > 0 } ? effectiveLibs : null,
+        ContentHash: effectiveHash);
 
+      _file?.SaveWindowStrict(created);
       _windows[resolvedId] = created;
-      SaveLocked();
       return new CreateWindowResult(created, Created: true);
     }
+  }
+
+  private static string ComputeEffectiveBundleHash(string bundleHash, IReadOnlyList<string>? libs)
+  {
+    if (libs is null || libs.Count == 0) return bundleHash;
+    return WindowFolderBundle.ComputeContentHash($"{bundleHash}|libs:{string.Join(',', libs)}");
+  }
+
+  private static bool SequenceEqualsOrdinal(IReadOnlyList<string>? a, IReadOnlyList<string>? b)
+  {
+    if (ReferenceEquals(a, b)) return true;
+    var left = a ?? [];
+    var right = b ?? [];
+    return left.Count == right.Count && left.SequenceEqual(right, StringComparer.Ordinal);
   }
 
   public void ExportFolder(string id, string destinationDir)
@@ -761,7 +802,8 @@ public sealed partial class ChatWindowStore
         Placement = placement,
         InternetApproved = htmlChanged ? false : existing.InternetApproved,
         LastError = htmlChanged ? null : existing.LastError,
-        RefusedSave = htmlChanged ? null : existing.RefusedSave
+        RefusedSave = htmlChanged ? null : existing.RefusedSave,
+        ContentHash = htmlChanged ? null : existing.ContentHash
       };
       // The same rule when a template window's data is patched.
       updated = DropForeignState(existing, updated);

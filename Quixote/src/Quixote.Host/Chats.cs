@@ -106,6 +106,17 @@ internal sealed class Chats : IAsyncDisposable
     lock (_gate) return _chats.Values.Select(c => c.Service).FirstOrDefault(s => s.Shows(windowId));
   }
 
+  /// <summary>Removes anchors for an explicitly closed window from every chat that holds one.</summary>
+  public void RemoveWindowAnchors(string windowId)
+  {
+    AgentThreadService[] services;
+    lock (_gate) services = [.. _chats.Values.Select(c => c.Service)];
+    foreach (var service in services)
+    {
+      service.RemoveWindowAnchors(windowId);
+    }
+  }
+
   public IReadOnlyList<ChatSummary> List()
   {
     Chat[] chats;

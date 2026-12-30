@@ -286,4 +286,89 @@ public sealed class WindowFoldersTests : IDisposable
       [new PermissionOption("allow_once", "Allow once", "allow_once")]);
     Assert.Null(QxWinPermissionPolicy.TryAutoApprove(reqOutside, ws));
   }
+
+  [Fact]
+  public void RejectedPublish_LeavesNoGhostDirectory_OnInvalidPlacement()
+  {
+    var dataDir = Path.Combine(_root, "data-ghost");
+    var srcDir = Path.Combine(_root, "src-ghost");
+    Directory.CreateDirectory(srcDir);
+    File.WriteAllText(Path.Combine(srcDir, "window.json"), """{"formatVersion":1,"entry":"index.html"}""");
+    File.WriteAllText(Path.Combine(srcDir, "index.html"), "<p>hi</p>");
+
+    using var file = new WindowStateFile(dataDir);
+    var store = new ChatWindowStore(file);
+    Assert.Throws<ArgumentException>(() => store.PublishFolder(srcDir, id: "ghost-1", placement: "invalid-placement"));
+
+    var ghostFolder = Path.Combine(dataDir, "windows", WindowStateFile.EncodeId("ghost-1"));
+    Assert.False(Directory.Exists(ghostFolder));
+  }
+
+  [Fact]
+  public void PublishOverProtectedFailedRecord_IsRejected()
+  {
+    var dataDir = Path.Combine(_root, "data-prot");
+    var encoded = WindowStateFile.EncodeId("prot-1");
+    var badFolder = Path.Combine(dataDir, "windows", encoded);
+    Directory.CreateDirectory(badFolder);
+    File.WriteAllText(Path.Combine(badFolder, "record.json"), """{"formatVersion":99,"id":"prot-1","type":"html","title":"Future","status":"ready","payload":{}}""");
+
+    var srcDir = Path.Combine(_root, "src-prot");
+    Directory.CreateDirectory(srcDir);
+    File.WriteAllText(Path.Combine(srcDir, "window.json"), """{"formatVersion":1,"entry":"index.html"}""");
+    File.WriteAllText(Path.Combine(srcDir, "index.html"), "<p>overwrite</p>");
+
+    using var file = new WindowStateFile(dataDir);
+    var store = new ChatWindowStore(file);
+    Assert.Throws<InvalidOperationException>(() => store.PublishFolder(srcDir, id: "prot-1"));
+  }
+
+  [Fact]
+  public void SingleFileEditAfterFolderPublish_InvalidatesContentHash_AndResetsInternetApproval()
+  {
+    var dataDir = Path.Combine(_root, "data-stale-hash");
+    var srcDir = Path.Combine(_root, "src-stale-hash");
+    Directory.CreateDirectory(srcDir);
+    File.WriteAllText(Path.Combine(srcDir, "window.json"), """{"formatVersion":1,"entry":"index.html"}""");
+    File.WriteAllText(Path.Combine(srcDir, "index.html"), "<p>folder-A</p>");
+
+    using var file = new WindowStateFile(dataDir);
+    var store = new ChatWindowStore(file);
+    var pubA = store.PublishFolder(srcDir, id: "w1");
+    Assert.NotNull(pubA.Window.ContentHash);
+
+    // Edit via single-file HTML API -> clears ContentHash so export reflects HTML B
+    store.UpsertHtml("<p>single-B</p>", id: "w1");
+    store.SetInternetApproved("w1", true);
+    Assert.Null(store.Get("w1")!.ContentHash);
+
+    var exportDir = Path.Combine(_root, "export-stale-hash");
+    store.ExportFolder("w1", exportDir);
+    Assert.Equal("<p>single-B</p>", File.ReadAllText(Path.Combine(exportDir, "index.html")));
+
+    // Republishing folder A sees hash changed and resets InternetApproved
+    var pubA2 = store.PublishFolder(srcDir, id: "w1");
+    Assert.False(pubA2.Window.InternetApproved);
+  }
+
+  [Fact]
+  public void ManifestLibs_ResolvedThroughShelfResolver_AndOversizedManifestRejected()
+  {
+    var srcDir = Path.Combine(_root, "src-libs");
+    Directory.CreateDirectory(srcDir);
+    File.WriteAllText(Path.Combine(srcDir, "window.json"), """{"formatVersion":1,"entry":"index.html","libs":["unknown-lib"]}""");
+    File.WriteAllText(Path.Combine(srcDir, "index.html"), "<p>hi</p>");
+
+    var store = new ChatWindowStore();
+    Assert.Throws<ArgumentException>(() => store.PublishFolder(
+      srcDir,
+      id: "lib-test",
+      resolveLibs: _ => throw new ArgumentException("Unknown shelf library 'unknown-lib'.")));
+
+    // Oversized manifest (> 2 MiB) rejected by bounded stream read
+    var bigDir = Path.Combine(_root, "src-big");
+    Directory.CreateDirectory(bigDir);
+    File.WriteAllText(Path.Combine(bigDir, "window.json"), new string(' ', (int)WindowFolderBundle.MaxBundleBytes + 1024));
+    Assert.Throws<ArgumentException>(() => WindowFolderBundle.AssembleFromDirectory(bigDir));
+  }
 }

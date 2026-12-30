@@ -153,16 +153,11 @@ public static partial class WindowFolderBundle
       ?? throw new ArgumentException($"Window folder '{folderPath}' could not be resolved.");
 
     var manifestPath = ResolveContainedFile(rootReal, "window.json");
-    var manifestBytes = File.ReadAllBytes(manifestPath);
-    if (manifestBytes.Length > MaxBundleBytes)
-    {
-      throw new ArgumentException($"window.json exceeds the {MaxBundleBytes} byte bundle size limit.");
-    }
-
+    long totalBytes = 0;
+    var manifestBytes = ReadFileBounded(manifestPath, ref totalBytes, "window.json");
     var manifestText = Encoding.UTF8.GetString(manifestBytes);
     var manifest = ParseManifest(manifestText, "window.json");
 
-    long totalBytes = manifestBytes.Length;
     var files = new Dictionary<string, byte[]>(StringComparer.Ordinal)
     {
       ["window.json"] = manifestBytes
@@ -172,14 +167,7 @@ public static partial class WindowFolderBundle
     {
       var normalized = NormalizeRelativePath(relativePath);
       var fullPath = ResolveContainedFile(rootReal, normalized);
-      var info = new FileInfo(fullPath);
-      totalBytes += info.Length;
-      if (totalBytes > MaxBundleBytes)
-      {
-        throw new ArgumentException($"Window bundle exceeds the {MaxBundleBytes} byte size limit (failed at '{relativePath}').");
-      }
-
-      var bytes = File.ReadAllBytes(fullPath);
+      var bytes = ReadFileBounded(fullPath, ref totalBytes, relativePath);
       files[normalized] = bytes;
       return bytes;
     }
@@ -315,9 +303,30 @@ public static partial class WindowFolderBundle
     return realFile;
   }
 
+  private static byte[] ReadFileBounded(string fullPath, ref long totalBytes, string displayName)
+  {
+    using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+    using var ms = new MemoryStream();
+    var buffer = new byte[16 * 1024];
+    int read;
+    while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+    {
+      totalBytes += read;
+      if (totalBytes > MaxBundleBytes)
+      {
+        throw new ArgumentException($"Window bundle exceeds the {MaxBundleBytes} byte size limit (failed at '{displayName}').");
+      }
+
+      ms.Write(buffer, 0, read);
+    }
+
+    return ms.ToArray();
+  }
+
   private static bool IsStrictlyInside(string path, string root)
   {
-    var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+    // Conservative Ordinal on macOS/Linux so case-sensitive APFS volumes never accept differently cased siblings.
+    var comparison = OperatingSystem.IsWindows()
       ? StringComparison.OrdinalIgnoreCase
       : StringComparison.Ordinal;
     var rootWithSep = root.EndsWith(Path.DirectorySeparatorChar)

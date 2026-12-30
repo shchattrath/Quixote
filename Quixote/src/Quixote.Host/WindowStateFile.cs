@@ -21,6 +21,7 @@ public sealed class WindowStateFile : IDisposable
   private readonly string _legacyPath;
   private readonly string _windowsRoot;
   private readonly FileStream? _lock;
+  private readonly object _ioGate = new();
   private readonly HashSet<string> _protectedFolders = new(StringComparer.OrdinalIgnoreCase);
   private bool _canSave;
 
@@ -39,7 +40,10 @@ public sealed class WindowStateFile : IDisposable
     string? Placement = null,
     bool KeepState = false,
     IReadOnlyList<string>? Libs = null,
-    string? ContentHash = null);
+    string? ContentHash = null,
+    JsonElement? State = null,
+    int Revision = 0,
+    int StateSchemaVersion = 1);
 
   private sealed record WindowStatePayload(
     JsonElement? State,
@@ -213,6 +217,8 @@ public sealed class WindowStateFile : IDisposable
     }
   }
 
+  public bool IsProtected(string id) => _protectedFolders.Contains(EncodeId(id));
+
   private void BackupChatsDirectory()
   {
     var chatsDir = Path.Combine(_directory, "chats");
@@ -222,7 +228,17 @@ public sealed class WindowStateFile : IDisposable
       return;
     }
 
-    CopyDirectoryRecursive(chatsDir, backupDir);
+    var tempBackup = Path.Combine(_directory, $"chats.v1.bak.{Guid.NewGuid():N}.tmp");
+    try
+    {
+      CopyDirectoryRecursive(chatsDir, tempBackup);
+      Directory.Move(tempBackup, backupDir);
+    }
+    catch (Exception)
+    {
+      try { if (Directory.Exists(tempBackup)) Directory.Delete(tempBackup, recursive: true); } catch { }
+      throw;
+    }
   }
 
   private static void CopyDirectoryRecursive(string sourceDir, string destDir)
@@ -284,18 +300,22 @@ public sealed class WindowStateFile : IDisposable
         }
       }
 
-      JsonElement? state = null;
-      var revision = 0;
-      var stateSchemaVersion = 1;
-      var statePath = Path.Combine(folder, "state.json");
-      if (File.Exists(statePath))
+      // Prefer atomic state committed inside record.json; fall back to state.json for older records.
+      JsonElement? state = record.State;
+      var revision = record.Revision;
+      var stateSchemaVersion = record.StateSchemaVersion > 0 ? record.StateSchemaVersion : 1;
+      if (state is null && revision == 0)
       {
-        var stateDoc = JsonSerializer.Deserialize<WindowStatePayload>(File.ReadAllBytes(statePath), Json);
-        if (stateDoc is not null)
+        var statePath = Path.Combine(folder, "state.json");
+        if (File.Exists(statePath))
         {
-          state = stateDoc.State;
-          revision = stateDoc.Revision;
-          stateSchemaVersion = stateDoc.StateSchemaVersion > 0 ? stateDoc.StateSchemaVersion : 1;
+          var stateDoc = JsonSerializer.Deserialize<WindowStatePayload>(File.ReadAllBytes(statePath), Json);
+          if (stateDoc is not null)
+          {
+            state = stateDoc.State;
+            revision = stateDoc.Revision;
+            stateSchemaVersion = stateDoc.StateSchemaVersion > 0 ? stateDoc.StateSchemaVersion : 1;
+          }
         }
       }
 
@@ -390,11 +410,14 @@ public sealed class WindowStateFile : IDisposable
 
   public void ExportWindow(ChatWindow window, string destinationDir)
   {
-    var folderName = EncodeId(window.Id);
-    var contentDir = !string.IsNullOrEmpty(window.ContentHash)
-      ? Path.Combine(_windowsRoot, folderName, $"content-{window.ContentHash}")
-      : null;
-    ExportWindowToDirectory(window, destinationDir, contentDir);
+    lock (_ioGate)
+    {
+      var folderName = EncodeId(window.Id);
+      var contentDir = !string.IsNullOrEmpty(window.ContentHash)
+        ? Path.Combine(_windowsRoot, folderName, $"content-{window.ContentHash}")
+        : null;
+      ExportWindowToDirectory(window, destinationDir, contentDir);
+    }
   }
 
   public static void ExportWindowToDirectory(ChatWindow window, string destinationDir, string? contentDir = null)
@@ -419,38 +442,89 @@ public sealed class WindowStateFile : IDisposable
       throw new ArgumentException($"Export destination '{destinationDir}' is an existing file.");
     }
 
-    if (Directory.Exists(destinationDir) && Directory.EnumerateFileSystemEntries(destinationDir).Any())
+    var existedEmpty = Directory.Exists(destinationDir);
+    if (existedEmpty && Directory.EnumerateFileSystemEntries(destinationDir).Any())
     {
       throw new ArgumentException($"Export destination '{destinationDir}' must be new or empty.");
     }
 
-    Directory.CreateDirectory(destinationDir);
+    var fullDest = Path.GetFullPath(destinationDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+    var parentDir = Path.GetDirectoryName(fullDest) ?? ".";
+    Directory.CreateDirectory(parentDir);
+    var tempDir = Path.Combine(parentDir, $".qx-export-{Guid.NewGuid():N}.tmp");
 
-    if (contentDir is not null && Directory.Exists(contentDir))
+    try
     {
-      CopyDirectoryRecursive(contentDir, destinationDir);
-      return;
+      Directory.CreateDirectory(tempDir);
+      if (contentDir is not null && Directory.Exists(contentDir))
+      {
+        CopyDirectoryRecursive(contentDir, tempDir);
+      }
+      else
+      {
+        var html = window.Payload.ValueKind == JsonValueKind.Object &&
+                   window.Payload.TryGetProperty("html", out var htmlProp) &&
+                   htmlProp.ValueKind == JsonValueKind.String
+          ? htmlProp.GetString() ?? string.Empty
+          : string.Empty;
+
+        var manifest = new WindowManifest(
+          FormatVersion: FormatVersion,
+          Title: window.Title,
+          Entry: "index.html",
+          Styles: [],
+          Scripts: [],
+          Libs: window.Libs ?? [],
+          KeepState: window.KeepState,
+          StateSchemaVersion: window.StateSchemaVersion);
+
+        File.WriteAllText(Path.Combine(tempDir, "window.json"), WindowFolderBundle.SerializeManifest(manifest));
+        File.WriteAllText(Path.Combine(tempDir, "index.html"), html);
+      }
+
+      if (existedEmpty)
+      {
+        Directory.Delete(fullDest);
+      }
+
+      Directory.Move(tempDir, fullDest);
     }
+    catch (Exception)
+    {
+      try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
+      throw;
+    }
+  }
 
-    // Fallback for single-file HTML windows without a snapshot directory yet.
-    var html = window.Payload.ValueKind == JsonValueKind.Object &&
-               window.Payload.TryGetProperty("html", out var htmlProp) &&
-               htmlProp.ValueKind == JsonValueKind.String
-      ? htmlProp.GetString() ?? string.Empty
-      : string.Empty;
+  public void DeleteWindowFolder(string id)
+  {
+    if (!_canSave) return;
+    lock (_ioGate)
+    {
+      var folderName = EncodeId(id);
+      if (_protectedFolders.Contains(folderName)) return;
+      var dir = Path.Combine(_windowsRoot, folderName);
+      if (Directory.Exists(dir))
+      {
+        try { Directory.Delete(dir, recursive: true); } catch (Exception error) { Warn($"window folder '{folderName}' could not be removed", error); }
+      }
+    }
+  }
 
-    var manifest = new WindowManifest(
-      FormatVersion: FormatVersion,
-      Title: window.Title,
-      Entry: "index.html",
-      Styles: [],
-      Scripts: [],
-      Libs: window.Libs ?? [],
-      KeepState: window.KeepState,
-      StateSchemaVersion: window.StateSchemaVersion);
+  public void SaveWindowStrict(ChatWindow window)
+  {
+    if (!_canSave) return;
+    lock (_ioGate)
+    {
+      var folderName = EncodeId(window.Id);
+      if (_protectedFolders.Contains(folderName))
+      {
+        throw new InvalidOperationException($"Window '{window.Id}' is protected on disk.");
+      }
 
-    File.WriteAllText(Path.Combine(destinationDir, "window.json"), WindowFolderBundle.SerializeManifest(manifest));
-    File.WriteAllText(Path.Combine(destinationDir, "index.html"), html);
+      Directory.CreateDirectory(_windowsRoot);
+      WriteWindowFolder(window);
+    }
   }
 
   public void Save(IEnumerable<ChatWindow> windows)
@@ -460,50 +534,32 @@ public sealed class WindowStateFile : IDisposable
       return;
     }
 
-    try
+    lock (_ioGate)
     {
-      Directory.CreateDirectory(_windowsRoot);
-      var activeFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-      foreach (var window in windows)
+      try
       {
-        var folderName = EncodeId(window.Id);
-        if (_protectedFolders.Contains(folderName) || window.LoadError is not null)
+        Directory.CreateDirectory(_windowsRoot);
+        foreach (var window in windows)
         {
-          // Never overwrite or delete a refused/failed folder.
-          activeFolders.Add(folderName);
-          continue;
-        }
-
-        if (window.Status == "closed")
-        {
-          continue;
-        }
-
-        activeFolders.Add(folderName);
-        WriteWindowFolder(window);
-      }
-
-      // Remove folders for explicitly closed/removed windows, never touching protected folders.
-      foreach (var dir in Directory.EnumerateDirectories(_windowsRoot))
-      {
-        var name = Path.GetFileName(dir);
-        if (!activeFolders.Contains(name) && !_protectedFolders.Contains(name))
-        {
-          try
+          var folderName = EncodeId(window.Id);
+          if (_protectedFolders.Contains(folderName) || window.LoadError is not null)
           {
-            Directory.Delete(dir, recursive: true);
+            continue;
           }
-          catch (Exception error)
+
+          if (window.Status == "closed")
           {
-            Warn($"closed window folder '{name}' could not be removed", error);
+            DeleteWindowFolder(window.Id);
+            continue;
           }
+
+          WriteWindowFolder(window);
         }
       }
-    }
-    catch (Exception error)
-    {
-      Warn("windows could not be saved", error);
+      catch (Exception error)
+      {
+        Warn("windows could not be saved", error);
+      }
     }
   }
 
@@ -513,11 +569,7 @@ public sealed class WindowStateFile : IDisposable
     var windowDir = Path.Combine(_windowsRoot, folderName);
     Directory.CreateDirectory(windowDir);
 
-    // 1. Write state.json independently.
-    var statePayload = new WindowStatePayload(window.State, window.Revision, window.StateSchemaVersion);
-    WriteJsonAtomic(Path.Combine(windowDir, "state.json"), statePayload);
-
-    // 2. Write record.json atomically as the commit point.
+    // 1. Atomic commit point: record.json carries both content metadata and state/revision together.
     var record = new WindowRecordFile(
       FormatVersion: FormatVersion,
       Id: window.Id,
@@ -531,8 +583,15 @@ public sealed class WindowStateFile : IDisposable
       Placement: window.Placement,
       KeepState: window.KeepState,
       Libs: window.Libs,
-      ContentHash: window.ContentHash);
+      ContentHash: window.ContentHash,
+      State: window.State,
+      Revision: window.Revision,
+      StateSchemaVersion: window.StateSchemaVersion);
     WriteJsonAtomic(Path.Combine(windowDir, "record.json"), record);
+
+    // 2. Mirror state.json after the atomic record commit.
+    var statePayload = new WindowStatePayload(window.State, window.Revision, window.StateSchemaVersion);
+    WriteJsonAtomic(Path.Combine(windowDir, "state.json"), statePayload);
 
     // 3. Clean up superseded content-<hash> directories only after record.json is committed.
     if (!string.IsNullOrEmpty(window.ContentHash))
