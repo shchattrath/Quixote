@@ -80,7 +80,7 @@ internal sealed class WindowScreenshotter : IAsyncDisposable
     return candidates.FirstOrDefault(File.Exists);
   }
 
-  public static async Task<WindowScreenshotter> StartAsync(string browser, CancellationToken ct, Func<string>? newCode = null)
+  public static async Task<WindowScreenshotter> StartAsync(string browser, string app, CancellationToken ct, Func<string>? newCode = null)
   {
     var profile = Directory.CreateTempSubdirectory("qx-check-").FullName;
     var start = new ProcessStartInfo(browser) { RedirectStandardError = true, UseShellExecute = false };
@@ -88,8 +88,10 @@ internal sealed class WindowScreenshotter : IAsyncDisposable
     {
       "--headless=new", "--remote-debugging-port=0", $"--user-data-dir={profile}", "--no-first-run",
       "--no-default-browser-check", "--disable-extensions",
-      // Nothing the page does may leave this computer. Loopback is filtered per request below.
-      "--proxy-server=http://127.0.0.1:9", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--hide-scrollbars", "--mute-audio", "about:blank",
+      // Everything goes to a proxy nobody listens on, this computer's other ports included: Chrome can open a
+      // connection before the request filter sees it. Only the app's own port is reached, and filtered below.
+      "--proxy-server=http://127.0.0.1:9", $"--proxy-bypass-list=<-loopback>;{app}",
+      "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--hide-scrollbars", "--mute-audio", "about:blank",
     })
     {
       start.ArgumentList.Add(arg);
