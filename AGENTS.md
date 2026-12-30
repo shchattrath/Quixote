@@ -10,6 +10,12 @@ Whenever you make a change, it should follow this 3 stage protocol:
 
 For changes to user or agent behavior, follow [Agent simulation](Quixote/docs/testing/agent-simulation.md) before opening a PR.
 
+## Pass the user's words on
+
+- Every brief to a teammate or subagent quotes the user's prompt and the task card's wording word for word, never only a summary.
+- Reviewers get both, before coding and before merge, and mark each requirement pass or fail with evidence.
+- A missed or unclear requirement blocks the merge; anything visible that was not asked for is left out.
+
 ## Pull Requests
 
 - Every change goes through a Pull Request from a feature branch. Never push directly to `main`, and never merge a PR without explicit user approval.
