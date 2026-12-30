@@ -141,8 +141,7 @@ internal sealed partial class WindowCheck(
       // Taken before the screenshots, so a change made while they are taken is not passed off as seen.
       var snapshot = Contents();
       var text = new StringBuilder();
-      var app = ids.Select(Open).OfType<ChatWindow>().Select(w => new Uri(frameUrl(w)).Authority).FirstOrDefault() ?? "";
-      await using (var screenshots = await WindowScreenshotter.StartAsync(browser, app, ct, newCode).ConfigureAwait(false))
+      await using (var screenshots = await WindowScreenshotter.StartAsync(browser, ct, newCode).ConfigureAwait(false))
       {
         foreach (var id in ids)
         {
