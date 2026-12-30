@@ -1,3 +1,7 @@
+# [WORK IN PROGRESS]
+
+# Motivation
+
 How people will interact with computers in the future is hard to predict, but I find it fascinating to think about.
 
 I recently rewatched Dune: Part Two ahead of Dune 3's release. The near-total absence of computer interfaces on Arrakis got me wondering how we'll interact with technology decades from now. While this repo isn't an attempt to answer that long-term question. It's a byproduct of the motivation _Dune_ gave me to explore and redesign how I interact with computers today.
