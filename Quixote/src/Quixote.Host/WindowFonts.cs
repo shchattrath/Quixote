@@ -12,7 +12,7 @@ internal static class WindowFonts
     :where(h1, h2, h3, .serif) { font-family: var(--serif); font-weight: 500; }
     :where(code, pre, kbd, samp, .mono) { font-family: var(--mono); }
     :where(button, input, select, textarea) { font-family: inherit; }
-    :where(body) { font-size: 14px; line-height: 1.5; font-weight: 500; }
+    :where(body) { font-size: 14px; line-height: 1.5; font-weight: 400; }
     """;
 
   private static readonly Lazy<string> Css = new(Build);

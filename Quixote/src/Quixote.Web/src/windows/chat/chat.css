@@ -3,7 +3,7 @@
   --acc: #aa745f; --bg: var(--canvas); --card: var(--surface-strong); --rule: #ddd6c8; --mut: #6f685d;
   --bar: color-mix(in srgb, var(--acc) 8%, var(--bg)); --sel: color-mix(in srgb, var(--acc) 17%, var(--bg));
   position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden;
-  background: var(--bg); color: var(--ink); font: 500 13px var(--sans); -webkit-font-smoothing: auto;
+  background: var(--bg); color: var(--ink); font: 400 13px var(--sans); -webkit-font-smoothing: auto;
 }
 :root[data-theme="dark"] .cw { --rule: #453b32; --mut: #a99c8d; }
 .cw button { background: none; border: 0; padding: 0; }
