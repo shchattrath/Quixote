@@ -6,6 +6,10 @@ const reference = readFileSync(new URL("./reference.html", import.meta.url), "ut
   .replace("border:1px solid var(--line);border-radius:14px}\nnav", "}\nnav")
   // Tests decide when a chat asks.
   .replace('setTimeout(()=>need("Fix the build","perm"),1200);', "")
+  // The user asked for a larger side bar: it is wider, so previews and rows sit further along.
+  .replace("?47:184", "?58:Math.min(264,app.clientWidth/2)")
+  .replace("list.scrollTop+21", "list.scrollTop+27")
+  .replace("list.scrollTop+32", "list.scrollTop+40")
   // The app's own copy of the font, so both draw the same letters.
   .replace("<head>", `<head>${[400, 500, 600].map((w) => `<link rel="stylesheet" href="/node_modules/@fontsource/inter/latin-${w}.css">`).join("")}`);
 
@@ -15,7 +19,7 @@ export async function openReference(page: Page, app: Page, dark: boolean) {
   await page.setViewportSize({ width: Math.ceil(x + width), height: Math.ceil(y + height) });
   await page.route("**/reference.html", (route) => route.fulfill({ contentType: "text/html", body: reference }));
   await page.goto("/reference.html");
-  await page.addStyleTag({ content: `body{padding:${y}px 0 0 ${x}px}#app{height:${height}px!important}.ctl{display:none!important}main{padding-inline:clamp(12px,calc((100% - 700px) / 4),80px)!important}` }); // last rule: the wider margins the user picked over the demo's
+  await page.addStyleTag({ content: `body{padding:${y}px 0 0 ${x}px}#app{height:${height}px!important}.ctl{display:none!important}main{padding-inline:clamp(12px,calc((100% - 700px) / 4),80px)!important}nav{width:min(264px,50%)!important}.shut nav{width:58px!important}.tog,.new{height:38px!important;padding:0 12px!important;font-size:15.5px!important}.new b{width:21px!important;height:21px!important;margin-right:10px!important}#pill{height:54px!important}.row{height:54px!important;gap:8px!important;padding:0 3px 0 6px!important}.av{width:34px!important;height:34px!important;border-radius:10px!important;font-size:14px!important}.t{font-size:15px!important}.t small{font-size:13px!important}.busy .av{border-radius:50%!important}` }); // the wider margins and larger side bar the user picked over the demo's
   if (dark) await page.evaluate(() => document.getElementById("app")!.classList.add("dark"));
   await page.evaluate(() => document.fonts.ready);
 }

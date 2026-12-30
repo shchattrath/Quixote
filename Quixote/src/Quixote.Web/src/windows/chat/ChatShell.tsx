@@ -7,7 +7,7 @@ import { Peek } from "./Peek";
 import { plain } from "./plain";
 
 const OPEN_KEY = "quixote-chat-list";
-const STEP = 44; // a row and its gap
+const STEP = 56; // a row and its gap
 const LIST_TOP = 5;
 const ANSWER_SHOWN = 2600;
 
@@ -179,9 +179,9 @@ export function ChatShell({ chat, onOpen, slotRef }: { chat: string; onOpen: (id
     const el = box.current;
     const row = threads.findIndex((t) => t.id === peek?.id);
     if (!el || row < 0) return;
-    const bar = expanded ? 184 : 47; // where it is going, so both move together
     const { clientWidth: W, clientHeight: H } = root.current!;
-    const mid = scroller.current!.offsetTop + LIST_TOP + STEP * row - scroller.current!.scrollTop + 21;
+    const bar = expanded ? Math.min(264, W / 2) : 58; // where it is going, so both move together
+    const mid = scroller.current!.offsetTop + LIST_TOP + STEP * row - scroller.current!.scrollTop + 27;
     el.style.left = `${bar + 10}px`;
     el.style.width = `${Math.min(262, W - bar - 18)}px`;
     const h = el.offsetHeight;
@@ -276,7 +276,7 @@ export function ChatShell({ chat, onOpen, slotRef }: { chat: string; onOpen: (id
   };
   const showMenu = (id: string, row: number) => {
     const { offsetTop, scrollTop } = scroller.current!;
-    const top = Math.min(offsetTop + LIST_TOP + STEP * row - scrollTop + 32, root.current!.clientHeight - 70);
+    const top = Math.min(offsetTop + LIST_TOP + STEP * row - scrollTop + 40, root.current!.clientHeight - 70);
     setMenu(menu?.id === id ? null : { id, top });
   };
   const closeMenu = () => {

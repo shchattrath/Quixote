@@ -2656,3 +2656,6 @@ select.input { width: auto; cursor: pointer; }
   .subwindow-body { flex-direction: column; }
   .agent-panel { width: auto; height: 60%; border-left: 0; border-top: 1px solid var(--line); }
 }
+
+/* The status word stays whole in a narrow window; the fields beside it shrink instead. */
+.overlay-brand { flex: none; }
