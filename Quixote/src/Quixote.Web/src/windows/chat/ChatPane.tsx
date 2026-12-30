@@ -45,6 +45,7 @@ export function ChatPane({
   const atBottom = useRef(true);
   const programmaticScroll = useRef(false);
   const readingAt = useRef(0);
+  const rafRef = useRef(0);
   const { messages, pendingPermissions, state } = session;
   const last = messages[messages.length - 1];
 
@@ -55,7 +56,6 @@ export function ChatPane({
       el.scrollTop = el.scrollHeight;
       return;
     }
-    let raf = 0;
     const step = () => {
       if (!atBottom.current) return;
       const target = el.scrollHeight - el.clientHeight;
@@ -67,11 +67,11 @@ export function ChatPane({
         return;
       }
       el.scrollTop += diff * 0.28;
-      raf = requestAnimationFrame(step);
+      rafRef.current = requestAnimationFrame(step);
     };
-    raf = requestAnimationFrame(step);
+    rafRef.current = requestAnimationFrame(step);
     return () => {
-      cancelAnimationFrame(raf);
+      cancelAnimationFrame(rafRef.current);
       programmaticScroll.current = false;
     };
   }, [messages.length, last?.text.length, last?.windowId && windows[last.windowId]?.version, pendingPermissions.length, state]);
@@ -116,12 +116,25 @@ export function ChatPane({
         className={`cw-thread${opening.current === messages.length ? " is-enter" : ""}`}
         data-testid="message-list"
         ref={listRef}
+        onWheel={(e) => {
+          if (e.deltaY < 0) {
+            atBottom.current = false;
+            cancelAnimationFrame(rafRef.current);
+            programmaticScroll.current = false;
+          }
+        }}
         onScroll={(e) => {
           const el = e.currentTarget;
           if (!el.clientHeight) return; // hidden behind a tab: its numbers mean nothing
+          const prev = readingAt.current;
           readingAt.current = el.scrollTop;
           if (!programmaticScroll.current) {
-            atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+            if (el.scrollTop < prev) {
+              atBottom.current = false;
+              cancelAnimationFrame(rafRef.current);
+            } else {
+              atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 4;
+            }
           }
         }}
       >
