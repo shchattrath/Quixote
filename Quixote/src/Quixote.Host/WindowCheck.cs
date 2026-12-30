@@ -20,7 +20,6 @@ internal sealed partial class WindowCheck(
   Func<string>? newCode = null)
 {
   private const int MaxWindows = 3;
-  private const string MainOwner = "";
 
   // Windows changed but not yet checked, so a check the user talked over happens after their next turn.
   private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> _pending = new(StringComparer.Ordinal);
@@ -28,14 +27,15 @@ internal sealed partial class WindowCheck(
   // Ticks when a window's own agent starts or ends a turn, so the main agent is not blamed for its changes.
   private readonly ConcurrentDictionary<string, int> _agentTurns = new(StringComparer.Ordinal);
 
-  public Task<TurnResult> RunMainAsync(IReadOnlyList<PromptBlock> blocks, CancellationToken ct)
+  public Task<TurnResult> RunMainAsync(AgentThreadService chat, IReadOnlyList<PromptBlock> blocks, CancellationToken ct)
   {
     var atStart = new Dictionary<string, int>(_agentTurns, StringComparer.Ordinal);
     return RunAsync(
-      main,
-      MainOwner,
-      id => !hasBusyAgent(id) && _agentTurns.GetValueOrDefault(id) == atStart.GetValueOrDefault(id),
-      () => main.SendPromptAsync(blocks, ct),
+      chat,
+      chat.Id,
+      // Another chat may be changing its own windows meanwhile.
+      id => chat.Shows(id) && !hasBusyAgent(id) && _agentTurns.GetValueOrDefault(id) == atStart.GetValueOrDefault(id),
+      () => chat.SendPromptAsync(blocks, ct),
       ct);
   }
 

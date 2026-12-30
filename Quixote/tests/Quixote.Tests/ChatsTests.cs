@@ -1,0 +1,169 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using Quixote.Engine;
+using Quixote.Host;
+
+namespace Quixote.Tests;
+
+public sealed class ChatsTests : IDisposable
+{
+  private readonly string _data = Directory.CreateTempSubdirectory("quixote-chats-").FullName;
+  private readonly List<Runtime> _runtimes = [];
+
+  public void Dispose() => Directory.Delete(_data, recursive: true);
+
+  [Fact]
+  public async Task Chats_SurviveRestart_WithWindows_AndResumeTheAgent()
+  {
+    string id;
+    await using (var host = await StartAsync())
+    {
+      using var http = Client(host);
+      await Post(http, "/api/session/prompt", new { text = "plan the trip" });
+      await Post(http, "/api/windows", new { id = "map", type = "mermaid", title = "Map", payload = new { source = "graph LR; A-->B;" } });
+      id = (await Threads(http)).Single().Id;
+    }
+
+    await using var again = await StartAsync();
+    using var client = Client(again);
+    var chat = (await Threads(client)).Single();
+    Assert.Equal((id, "plan the trip"), (chat.Id, chat.Title));
+    var snapshot = await client.GetFromJsonAsync<SessionSnapshot>("/api/session");
+    Assert.Contains(snapshot!.Messages, m => m.Text == "plan the trip");
+    Assert.Contains(snapshot.Messages, m => m.WindowId == "map");
+
+    await Post(client, "/api/session/prompt", new { text = "and book it" });
+    Assert.Equal("session-1", _runtimes[^1].Resumed);
+  }
+
+  [Fact]
+  public async Task Chats_RunSideBySide_UpToTheLimit_AndDeleteRemovesTheFile()
+  {
+    await using var host = await StartAsync();
+    using var http = Client(host);
+    var ids = new List<string> { (await Threads(http)).Single().Id };
+    for (var i = 0; i < 4; i++)
+    {
+      var created = await Post(http, "/api/threads", new { });
+      ids.Add((await created.Content.ReadFromJsonAsync<ChatSummary>())!.Id);
+    }
+
+    var working = ids.Take(4).Select(id => Post(http, $"/api/session/prompt?thread={id}", new { text = "hold" })).ToList();
+    await WaitFor(async () => (await Threads(http)).Count(t => t.Status == "working") == 4);
+
+    var fifth = await http.PostAsJsonAsync($"/api/session/prompt?thread={ids[4]}", new { text = "me too" });
+    Assert.Equal(HttpStatusCode.Conflict, fifth.StatusCode);
+
+    foreach (var runtime in _runtimes) runtime.Release();
+    await Task.WhenAll(working);
+
+    // With the others idle, one of them makes room.
+    await Post(http, $"/api/session/prompt?thread={ids[4]}", new { text = "me too" });
+    Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/api/session?thread=nope")).StatusCode);
+
+    var path = Path.Combine(_data, "chats", ids[0] + ".json");
+    Assert.True(File.Exists(path));
+    (await http.DeleteAsync($"/api/threads/{ids[0]}")).EnsureSuccessStatusCode();
+    Assert.False(File.Exists(path));
+    Assert.Equal(4, (await Threads(http)).Count);
+  }
+
+  private Task<QuixoteHostSession> StartAsync() => QuixoteHostSession.StartAsync(new QuixoteHostOptions
+  {
+    RequireWebUi = false,
+    InstallExternalIntegrations = false,
+    PersistWindows = true,
+    QuixoteDataDirectory = _data,
+    RuntimeFactory = () =>
+    {
+      var runtime = new Runtime();
+      lock (_runtimes) _runtimes.Add(runtime);
+      return runtime;
+    }
+  });
+
+  private static HttpClient Client(QuixoteHostSession host)
+  {
+    var http = new HttpClient { BaseAddress = new Uri(host.WebUiUrl) };
+    http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", host.SessionToken);
+    return http;
+  }
+
+  private static async Task<HttpResponseMessage> Post(HttpClient http, string path, object body)
+  {
+    var response = await http.PostAsJsonAsync(path, body);
+    Assert.True(response.IsSuccessStatusCode, $"{path}: {response.StatusCode} {await response.Content.ReadAsStringAsync()}");
+    return response;
+  }
+
+  private static async Task<IReadOnlyList<ChatSummary>> Threads(HttpClient http) =>
+    (await http.GetFromJsonAsync<ThreadList>("/api/threads"))!.Threads;
+
+  private static async Task WaitFor(Func<Task<bool>> done)
+  {
+    for (var i = 0; i < 200 && !await done(); i++) await Task.Delay(25);
+    Assert.True(await done());
+  }
+
+  private sealed record ThreadList(IReadOnlyList<ChatSummary> Threads);
+
+  private sealed class Runtime : IProviderRuntime
+  {
+    private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public string? Resumed { get; private set; }
+    public RuntimeConnectionState State { get; private set; } = RuntimeConnectionState.Offline;
+    public string? ProviderId { get; private set; }
+    public string? Cwd { get; private set; }
+    public string? SessionId { get; private set; }
+    public IReadOnlyList<ModelOption> AvailableModels => [];
+    public string? CurrentModelId => null;
+    public void Release() => _release.TrySetResult();
+
+    public event Action<RuntimeConnectionState, string?>? OnStateChanged;
+    public event Action<TurnResult>? OnTurnCompleted;
+#pragma warning disable CS0067
+    public event Action<string>? OnTextChunk;
+    public event Action<string>? OnThoughtChunk;
+    public event Action<string?>? OnPlanUpdated;
+    public event Action<ToolUpdate>? OnToolUpdate;
+    public event Action<PermissionRequest>? OnPermissionRequested;
+#pragma warning restore CS0067
+
+    public Task<string> StartAsync(string cwd, IReadOnlyList<McpServerConfig>? mcpServers, RuntimeStartOptions options, CancellationToken ct = default)
+    {
+      (ProviderId, Cwd, Resumed, SessionId) = (options.ProviderId, cwd, options.ResumeSessionId, "session-1");
+      Set(RuntimeConnectionState.Ready);
+      return Task.FromResult(SessionId);
+    }
+
+    public async Task<TurnResult> SendPromptAsync(IReadOnlyList<PromptBlock> blocks, CancellationToken ct = default)
+    {
+      Set(RuntimeConnectionState.Working);
+      if (blocks.Any(b => b.Text?.Contains("hold") == true)) await _release.Task.WaitAsync(ct);
+      var result = new TurnResult("end_turn");
+      Set(RuntimeConnectionState.Ready);
+      OnTurnCompleted?.Invoke(result);
+      return result;
+    }
+
+    public Task SetModelAsync(string modelId, CancellationToken ct = default) => Task.CompletedTask;
+    public Task CancelTurnAsync(CancellationToken ct = default) => Task.CompletedTask;
+    public Task RespondPermissionAsync(string requestId, string? optionId, CancellationToken ct = default) => Task.CompletedTask;
+    public Task SetConfigOptionAsync(string key, string value, CancellationToken ct = default) => Task.CompletedTask;
+
+    public Task StopAsync(CancellationToken ct = default)
+    {
+      Set(RuntimeConnectionState.Offline);
+      return Task.CompletedTask;
+    }
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    private void Set(RuntimeConnectionState state)
+    {
+      State = state;
+      OnStateChanged?.Invoke(state, null);
+    }
+  }
+}
