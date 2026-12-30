@@ -50,7 +50,7 @@
 .cw-thread::-webkit-scrollbar { display: none; }
 .cw-thread-content { display: flex; flex-direction: column; gap: 8px; }
 .cw-thread-content > * { flex-shrink: 0; }
-.cw-jump-bottom { position: sticky; bottom: 10px; align-self: center; z-index: 5; padding: 5px 12px; border-radius: 999px; border: 0; background: var(--acc); color: #fff; font-size: 12px; font-weight: 500; cursor: pointer; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.18); }
+.cw-jump-bottom { position: sticky; bottom: 10px; align-self: center; z-index: 5; padding: 6px 14px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.25); background: var(--acc, #87523d); color: #fff; font-size: 12px; font-weight: 600; cursor: pointer; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28); }
 .cw-jump-bottom:hover { filter: brightness(0.92); }
 .cw-thread > * { flex-shrink: 0; }
 .cw .cw-thread .bubble { display: block; box-sizing: border-box; width: auto; max-width: 88%; margin: 0; padding: 0; border: 0; border-radius: 0; font-size: 15.5px; line-height: 1.55; color: inherit; background: none; animation: cw-rise .3s; }
