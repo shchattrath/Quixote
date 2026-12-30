@@ -25,6 +25,7 @@ import {
   applyToolUpdate,
   applyWindowClosed,
   applyWindowCreated,
+  applyWindowBumped,
   applyWindowPatched,
   groupTranscriptItems,
 } from "./sessionState";
@@ -259,6 +260,10 @@ export default function App() {
       onWindowPatched: (win) => {
         bump();
         setSession((current) => applyWindowPatched(current, win));
+      },
+      onWindowBumped: (data) => {
+        bump();
+        setSession((current) => applyWindowBumped(current, data));
       },
       onWindowClosed: (data) => {
         forgetWindowQueues(data.id);

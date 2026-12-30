@@ -121,8 +121,17 @@ export function applyWindowCreated(
   return { ...current, windows, messages };
 }
 
+// Every chat hears about a patched window, so this must not add it to one that does not show it.
 export function applyWindowPatched(current: SessionSnapshot, win: ChatWindow): SessionSnapshot {
-  return applyWindowCreated(current, win);
+  const prev = current.windows?.[win.id];
+  if (prev && win.version < prev.version) return current;
+  return { ...current, windows: { ...(current.windows ?? {}), [win.id]: win } };
+}
+
+// The agent brought the window forward: its anchor moves to the end of this chat.
+export function applyWindowBumped(current: SessionSnapshot, data: WindowCreatedEvent): SessionSnapshot {
+  const others = current.messages.filter((item) => item.windowId !== data.window.id);
+  return applyWindowCreated({ ...current, messages: others }, data);
 }
 
 export function applyWindowClosed(
