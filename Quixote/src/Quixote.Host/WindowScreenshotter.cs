@@ -189,7 +189,7 @@ internal sealed class WindowScreenshotter : IAsyncDisposable
             problems:window.__qxCheck.problems.slice(0,8),saved:window.__qxCheck.saved,
             drawn:!!document.querySelector("canvas,svg,img,video,input,select,textarea,button")};
           var tag=document.createElement("div");tag.textContent="{{code}}";
-          tag.style.cssText="position:fixed;right:2px;bottom:2px;z-index:2147483647;font:bold 16px monospace;background:#fff;color:#000;padding:0 3px;border:1px solid #000";
+          tag.style.cssText="position:fixed;right:2px;bottom:2px;z-index:2147483647;font:bold 11px monospace;background:#fff;color:#000;padding:0 3px;border:1px solid #000";
           root.appendChild(tag);return out;
         })()
         """).ConfigureAwait(false) ?? throw new InvalidOperationException("The window page did not answer.");
