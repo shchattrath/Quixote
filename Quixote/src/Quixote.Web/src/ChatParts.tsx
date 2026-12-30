@@ -143,7 +143,7 @@ function formatDetail(detail: string): string {
   return Object.keys(others).length ? `${main}\n\nAlso sent:\n${JSON.stringify(others, null, 2)}` : main;
 }
 
-function readableDetail(detail: string): string {
+export function readableDetail(detail: string): string {
   return (
     formatDetail(detail)
       // A run of blank lines must not push the rest out of sight.
@@ -154,7 +154,7 @@ function readableDetail(detail: string): string {
 }
 
 // Said outside the scroll box, where it cannot be scrolled past.
-function detailNotice(detail: string): string {
+export function detailNotice(detail: string): string {
   const lines = readableDetail(detail).split("\n").length;
   const cut = detail.endsWith("…") ? "Cut off: the rest is not shown. " : "";
   return lines > 7 || detail.length > 500 ? `${cut}Long request (${lines} lines). Scroll to read all of it before allowing.` : cut;

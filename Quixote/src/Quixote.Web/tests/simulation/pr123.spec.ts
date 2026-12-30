@@ -6,8 +6,8 @@ import { mockHost } from "./mock-host";
 test("normal: ask for more while the assistant is busy", async ({ page }) => {
   const host = await mockHost(page, "Working");
   // blind user
-  await page.getByRole("textbox", { name: "Prompt" }).fill("also add tests");
-  await page.getByRole("textbox", { name: "Prompt" }).press("Enter");
+  await page.getByRole("textbox", { name: "Message" }).fill("also add tests");
+  await page.getByRole("textbox", { name: "Message" }).press("Enter");
   // checks
   await evidence(page, "while busy", host.world.posts);
   expect(host.world.posts).toEqual([]);
@@ -20,10 +20,10 @@ test("normal: ask for more while the assistant is busy", async ({ page }) => {
 test("variation: queue two, drop the first", async ({ page }) => {
   const host = await mockHost(page, "Working");
   // blind user
-  await page.getByRole("textbox", { name: "Prompt" }).fill("write docs");
-  await page.getByRole("textbox", { name: "Prompt" }).press("Enter");
-  await page.getByRole("textbox", { name: "Prompt" }).fill("run linter");
-  await page.getByRole("textbox", { name: "Prompt" }).press("Enter");
+  await page.getByRole("textbox", { name: "Message" }).fill("write docs");
+  await page.getByRole("textbox", { name: "Message" }).press("Enter");
+  await page.getByRole("textbox", { name: "Message" }).fill("run linter");
+  await page.getByRole("textbox", { name: "Message" }).press("Enter");
   await page.getByRole("listitem").filter({ hasText: "write docs" }).getByRole("button", { name: /remove|delete|discard|cancel|dequeue/i }).click();
   // checks
   await evidence(page, "while busy", host.world.posts);
@@ -36,8 +36,8 @@ test("variation: queue two, drop the first", async ({ page }) => {
 test("recovery: the running turn fails with a message waiting", async ({ page }) => {
   const host = await mockHost(page, "Working");
   // blind user
-  await page.getByRole("textbox", { name: "Prompt" }).fill("deploy notes");
-  await page.getByRole("textbox", { name: "Prompt" }).press("Enter");
+  await page.getByRole("textbox", { name: "Message" }).fill("deploy notes");
+  await page.getByRole("textbox", { name: "Message" }).press("Enter");
   // checks
   await host.endTurn("The turn failed");
   await expect(page.getByText("Queue paused: turn failed")).toBeVisible();

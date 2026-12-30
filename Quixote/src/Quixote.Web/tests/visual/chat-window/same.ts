@@ -1,0 +1,67 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { expect, type Browser, type Page, type TestInfo } from "@playwright/test";
+
+const reference = readFileSync(new URL("./reference.html", import.meta.url), "utf8")
+  // The real window fills its tab, so it has no frame of its own.
+  .replace("border:1px solid var(--line);border-radius:14px}\nnav", "}\nnav")
+  // Tests decide when a chat asks.
+  .replace('setTimeout(()=>need("Fix the build","perm"),1200);', "")
+  // The app's own copy of the font, so both draw the same letters.
+  .replace("<head>", `<head>${[400, 500, 600].map((w) => `<link rel="stylesheet" href="/node_modules/@fontsource/inter/latin-${w}.css">`).join("")}`);
+
+/** The approved demo, in the same browser and at the same size as the app's chat window. */
+export async function openReference(page: Page, app: Page, dark: boolean) {
+  const { x, y, width, height } = (await app.getByTestId("chat-window").boundingBox())!;
+  await page.setViewportSize({ width: Math.ceil(x + width), height: Math.ceil(y + height) });
+  await page.route("**/reference.html", (route) => route.fulfill({ contentType: "text/html", body: reference }));
+  await page.goto("/reference.html");
+  await page.addStyleTag({ content: `body{padding:${y}px 0 0 ${x}px}#app{height:${height}px!important}.ctl{display:none!important}` });
+  if (dark) await page.evaluate(() => document.getElementById("app")!.classList.add("dark"));
+  await page.evaluate(() => document.fonts.ready);
+}
+
+/**
+ * Every pixel, compared in the browser itself. A colour channel may be off by 25 of 255, the usual
+ * allowance (pixelmatch's 0.1) for how two pages smooth the same curve; not one pixel may be off by more.
+ * `stop`: the app's send button is a Stop button now. The demo has none, so that button is covered in both.
+ */
+export async function expectSame(info: TestInfo, name: string, app: Page, demo: Page, { stop = false } = {}) {
+  const shot = { animations: "disabled", caret: "hide", scale: "device" } as const;
+  let actual = Buffer.alloc(0), wanted = Buffer.alloc(0);
+  let result = { differing: -1, sizes: "", diff: "" };
+  await expect(async () => {
+    actual = await app.getByTestId("chat-window").screenshot({ ...shot, mask: stop ? [app.getByTestId("chat-send")] : [] });
+    wanted = await demo.locator("#app").screenshot({ ...shot, mask: stop ? [demo.locator("main .say button")] : [] });
+    result = await demo.evaluate(async ([a, b]) => {
+      const read = async (data: string) => {
+        const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+        const canvas = new OffscreenCanvas(image.width, image.height);
+        const context = canvas.getContext("2d")!;
+        context.drawImage(image, 0, 0);
+        return { canvas, context, data: context.getImageData(0, 0, image.width, image.height) };
+      };
+      const [x, y] = [await read(a), await read(b)];
+      const sizes = [x, y].map((i) => `${i.data.width}x${i.data.height}`).join(" vs ");
+      if (x.data.width !== y.data.width || x.data.height !== y.data.height) return { differing: -1, sizes, diff: "" };
+      let differing = 0;
+      for (let i = 0; i < x.data.data.length; i += 4) {
+        const off = [0, 1, 2].some((c) => Math.abs(x.data.data[i + c] - y.data.data[i + c]) > 25);
+        if (off) differing++;
+        x.data.data.set(off ? [255, 0, 0, 255] : [x.data.data[i], x.data.data[i + 1], x.data.data[i + 2], 70], i);
+      }
+      x.context.putImageData(x.data, 0, 0);
+      const bytes = new Uint8Array(await (await x.canvas.convertToBlob()).arrayBuffer());
+      return { differing, sizes, diff: btoa(bytes.reduce((s, c) => s + String.fromCharCode(c), "")) };
+    }, [actual.toString("base64"), wanted.toString("base64")] as const);
+    expect(result.differing).toBe(0);
+  }).toPass({ timeout: 4000 }).catch(async () => {
+    const keep = (kind: string, data: Buffer) => writeFileSync(info.outputPath(`${name}-${kind}.png`), data);
+    keep("app", actual);
+    keep("demo", wanted);
+    if (result.diff) keep("diff", Buffer.from(result.diff, "base64"));
+  });
+  expect.soft(result, `${name}: pixels that differ from the demo (${result.sizes})`).toMatchObject({ differing: 0 });
+}
+
+export const demoPage = async (browser: Browser, baseURL: string) =>
+  (await browser.newContext({ baseURL, deviceScaleFactor: 2 })).newPage();

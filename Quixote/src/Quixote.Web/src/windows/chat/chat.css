@@ -1,0 +1,160 @@
+/* The chat window. Sizes, colours and motion match the approved demo; tests/visual/chat-window compares the two pixel by pixel. */
+.cw {
+  --acc: #aa745f; --bg: var(--canvas); --card: var(--surface-strong); --rule: #ddd6c8; --mut: #6f685d;
+  --bar: color-mix(in srgb, var(--acc) 8%, var(--bg)); --sel: color-mix(in srgb, var(--acc) 17%, var(--bg));
+  position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden;
+  background: var(--bg); color: var(--ink); font: 13px var(--sans); -webkit-font-smoothing: auto;
+}
+:root[data-theme="dark"] .cw { --rule: #453b32; --mut: #a99c8d; }
+.cw button { background: none; border: 0; padding: 0; }
+.cw :focus-visible { outline-offset: -2px; } /* the scrolling lists clip an outside ring */
+
+/* Side bar */
+.cw-nav { flex: none; width: 47px; padding: 7px 6px; display: flex; flex-direction: column; gap: 2px; background: var(--bar); border-right: 1px solid var(--rule); overflow: hidden; white-space: nowrap; transition: width .3s cubic-bezier(.22, 1, .36, 1); }
+.cw.is-open .cw-nav { width: 184px; }
+.cw .cw-tog, .cw .cw-new { height: 30px; flex: none; text-align: left; padding: 0 8px; border-radius: 8px; }
+.cw-new b { display: inline-grid; place-items: center; width: 18px; height: 18px; margin-right: 9px; border-radius: 50%; background: var(--acc); color: #fff; transition: transform .25s; }
+.cw-new:hover b { transform: rotate(90deg); }
+.cw-note { flex: none; margin: 0; padding: 2px 8px; white-space: normal; font-size: 10.5px; color: var(--mut); }
+.cw-note.is-error { color: var(--danger); }
+.cw-list { position: relative; flex: 1; min-height: 0; margin: 0; padding: 5px 0 0; list-style: none; overflow: hidden auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 2px; }
+.cw-list::-webkit-scrollbar { display: none; }
+.cw-pill { position: absolute; top: 0; left: 0; right: 0; height: 42px; border-radius: 11px; background: var(--sel); transition: transform .3s cubic-bezier(.6, 0, .2, 1); }
+.cw-row { position: relative; display: flex; align-items: center; gap: 7px; height: 42px; flex: none; border-radius: 11px; padding: 0 3px 0 4px; user-select: none; }
+.cw-row:hover { background: color-mix(in srgb, var(--sel) 55%, transparent); }
+.cw .cw-go { position: absolute; inset: 0; border-radius: 11px; }
+.cw-av { pointer-events: none; position: relative; flex: none; width: 26px; height: 26px; border: 1px solid var(--rule); border-radius: 8px; background: var(--card); display: grid; place-items: center; font-size: 11px; }
+.cw-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+.cw-t small { display: block; font-size: 10.5px; color: var(--mut); overflow: hidden; text-overflow: ellipsis; }
+.cw-t input { position: relative; display: block; width: 100%; padding: 0; border: 0; background: none; user-select: text; }
+.cw .cw-more { position: relative; width: 20px; height: 24px; border-radius: 6px; opacity: 0; flex: none; }
+.cw-row:hover .cw-more, .cw-row:focus-within .cw-more, .cw-row.is-on .cw-more { opacity: 1; }
+@media (hover: none) { .cw .cw-more { opacity: 1; } }
+.is-wait .cw-av::after, .is-fresh .cw-av::after { content: ""; position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--acc); animation: cw-pop .3s; }
+.is-wait .cw-av::after { content: "!"; top: -5px; right: -5px; width: 13px; height: 13px; color: #fff; font: 700 9px/13px system-ui; text-align: center; animation: cw-nudge 1.4s infinite; }
+.cw .is-wait small { color: var(--acc); }
+.is-busy .cw-av { border-color: transparent; border-radius: 50%; }
+.is-busy .cw-av::before { content: ""; position: absolute; inset: -1px; border-radius: 50%; border: 1.5px solid var(--acc); border-top-color: transparent; animation: cw-spin .8s linear infinite; }
+.cw:not(.is-open) :is(.cw-t, .cw-more, .cw-new span, .cw-note) { display: none; }
+.cw-row.is-in { animation: cw-in .4s cubic-bezier(.22, 1, .36, 1); }
+.cw-row.is-out { animation: cw-in .25s reverse forwards; }
+
+/* Conversation */
+.cw-main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 10px 12px; gap: 9px; }
+.cw-main > header { color: var(--mut); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cw-slot { display: contents; }
+.cw-thread { position: relative; flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+.cw-thread > * { flex-shrink: 0; }
+.cw .cw-thread .bubble { display: block; box-sizing: content-box; width: auto; max-width: 88%; margin: 0; padding: 0; border: 0; border-radius: 0; font-size: 13px; line-height: 1.55; color: inherit; background: none; animation: cw-rise .3s; }
+.cw .cw-thread .bubble.agent { align-self: flex-start; }
+.cw .cw-thread .bubble.user, .cw-peek .is-me { align-self: flex-end; padding: 6px 11px; border-radius: 14px 14px 4px 14px; background: var(--sel); }
+.cw .cw-thread :is(.bubble-markdown, .bubble-text) { font: inherit; line-height: inherit; color: inherit; }
+/* Said to a screen reader; the demo shows no names or times. */
+.cw .cw-thread .bubble-time, .cw-sr { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Opening a chat: only what can be on screen moves. */
+.cw-thread.is-enter > :nth-last-child(-n + 40) { animation: cw-rise .4s cubic-bezier(.22, 1, .36, 1) backwards; }
+.cw-thread.is-enter > :nth-child(2) { animation-delay: .08s; }
+.cw-thread.is-enter > :nth-child(3) { animation-delay: .16s; }
+.cw-hello { margin: auto; text-align: center; font-size: 17px; }
+.cw-dots { align-self: flex-start; max-width: 88%; line-height: 1.55; animation: cw-rise .3s; }
+.cw-dots i { display: inline-block; width: 5px; height: 5px; margin-right: 3px; border-radius: 50%; background: var(--acc); animation: cw-hop .9s infinite; }
+.cw-dots i:nth-child(2) { animation-delay: .15s; }
+.cw-dots i:nth-child(3) { animation-delay: .3s; }
+.cw .follow-up-queue { max-width: none; margin: 0; }
+.cw .follow-up-queue .btn { height: 26px; padding: 0 10px; border: 1px solid var(--rule); border-radius: 999px; background: var(--card); }
+
+/* Windows drawn inline: the demo's quiet card, with Quixote's own strip on top so a page can never pass for the chat. */
+.cw .cw-thread .chat-window { border-color: var(--rule); border-radius: 12px; background: var(--bg); box-shadow: none; animation: cw-fade .3s; } /* fades in place: a click on a page that is still moving misses */
+.cw .cw-thread .chat-window.is-fullscreen { animation: none; box-shadow: 0 14px 34px #0004; }
+.cw .chat-window-head { flex-wrap: nowrap; gap: 8px; height: 32px; padding: 0 5px 0 11px; border-color: var(--rule); background: var(--bar); }
+.cw .chat-window-head:last-child { border-bottom: 0; }
+.cw .chat-window-head:not(:has(.chat-window-actions)) { padding-right: 11px; }
+.cw .chat-window-title { font-size: 12px; }
+.cw .chat-window-title-group { flex: 1; }
+.cw .chat-window-meta { flex: none; }
+.cw .chat-window-meta .pill { padding: 0; border: 0; background: none; font-size: 10.5px; font-weight: 400; color: var(--mut); }
+.cw .chat-window-meta .status-pill::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.cw .chat-window-meta .window-status-ready { display: none; }
+.cw .chat-window-meta .window-status-streaming { color: var(--acc); }
+.cw .chat-window-meta .window-status-error { color: var(--danger); }
+.cw .chat-window-actions { gap: 1px; margin: 0; }
+.cw .chat-window-action-btn { width: 24px; height: 24px; border-radius: 50%; color: var(--mut); }
+.cw .chat-window-action-btn:is(:hover, :focus-visible, [aria-pressed="true"]) { background: var(--sel); color: var(--ink); }
+.cw .chat-window-body { padding: 0; }
+.cw .chat-window-body > :not(.html-window-shell) { margin: 0; padding: 10px 11px; }
+.cw .chat-window-body .code-block { border-color: var(--rule); border-radius: 8px; }
+.cw .chat-window-body > .code-block { padding: 0; border: 0; border-radius: 0; }
+.cw .chat-window-body .code-block, .cw .chat-window-body .code-block-head { background: var(--card); border-color: var(--rule); }
+.cw .html-window-frame { border-radius: 0; background: var(--bg); }
+.cw .chat-window-elsewhere { padding: 8px 8px 8px 11px; font-size: 12px; color: var(--mut); }
+.cw .chat-window-error-bar { padding: 5px 5px 5px 11px; font-size: 12px; }
+.cw .chat-window-error-bar .window-error-msg { font-size: 12px; }
+.cw .chat-window :is(.btn, .code-copy-btn) { height: 24px; padding: 0 10px; border: 1px solid var(--rule); border-radius: 999px; background: var(--card); font-size: 12px; color: var(--ink); }
+.cw .chat-window .btn.primary:first-child { background: var(--acc); border-color: var(--acc); color: #fff; }
+/* A window's own chat is offered once it has the page to itself. A request waiting for you still shows. */
+.cw .cw-thread .chat-window:not(.is-fullscreen) .agent-button { display: none; }
+.cw .cw-thread .chat-window:not(.is-fullscreen) .html-window-agent-bar:not(:has(.window-approval)) { display: none; }
+.cw .chat-window-head:has(+ .chat-window-body .window-approval) { border-bottom-color: transparent; }
+.cw .html-window-agent-bar { align-items: center; padding: 0 5px 5px; border-bottom: 1px solid var(--rule); background: var(--bar); }
+.cw .chat-window .window-approval-toggle { border-color: #2d2a25; background: #f5c518; color: #2d2a25; }
+.cw .chat-window .agent-panel { border-color: var(--rule); background: var(--bg); }
+.cw .chat-window .agent-panel > header { padding: 4px 5px 4px 11px; border-color: var(--rule); background: var(--bar); font-size: 12px; }
+.cw .chat-window .agent-panel > header .btn { width: 24px; padding: 0; border-color: transparent; background: none; color: var(--mut); }
+.cw .chat-window .agent-panel .chat-thread { padding: 10px 11px; gap: 8px; }
+.cw .chat-window .agent-panel .composer { padding: 0 8px 8px; }
+.cw .chat-window .agent-panel .composer-card { gap: 6px; padding: 5px 5px 5px 12px; border-color: var(--rule); border-radius: 18px; background: var(--card); box-shadow: none; }
+.cw .chat-window .agent-panel .composer-input { min-height: 24px; padding: 2px 0; font-size: 13px; line-height: 20px; }
+.cw .chat-window .agent-panel .composer-send-btn { width: 24px; height: 24px; min-width: 0; padding: 0; border: 0; border-radius: 50%; background: var(--acc); color: #fff; }
+.cw .window-approval-bubble { padding: 9px 10px; border-color: var(--rule); border-radius: 15px; background: var(--card); box-shadow: 0 14px 34px #0004; animation: cw-rise .3s; }
+.cw .window-approval-bubble .perm-card { gap: 5px; padding: 0; border: 0; border-radius: 0; background: none; }
+.cw .window-approval-bubble .perm-head .pill { display: none; } /* the bubble already says it */
+.cw .window-approval-bubble .row { gap: 5px; }
+.cw .chat-window .agent-panel .perm-card { border-color: var(--rule); }
+
+/* Message box */
+.cw-say { flex: none; display: flex; gap: 6px; align-items: flex-end; margin: 0; border: 1px solid var(--rule); background: var(--card); border-radius: 18px; padding: 5px 5px 5px 12px; }
+.cw-say textarea, .cw-say input { flex: 1; min-width: 0; height: 24px; max-height: 160px; margin: 0; padding: 4px 0; border: 0; outline: 0; resize: none; background: none; }
+.cw-say textarea::placeholder { white-space: nowrap; }
+.cw .cw-say button { width: 24px; height: 24px; flex: none; border-radius: 50%; background: var(--acc); color: #fff; }
+.cw-say button:disabled { cursor: default; }
+.cw-say button.is-off { opacity: .45; }
+.cw-say button i { display: block; width: 8px; height: 8px; margin: auto; border-radius: 1.5px; background: currentColor; }
+.cw .cw-say button:focus-visible { outline-offset: 1px; }
+
+/* Permission request, in the conversation and in the preview */
+.cw-ask { display: flex; flex-direction: column; gap: 5px; overflow-wrap: anywhere; }
+.cw-ask code { font: 11px monospace; color: var(--mut); white-space: pre-wrap; max-height: 160px; overflow: auto; }
+.cw-ask p { margin: 0; font-weight: 600; }
+.cw-acts { display: flex; flex-wrap: wrap; gap: 5px; }
+.cw .cw-acts button { border: 1px solid var(--rule); border-radius: 999px; padding: 3px 10px; background: var(--card); animation: cw-rise .3s backwards; }
+.cw-acts button:nth-child(2) { animation-delay: .07s; }
+.cw-acts button:nth-child(3) { animation-delay: .14s; }
+.cw .cw-acts button.is-main { background: var(--acc); border-color: var(--acc); color: #fff; }
+.cw-thread .cw-ask { border: 1px solid var(--rule); border-radius: 12px; padding: 9px 11px; animation: cw-rise .3s; }
+
+/* Preview of another chat */
+.cw-peek { position: absolute; z-index: 5; width: 262px; transition: left .3s cubic-bezier(.22, 1, .36, 1), top .2s; animation: cw-swell .35s cubic-bezier(.3, 1.4, .5, 1); }
+.cw-card { display: flex; flex-direction: column; gap: 7px; padding: 9px 10px; background: var(--card); border: 1px solid var(--rule); border-radius: 15px; box-shadow: 0 14px 34px #0004; }
+.cw-tail { position: absolute; left: -5px; box-sizing: content-box; width: 10px; height: 10px; transform: rotate(45deg); background: var(--card); border-left: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+.cw-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
+.cw-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-head span { flex: none; }
+.cw .cw-head button { color: var(--acc); white-space: nowrap; }
+.cw .cw-head .cw-x { margin-left: 8px; padding: 0 4px; font-size: 16px; line-height: 1; color: var(--mut); }
+.cw-log { display: flex; flex-direction: column; gap: 4px; max-height: 92px; overflow: auto; font-size: 12px; }
+.cw-log > * { flex-shrink: 0; box-sizing: content-box; max-width: 88%; line-height: 1.55; overflow-wrap: anywhere; animation: cw-rise .3s; }
+.cw-log > :not(.is-me) { align-self: flex-start; padding: 4px 9px; border-radius: 4px 12px 12px 12px; background: var(--bg); }
+
+.cw-menu { position: absolute; z-index: 9; left: 72px; box-sizing: content-box; width: 112px; padding: 4px; background: var(--card); border: 1px solid var(--rule); border-radius: 10px; box-shadow: 0 8px 24px #0003; animation: cw-swell .16s; }
+.cw .cw-menu button { display: block; width: 100%; text-align: left; padding: 5px 8px; border-radius: 6px; }
+.cw .cw-menu button:hover { background: var(--sel); }
+.cw .cw-menu button:last-child { color: var(--acc); }
+
+@keyframes cw-in { from { height: 0; opacity: 0; transform: translateX(-26px); } }
+@keyframes cw-fade { from { opacity: 0; } }
+@keyframes cw-rise { from { opacity: 0; transform: translateY(9px); } }
+@keyframes cw-swell { from { opacity: 0; transform: translateX(-14px) scale(.65); } }
+@keyframes cw-pop { from { transform: scale(2.6); opacity: 0; } }
+@keyframes cw-nudge { 50% { transform: scale(1.3); } }
+@keyframes cw-spin { to { transform: rotate(360deg); } }
+@keyframes cw-hop { 40% { transform: translateY(-4px); } }

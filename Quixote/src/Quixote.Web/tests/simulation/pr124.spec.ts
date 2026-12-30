@@ -7,8 +7,8 @@ test("normal: send a message in a single chat", async ({ page }) => {
   const host = await mockHost(page, "Ready");
   await evidence(page, "before", host.world.posts);
   // blind user
-  await page.getByRole('textbox', { name: 'Prompt' }).fill('hello');
-  await page.getByRole('textbox', { name: 'Prompt' }).press('Enter');
+  await page.getByRole('textbox', { name: 'Message' }).fill('hello');
+  await page.getByRole('textbox', { name: 'Message' }).press('Enter');
   // checks
   await expect.poll(host.prompts).toEqual(["hello"]);
   await expect(page.getByTestId("workspace-sidebar")).toHaveCount(0);
@@ -24,7 +24,7 @@ test("variation: close both reports, then send a note", async ({ page }) => {
   // blind user
   await page.getByRole('button', { name: 'Close Report a' }).click();
   await page.getByRole('navigation', { name: 'Workspace windows' }).getByRole('button', { name: 'Close Report b' }).click();
-  await page.getByRole('textbox', { name: 'Prompt' }).fill('done');
+  await page.getByRole('textbox', { name: 'Message' }).fill('done');
   await page.getByRole('button', { name: 'Send' }).click();
   // checks
   await expect.poll(host.prompts).toEqual(["done"]);
@@ -39,7 +39,7 @@ test("recovery: get back from a report on a narrow window", async ({ page }) => 
   await evidence(page, `before, viewport ${page.viewportSize()!.width}px wide`, host.world.posts);
   // blind user
   await page.getByRole('navigation', { name: 'Workspace windows' }).getByRole('button', { name: 'Chat', exact: true }).click();
-  await page.getByRole('textbox', { name: 'Prompt' }).fill('thanks');
+  await page.getByRole('textbox', { name: 'Message' }).fill('thanks');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   // checks
   await expect.poll(host.prompts).toEqual(["thanks"]);

@@ -7,8 +7,8 @@ test("normal: send while offline starts the session once", async ({ page }) => {
   const host = await mockHost(page, "Offline");
   await evidence(page, "before, offline", host.world.posts);
   // blind user
-  await page.getByRole('textbox', { name: 'Prompt' }).fill('hello');
-  await page.getByRole('textbox', { name: 'Prompt' }).press('Enter');
+  await page.getByRole('textbox', { name: 'Message' }).fill('hello');
+  await page.getByRole('textbox', { name: 'Message' }).press('Enter');
   // checks
   await expect.poll(host.prompts).toEqual(["hello"]);
   expect(host.world.posts[0].body).toMatchObject({ providerId: "claude" });
@@ -18,8 +18,8 @@ test("normal: send while offline starts the session once", async ({ page }) => {
 test("variation: writing while starting keeps the text and sends nothing", async ({ page }) => {
   const host = await mockHost(page, "Starting");
   // blind user
-  await page.getByRole('textbox', { name: 'Prompt' }).fill('plan my day');
-  await page.getByRole('textbox', { name: 'Prompt' }).press('Enter');
+  await page.getByRole('textbox', { name: 'Message' }).fill('plan my day');
+  await page.getByRole('textbox', { name: 'Message' }).press('Enter');
   // checks
   await evidence(page, "while starting", host.world.posts);
   await host.setState("Ready");
@@ -33,8 +33,8 @@ test("recovery: the first send fails, the user sends again", async ({ page }) =>
   const host = await mockHost(page, "Ready");
   host.world.failNextPrompt = true;
   // blind user
-  await page.getByRole('textbox', { name: 'Prompt' }).fill('buy milk');
-  await page.getByRole('textbox', { name: 'Prompt' }).press('Enter');
+  await page.getByRole('textbox', { name: 'Message' }).fill('buy milk');
+  await page.getByRole('textbox', { name: 'Message' }).press('Enter');
   // checks
   await expect(page.getByTestId("chat-input")).toHaveValue("buy milk");
   await evidence(page, "after the failure", host.world.posts);

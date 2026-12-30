@@ -177,6 +177,15 @@ public sealed class AgentThreadService : IAsyncDisposable
   }
 
   /// <summary>What to write to disk so this chat survives a restart.</summary>
+  /// <summary>What this chat is asking the user to allow, if anything.</summary>
+  public PermissionRequest? PendingPermission
+  {
+    get
+    {
+      lock (_gate) return _pendingPermissions.Values.FirstOrDefault();
+    }
+  }
+
   public SavedChat Save(string? title, DateTimeOffset createdAt)
   {
     lock (_gate)
@@ -488,6 +497,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     {
       Broadcast("permission_resolved", new { requestId, optionId = (string?)null });
     }
+    Changed?.Invoke();
   }
 
   public Task RespondPermissionAsync(string requestId, string? optionId, CancellationToken ct = default) =>
@@ -530,6 +540,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     }
 
     Broadcast("permission_resolved", new { requestId, optionId = resolvedOptionId });
+    Changed?.Invoke();
     await _runtime.RespondPermissionAsync(requestId, resolvedOptionId, ct).ConfigureAwait(false);
 
     foreach (var (otherId, autoId) in extraApprovals)

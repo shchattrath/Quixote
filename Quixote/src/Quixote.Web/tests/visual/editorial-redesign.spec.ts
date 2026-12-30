@@ -61,7 +61,7 @@ test("sending from bottom scrolls new prompt into view; scrolled-up stays put", 
     el.scrollTop = el.scrollHeight;
   });
 
-  const input = page.getByLabel("Prompt");
+  const input = page.getByLabel("Message");
   await input.fill("Please continue");
   await page.getByRole("button", { name: "Send" }).click();
 
@@ -88,28 +88,21 @@ test("sending from bottom scrolls new prompt into view; scrolled-up stays put", 
   expect(scrollTopAfter).toBe(0);
 });
 
-test("reading column stays capped at 720px across 1100px breakpoint and markdown line-height is 1.62", async ({
-  page,
-}) => {
+test("the conversation and message box share both edges at any width", async ({ page }) => {
   await mountSession(page);
 
-  for (const width of [1101, 1100]) {
+  for (const width of [1101, 700]) {
     await page.setViewportSize({ width, height: 720 });
-    // The layout resizes its panes just after the window does.
-    await expect.poll(async () => (await page.locator(".chat-thread").boundingBox())!.width).toBe(width - 208); // beside the chat list, inside the Chat tab
-    const userBox = await page.locator(".bubble.user").first().boundingBox();
-    const composerBox = await page.locator(".composer-card").boundingBox();
-    expect(userBox).not.toBeNull();
-    expect(composerBox).not.toBeNull();
-    expect(userBox!.width).toBeLessThanOrEqual(720.5);
-    expect(composerBox!.width).toBeLessThanOrEqual(720.5);
-    expect(Math.abs(userBox!.x - composerBox!.x)).toBeLessThanOrEqual(1);
-    expect(Math.abs(userBox!.width - composerBox!.width)).toBeLessThanOrEqual(1);
+    const box = async (id: string) => (await page.getByTestId(id).boundingBox())!;
+    // The layout resizes its panes just after the window does; the shut chat list takes 47px.
+    await expect.poll(async () => (await box("message-list")).width).toBe(width - 47 - 24);
+    expect((await box("chat-composer")).x).toBe((await box("message-list")).x);
+    expect((await box("chat-composer")).width).toBe((await box("message-list")).width);
   }
 
   const lineHeight = await page.locator(".bubble-markdown").first().evaluate((el) => {
     const cs = getComputedStyle(el);
     return parseFloat(cs.lineHeight) / parseFloat(cs.fontSize);
   });
-  expect(lineHeight).toBeCloseTo(1.62, 2);
+  expect(lineHeight).toBeCloseTo(1.55, 2);
 });

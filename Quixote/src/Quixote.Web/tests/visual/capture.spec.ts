@@ -77,7 +77,7 @@ test("sends a prompt and allows cancel while prompt is in flight", async ({ page
   await expect(page.getByTestId("message:assistant:m3")).toContainText("Everything is clean.");
 
   const sendBoxIdle = await page.getByTestId("chat-send").boundingBox();
-  expect(sendBoxIdle).toMatchObject({ width: 34, height: 34 });
+  expect(sendBoxIdle).toMatchObject({ width: 24, height: 24 });
 
   await page.getByTestId("chat-input").fill("Run tests");
   await page.getByTestId("chat-send").click();
@@ -87,7 +87,7 @@ test("sends a prompt and allows cancel while prompt is in flight", async ({ page
   await expect(page.getByTestId("chat-send")).toHaveAttribute("data-mode", "stop");
   await expect(page.getByTestId("chat-send")).toHaveAttribute("aria-label", "Cancel turn");
   const sendBoxStop = await page.getByTestId("chat-send").boundingBox();
-  expect(sendBoxStop).toMatchObject({ width: 34, height: 34 });
+  expect(sendBoxStop).toMatchObject({ width: 24, height: 24 });
   await expect(page.getByTestId("chat-send")).toBeEnabled();
   await expect(page.getByTestId("session-stop")).toBeEnabled();
   await page.getByTestId("chat-send").click();

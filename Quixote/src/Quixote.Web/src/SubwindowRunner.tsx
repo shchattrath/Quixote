@@ -118,7 +118,6 @@ export function SubwindowRunner({ window: win, live, theme = "light", onClose, s
     >
       <div className="subwindow-toolbar">
         <div className="subwindow-toolbar-meta">
-          <span className="subwindow-kind-badge">{win.kind.toUpperCase()}</span>
           <span className="subwindow-title" title={win.title}>
             {win.title}
           </span>

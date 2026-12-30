@@ -159,6 +159,10 @@ export interface ThreadSummary {
   updatedAt: string;
   messageCount: number;
   status: "working" | "waiting" | "idle";
+  /** The latest messages, shortened by the host. */
+  tail?: { id: string; role: string; text: string }[];
+  /** What the chat asks to run. */
+  pending?: PermissionRequest | null;
 }
 
 export interface ThreadList {

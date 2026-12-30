@@ -20,7 +20,7 @@ test("a permission request reads as a file change or command, with nothing left 
       },
     }));
   await page.reload();
-  const detail = (id: string) => page.getByTestId(`permission-card:${id}`).locator("pre");
+  const detail = (id: string) => page.getByTestId(`permission-card:${id}`).locator("code");
 
   await expect(detail("edit")).toHaveText("File: /tmp/a.html\n\n-old\n+new", { useInnerText: true });
   await expect(detail("run")).toContainText('qx win list\necho done\n\nAlso sent:\n{\n  "cwd": "/elsewhere"', { useInnerText: true });

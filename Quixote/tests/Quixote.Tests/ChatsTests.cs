@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Quixote.Engine;
 using Quixote.Host;
 
@@ -82,6 +83,49 @@ public sealed class ChatsTests : IDisposable
   }
 
   [Fact]
+  public async Task Chats_ShowTheirLatestMessages_AndWhatTheyAskToRun_InEveryOpenChat()
+  {
+    await using var host = await StartAsync(allowAll: false);
+    using var http = Client(host);
+    var asking = (await Threads(http)).Single().Id;
+    var watching = (await (await Post(http, "/api/threads", new { })).Content.ReadFromJsonAsync<ChatSummary>())!.Id;
+
+    // The page follows only the chat it shows, so that chat's stream must carry news of the others.
+    using var stream = new StreamReader(await http.GetStreamAsync($"/api/events?thread={watching}"));
+    async Task<ChatSummary> Told(Func<ChatSummary, bool> match)
+    {
+      using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+      for (var name = ""; ;)
+      {
+        var line = await stream.ReadLineAsync(limit.Token) ?? throw new EndOfStreamException();
+        if (line.StartsWith("event: ")) name = line[7..];
+        if (name != "chats" || !line.StartsWith("data: ")) continue;
+        var chat = JsonSerializer.Deserialize<ThreadList>(line[6..], JsonSerializerOptions.Web)!.Threads.Single(t => t.Id == asking);
+        if (match(chat)) return chat;
+      }
+    }
+
+    var prompt = Post(http, $"/api/session/prompt?thread={asking}", new { text = "ask twice\n" + new string('x', 300) });
+    var chat = await Told(c => c.Pending is not null);
+    Assert.Equal(("one", "npm test"), (chat.Pending!.RequestId, chat.Pending.Detail));
+    Assert.Equal("user", chat.Tail.Single().Role);
+    Assert.Equal(201, chat.Tail.Single().Text.Length);
+
+    // Answering the first shows the second, and answering that shows none.
+    await Post(http, $"/api/session/permissions/one?thread={asking}", new { optionId = "allow" });
+    await Told(c => c.Pending?.RequestId == "two");
+    await Post(http, $"/api/session/permissions/two?thread={asking}", new { optionId = "allow" });
+    await Told(c => c.Pending is null);
+
+    foreach (var runtime in _runtimes) runtime.Release();
+    await prompt;
+    chat = await Told(c => c.Status == "idle" && c.Tail.Count == 2);
+    // The window check's own lines are not part of what the agent said.
+    Assert.Equal(("assistant", "Both ran."), (chat.Tail[1].Role, chat.Tail[1].Text));
+    Assert.Equal("Both ran.", chat.Preview);
+  }
+
+  [Fact]
   public async Task WindowsWithNoSavedConversation_AreKeptButJoinNoChat()
   {
     await using (var host = await StartAsync())
@@ -104,11 +148,12 @@ public sealed class ChatsTests : IDisposable
     Assert.True(snapshot!.Windows!.ContainsKey("map"));
   }
 
-  private Task<QuixoteHostSession> StartAsync() => QuixoteHostSession.StartAsync(new QuixoteHostOptions
+  private Task<QuixoteHostSession> StartAsync(bool allowAll = true) => QuixoteHostSession.StartAsync(new QuixoteHostOptions
   {
     RequireWebUi = false,
     InstallExternalIntegrations = false,
     PersistWindows = true,
+    AllowAll = allowAll,
     QuixoteDataDirectory = _data,
     RuntimeFactory = () =>
     {
@@ -176,6 +221,17 @@ public sealed class ChatsTests : IDisposable
     {
       Set(RuntimeConnectionState.Working);
       if (blocks.Any(b => b.Text?.Contains("hold") == true)) await _release.Task.WaitAsync(ct);
+      if (blocks.Any(b => b.Text?.Contains("ask twice") == true))
+      {
+        Set(RuntimeConnectionState.WaitingPermission);
+        foreach (var id in (string[])["one", "two"])
+        {
+          OnPermissionRequested?.Invoke(new PermissionRequest(id, null, "Run the tests", "npm test", [new PermissionOption("allow", "Allow once", "allow_once")]));
+        }
+
+        await _release.Task.WaitAsync(ct);
+        OnTextChunk?.Invoke("Both ran.\nSEEN: a chart");
+      }
       var result = new TurnResult("end_turn");
       Set(RuntimeConnectionState.Ready);
       OnTurnCompleted?.Invoke(result);

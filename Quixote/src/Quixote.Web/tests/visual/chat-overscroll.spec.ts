@@ -12,7 +12,7 @@ test("a long chat with activity rows cannot be scrolled past the input", async (
   await expect(page.locator(".activity-stack")).toHaveCount(20);
   const spill = await page.evaluate(() =>
     [...document.querySelectorAll<HTMLElement>(".dock-host *")]
-      .filter((el) => !el.matches(".chat-thread, .sr-only") && !el.closest(".chat-thread"))
+      .filter((el) => !el.matches(".cw-thread, .sr-only") && !el.closest(".cw-thread"))
       .filter((el) => ["auto", "scroll"].includes(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1)
       .map((el) => `${el.className} ${el.scrollHeight}/${el.clientHeight}`),
   );

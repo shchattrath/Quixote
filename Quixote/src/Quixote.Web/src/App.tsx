@@ -1,14 +1,12 @@
-import { ChatList } from "./ChatList";
+import { ChatPane } from "./windows/chat/ChatPane";
+import { ChatShell } from "./windows/chat/ChatShell";
 import { keptChat, leaveChat } from "./keptChat";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Square } from "lucide-react";
-import { ActivityStack, ThinkingIndicator } from "./ActivityStack";
 import { forgetWindowQueues } from "./WindowAgentPanel";
 import { createPortal } from "react-dom";
 import { api as pageApi, chatApi, pinThread, threadId } from "./api";
-import { FollowUpQueue } from "./FollowUpQueue";
 import { isTurnActive, useFollowUpQueue } from "./useFollowUpQueue";
-import { ComposerSendButton, MessageItem, PermissionCard } from "./ChatParts";
 import { SettingsMenu } from "./SettingsMenu";
 import { SubwindowRunner } from "./SubwindowRunner";
 import { DockWorkspace } from "./DockWorkspace";
@@ -32,7 +30,6 @@ import {
   applyWindowPatched,
   closeWindowRecord,
   mergeWindows,
-  groupTranscriptItems,
 } from "./sessionState";
 import type {
   ChatWindow,
@@ -118,6 +115,7 @@ function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onWindowTab
       windowIds: session.messages.flatMap((m) => (m.windowId ? [m.windowId] : [])),
     };
   }, [session.sessionId, session.messages]);
+  const [loaded, setLoaded] = useState(false);
   const [providerId, setProviderId] = useState("");
   const [cwd, setCwd] = useState("");
   const [defaultCwd, setDefaultCwd] = useState("");
@@ -137,9 +135,6 @@ function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onWindowTab
   const [modelBusy, setModelBusy] = useState(false);
   const [modelError, setModelError] = useState<string | null>(null);
   const [sseDisconnected, setSseDisconnected] = useState(false);
-  const listRef = useRef<HTMLDivElement>(null);
-  const stickToBottomRef = useRef(true);
-  const scrollTopRef = useRef(0);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const hadDisconnectRef = useRef(false);
   const sessionEpochRef = useRef(0);
@@ -176,6 +171,7 @@ function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onWindowTab
       snapshot = await api.session();
     }
     if (sessionEpochRef.current === epoch) setSession(snapshot);
+    setLoaded(true);
     return snapshot;
   }, []);
 
@@ -189,6 +185,7 @@ function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onWindowTab
       setError("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
+      setLoaded(true);
     }
   }, [refreshSession]);
 
@@ -292,52 +289,6 @@ function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onWindowTab
       },
     });
   }, [refreshSession]);
-
-  const lastMessage = session.messages[session.messages.length - 1];
-  const lastMessageLength = lastMessage?.text.length ?? 0;
-  const lastWindowVersion =
-    lastMessage?.role === "window" && lastMessage.windowId
-      ? (shownWindows[lastMessage.windowId]?.version ?? 0)
-      : 0;
-
-  const handleThreadScroll = () => {
-    const el = listRef.current;
-    if (!el || !el.clientHeight) return; // hidden behind a tab: its numbers mean nothing
-    scrollTopRef.current = el.scrollTop;
-    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-  };
-
-  useEffect(() => {
-    const el = listRef.current;
-    if (!el) return;
-    if (stickToBottomRef.current) el.scrollTop = el.scrollHeight;
-  }, [
-    session.messages.length,
-    lastMessageLength,
-    lastWindowVersion,
-    session.pendingPermissions.length,
-    session.state,
-  ]);
-
-  useEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    el.style.height = "40px";
-    if (el.scrollHeight) el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
-  }, [draft]);
-
-  // Coming back from a tab: newest messages if you were at the bottom, else where you were reading.
-  useEffect(() => {
-    const el = listRef.current;
-    if (!el) return;
-    let hidden = false;
-    const observer = new ResizeObserver(() => {
-      if (hidden && el.clientHeight) el.scrollTop = stickToBottomRef.current ? el.scrollHeight : scrollTopRef.current;
-      hidden = !el.clientHeight;
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
 
   const runAction = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -490,146 +441,9 @@ function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onWindowTab
 
   const bannerText =
     error ||
-    (session.state === "WaitingPermission" && session.pendingPermissions.length > 0
-      ? "Permission needed"
-      : session.reason) ||
+    // The request itself is in the conversation, and the status above already says so.
+    (session.state === "WaitingPermission" && session.pendingPermissions.length > 0 ? "" : session.reason) ||
     (sseDisconnected ? "Live event stream disconnected. Reconnecting…" : "");
-
-  const transcriptItems = useMemo(() => groupTranscriptItems(session.messages), [session.messages]);
-  const lastTranscriptItem = transcriptItems[transcriptItems.length - 1];
-  const showStandaloneThinking =
-    session.state === "Working" && lastTranscriptItem?.kind !== "activity";
-
-  const chatPane = (
-    <>
-            <main
-              className="chat-thread"
-              data-testid="message-list"
-              ref={listRef}
-              onScroll={handleThreadScroll}
-            >
-        {session.messages.length === 0 && !showStandaloneThinking && (
-          <div className="empty">
-            {session.state === "Ready"
-              ? "Session ready. Send a prompt below."
-              : "Send a prompt below to begin."}
-          </div>
-        )}
-
-        {transcriptItems.map((item, idx) => {
-          if (item.kind === "activity") {
-            const isTrailing = idx === transcriptItems.length - 1;
-            const isTrailingWorking = session.state === "Working" && isTrailing;
-            const isTrailingActive =
-              isTrailing &&
-              (session.state === "Working" ||
-                session.state === "WaitingPermission" ||
-                session.state === "Stalled");
-            return (
-              <ActivityStack
-                key={`activity:${item.id}`}
-                id={item.id}
-                items={item.items}
-                isWorking={isTrailingWorking}
-                isActiveTurn={isTrailingActive}
-                highlightLatestThought={
-                  isTrailing &&
-                  session.state === "WaitingPermission" &&
-                  session.pendingPermissions.length > 0
-                }
-              />
-            );
-          }
-          return (
-            <MessageItem
-              key={item.message.id}
-              message={item.message}
-              windows={shownWindows}
-              theme={theme}
-              isSystemNote={item.isSystemNote}
-              onOpenAsTab={onOpenAsTab}
-              tabIds={tabIds}
-              onShowTab={onShowTab}
-            />
-          );
-        })}
-
-        {showStandaloneThinking && <ThinkingIndicator />}
-
-        {session.pendingPermissions.map((permission) => (
-          <PermissionCard
-            key={permission.requestId}
-            permission={permission}
-            disabled={busy}
-            onPick={(optionId) => handlePermission(permission.requestId, optionId)}
-          />
-        ))}
-      </main>
-
-      <footer className="composer" data-testid="chat-composer">
-        <FollowUpQueue
-          items={queue.items}
-          paused={queue.paused}
-          sessionId={session.sessionId}
-          state={session.state}
-          canEdit={canCompose && !draft.trim()}
-          onSend={(id) => {
-            queue.sendNow(id);
-            inputRef.current?.focus();
-          }}
-          onRemove={(id) => {
-            queue.remove(id);
-            inputRef.current?.focus();
-          }}
-          onEdit={(item) => {
-            queue.remove(item.id);
-            setDraft(item.text);
-            inputRef.current?.focus();
-          }}
-          onResume={() => {
-            queue.resume();
-            inputRef.current?.focus();
-          }}
-        />
-        <div className="composer-card">
-          <textarea
-            ref={inputRef}
-            className="composer-input chat-composer-input"
-            data-testid="chat-input"
-            aria-label="Prompt"
-            rows={1}
-            value={draft}
-            placeholder={canSend ? "Ask anything…" : "Draft now, send once connected"}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                handleSend();
-              }
-            }}
-          />
-          <div className="composer-bar">
-            <span className="composer-hint">
-              {willQueue ? "Enter to queue" : "Enter to send"} · Shift+Enter for newline
-            </span>
-            <div className="composer-actions">
-              <ComposerSendButton
-                mode={canCancel && !draft.trim() ? "stop" : "send"}
-                sendLabel={!willQueue ? "Send" : queue.paused ? "Add to queue" : "Queue follow-up"}
-                disabled={
-                  canCancel && !draft.trim()
-                    ? busy
-                    : !draft.trim() || (willQueue ? !canCompose : busy || !canSend)
-                }
-                onSend={handleSend}
-                onStop={handleCancel}
-              />
-            </div>
-          </div>
-        </div>
-      </footer>
-    </>
-  );
 
   return (
     <>
@@ -691,6 +505,15 @@ function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onWindowTab
               <Square size={14} /> Stop
             </button>
           )}
+          <SettingsMenu
+            theme={theme}
+            onToggleTheme={onToggleTheme}
+            models={session.availableModels}
+            currentModelId={session.currentModelId}
+            modelDisabled={modelBusy || session.state !== "Ready"}
+            modelError={modelError}
+            onSelectModel={handleSelectModel}
+          />
         </div>
       </header>
 
@@ -722,17 +545,30 @@ function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onWindowTab
         </div>
       )}
 
-      {createPortal(chatPane, slot)}
-
-      <SettingsMenu
-        theme={theme}
-        onToggleTheme={onToggleTheme}
-        models={session.availableModels}
-        currentModelId={session.currentModelId}
-        modelDisabled={modelBusy || session.state !== "Ready"}
-        modelError={modelError}
-        onSelectModel={handleSelectModel}
-      />
+      {createPortal(
+        <ChatPane
+          session={session}
+          loaded={loaded}
+          queue={queue}
+          draft={draft}
+          setDraft={setDraft}
+          inputRef={inputRef}
+          busy={busy}
+          canCompose={canCompose}
+          canSend={canSend}
+          canCancel={canCancel}
+          willQueue={willQueue}
+          onSend={handleSend}
+          onStop={handleCancel}
+          onPermission={handlePermission}
+          windows={shownWindows}
+          theme={theme}
+          tabIds={tabIds}
+          onOpenAsTab={onOpenAsTab}
+          onShowTab={onShowTab}
+        />,
+        slot,
+      )}
     </>
   );
 }
@@ -907,8 +743,7 @@ export default function App() {
           onCloseWindow={handleCloseWorkspaceWindow}
           chat={
             <PrivilegedChatWindow threadId={chat}>
-              <ChatList onOpen={openChat} />
-              <div className="chat-main" ref={setSlot} />
+              <ChatShell chat={chat} onOpen={openChat} slotRef={setSlot} />
             </PrivilegedChatWindow>
           }
           renderWindow={(win) => <SubwindowRunner window={win} live={windows[win.id]} theme={theme} onClose={handleCloseWorkspaceWindow} showRequest={showRequest.id === win.id ? showRequest.n : 0} />}
