@@ -116,6 +116,11 @@ export function useWindowBridgeRelay({ iframeRef, windowId, frameToken }: Bridge
             return;
           }
           if (msg.op === "send") {
+            // Agents run everything without asking, so a window may only message one right after a click or key press.
+            if (navigator.userActivation && !navigator.userActivation.isActive) {
+              reply(rid, false, undefined, { code: "NEEDS_CLICK", message: "A window can only send right after the user clicks or presses a key in it." });
+              return;
+            }
             await forwardRpc(rid, `/api/windows/${encId}/send`, {
               method: "POST",
               body: JSON.stringify({

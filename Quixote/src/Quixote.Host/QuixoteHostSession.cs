@@ -275,6 +275,14 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         return;
       }
 
+      // Agents run everything without asking, so another website must not be able to drive them.
+      // Browsers say where a request came from; qx and other local programs send no such header.
+      if (req.HttpMethod != "GET" && req.Headers["Sec-Fetch-Site"] is { } site && site is not ("same-origin" or "none"))
+      {
+        await WriteJsonAsync(res, 403, new { error = "Requests from other sites are not allowed." }).ConfigureAwait(false);
+        return;
+      }
+
       // Under the desktop app only the user drives the session, or an agent could approve itself.
       if (_desktopAttached && req.HttpMethod == "POST" &&
           path.StartsWith("/api/session/", StringComparison.Ordinal) && !HasValidUiApprovalToken(req))
@@ -1512,7 +1520,6 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     string Cwd,
     string? Model = null,
     string? ReasoningEffort = null,
-    bool AllowAllActions = false,
     IReadOnlyList<McpServerConfig>? McpServers = null,
     bool Reset = false);
 
@@ -1522,8 +1529,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     string? ProviderId = null,
     string? Cwd = null,
     string? Model = null,
-    string? ReasoningEffort = null,
-    bool AllowAllActions = false);
+    string? ReasoningEffort = null);
 
   private sealed record ConfigOptionRequest(string Key, string Value);
   private sealed record SetModelRequest(string ModelId);

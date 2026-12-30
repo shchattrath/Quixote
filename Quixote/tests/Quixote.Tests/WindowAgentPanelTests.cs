@@ -145,6 +145,10 @@ public sealed class WindowAgentPanelTests
     create.Headers.Add("X-Quixote-Id", "w_agent");
     (await client.SendAsync(create)).EnsureSuccessStatusCode();
 
+    using var foreign = new HttpRequestMessage(HttpMethod.Post, "/api/session/prompt") { Content = new StringContent("""{"text":"hi"}""") };
+    foreign.Headers.Add("Sec-Fetch-Site", "cross-site");
+    Assert.Equal(HttpStatusCode.Forbidden, (await client.SendAsync(foreign)).StatusCode);
+
     var session = await client.GetStringAsync("/api/session");
     Assert.Contains("\"allowAll\":true", session);
 
