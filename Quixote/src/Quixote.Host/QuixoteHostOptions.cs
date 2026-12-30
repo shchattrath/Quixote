@@ -15,6 +15,8 @@ public sealed record QuixoteHostOptions
   public bool InstallExternalIntegrations { get; init; } = true;
   /// <summary>Show agents screenshots of the windows they changed. Costs a model turn, so the app opts in.</summary>
   public bool VerifyWindows { get; init; }
+  /// <summary>Agents run every action without asking. Off only for tests of the permission cards.</summary>
+  public bool AllowAll { get; init; } = true;
 
   // Tests use a fixed screenshot code, because their stand-in model cannot read pixels.
   internal Func<string>? WindowCheckCode { get; init; }

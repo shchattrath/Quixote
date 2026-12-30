@@ -40,6 +40,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
   private readonly AgentThreadService _thread;
   private readonly WindowAgentPool _windowAgents;
   private WindowCheck? _windowCheck;
+  private bool _allowAll;
   private readonly string? _wwwRoot;
   private readonly string? _scriptsDirectory;
   private readonly byte[] _sessionTokenBytes;
@@ -141,14 +142,16 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     var thread = new AgentThreadService(
       runtimeFactory(),
       options.SessionFraming,
-      options.PersistWindows ? new WindowStateFile(options.QuixoteDataDirectory) : null);
+      options.PersistWindows ? new WindowStateFile(options.QuixoteDataDirectory) : null,
+      options.AllowAll);
     WindowCheck? check = null;
     var windowAgents = new WindowAgentPool(
       runtimeFactory,
       onChanged: windowId => thread.Notify("window_agent", new { windowId }),
       runTurn: (windowId, agent, text, turnCt) => check is null
         ? agent.SendPromptAsync([new PromptBlock("text", text)], turnCt)
-        : check.RunWindowAsync(windowId, agent, text, turnCt));
+        : check.RunWindowAsync(windowId, agent, text, turnCt),
+      allowAll: options.AllowAll);
     if (options.VerifyWindows)
     {
       check = new WindowCheck(
@@ -163,7 +166,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     var uiApprovalToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
     var scriptsDir = ResolveScriptsDirectory();
 
-    return Task.FromResult(new QuixoteHostSession(listener, baseUrl.TrimEnd('/'), thread, windowAgents, wwwRoot, scriptsDir, token, uiApprovalToken) { _windowCheck = check });
+    return Task.FromResult(new QuixoteHostSession(listener, baseUrl.TrimEnd('/'), thread, windowAgents, wwwRoot, scriptsDir, token, uiApprovalToken) { _windowCheck = check, _allowAll = options.AllowAll });
   }
 
   public async Task<QuixoteTeardownResult> StopAsync()
@@ -305,7 +308,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
               body.ProviderId,
               body.Model,
               body.ReasoningEffort,
-              body.AllowAllActions,
+              _allowAll,
               Environment: env,
               PrependPathDirectory: _scriptsDirectory),
             reset: body.Reset,
@@ -363,7 +366,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
               providerId,
               body.Model,
               body.ReasoningEffort,
-              body.AllowAllActions,
+              _allowAll,
               Environment: env,
               PrependPathDirectory: _scriptsDirectory),
             ct: _stop.Token).ConfigureAwait(false);
@@ -872,7 +875,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       providerId,
       mainSnap.CurrentModelId,
       ReasoningEffort: null,
-      AllowAllActions: false,
+      AllowAllActions: _allowAll,
       Environment: env,
       PrependPathDirectory: _scriptsDirectory);
     var windowFraming =
