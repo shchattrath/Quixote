@@ -20,6 +20,8 @@ export function Peek({ chat, boxRef, focus, onOpen, onDismiss, onAnswered }: Pee
   const [kept] = useState(() => keptChat(chat.id)); // the same unsent text as in the chat's own box
   const [reply, showReply] = useState(kept.draft);
   const [answering, setAnswering] = useState(false);
+  const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
   const [note, setNote] = useState("");
   const log = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -52,20 +54,30 @@ export function Peek({ chat, boxRef, focus, onOpen, onDismiss, onAnswered }: Pee
   };
   const send = () => {
     const text = reply.trim();
-    if (!text) return;
+    if (!text || sendingRef.current) return;
     // A message now would cancel what the chat is doing.
     if (pending) return setNote("Answer the request first. Your reply is kept.");
     if (status !== "idle") return setNote("Still working. Your reply is kept.");
+    sendingRef.current = true;
+    setSending(true);
     setNote("");
     setReply("");
     const failed = (message: string) => {
       setNote(message);
       setReply(kept.draft ? `${text}\n${kept.draft}` : text);
     };
+    const options =
+      kept.providerId || kept.cwd
+        ? { ...(kept.providerId ? { providerId: kept.providerId } : {}), ...(kept.cwd ? { cwd: kept.cwd } : {}) }
+        : undefined;
     chatApi(chat.id)
-      .prompt(text)
+      .prompt(text, options)
       .then((result) => result.error && failed(result.error))
-      .catch((error) => failed(error instanceof Error ? error.message : String(error)));
+      .catch((error) => failed(error instanceof Error ? error.message : String(error)))
+      .finally(() => {
+        sendingRef.current = false;
+        setSending(false);
+      });
   };
 
   return (
@@ -106,7 +118,7 @@ export function Peek({ chat, boxRef, focus, onOpen, onDismiss, onAnswered }: Pee
               send();
             }}
           />
-          <button aria-label="Send reply">↑</button>
+          <button aria-label="Send reply" disabled={sending}>↑</button>
         </form>
       </div>
       <i className="cw-tail" />

@@ -85,7 +85,6 @@ function stateTone(state: ConnectionState): "ok" | "warn" | "danger" | "idle" {
 }
 
 // The header of a chat still being read shows what was last known, so switching chats does not flash "Offline".
-let lastState: ConnectionState = "Offline";
 
 interface ChatSessionProps {
   chat: string;
@@ -446,8 +445,8 @@ function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onWindowTab
     session.state === "Stalled";
 
   const known = loaded || session.state !== EMPTY_SESSION.state; // events can arrive before the first read
-  if (known) lastState = kept.state = session.state;
-  const shownState = known ? session.state : (kept.state ?? lastState);
+  if (known) kept.state = session.state;
+  const shownState = known ? session.state : (kept.state ?? "Offline");
 
   const setup = {
     providers,

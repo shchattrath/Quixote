@@ -15,7 +15,11 @@ const arrive = (row: HTMLLIElement) => {
   const thread = row.closest(".cw-thread");
   if (thread && thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80) {
     const end = performance.now() + 450;
-    const follow = () => { thread.scrollTop = thread.scrollHeight; if (performance.now() < end) requestAnimationFrame(follow); };
+    const follow = () => {
+      if (!row.isConnected || thread.scrollHeight - thread.scrollTop - thread.clientHeight >= 80) return;
+      thread.scrollTop = thread.scrollHeight;
+      if (performance.now() < end) requestAnimationFrame(follow);
+    };
     follow();
   }
 };
@@ -95,7 +99,18 @@ export function Steps({ id, items, live, endedAt, waiting }: {
               >
                 <i aria-hidden />
                 <code>{tool ? (KINDS[item.toolKind ?? ""] ?? "tool") : item.role === "thought" ? "think" : "info"}</code>
-                <span title={item.text.trim()}>{tool ? formatActivityLabel(item).summary : item.text.trim().replace(/^Info:\s*/i, "")}</span>
+                {(() => {
+                  const full = item.text.trim();
+                  const summary = tool ? formatActivityLabel(item).summary : full.replace(/^Info:\s*/i, "");
+                  return full.includes("\n") || full !== summary ? (
+                    <details className="cw-step-detail">
+                      <summary title={full}>{summary}</summary>
+                      <pre>{full}</pre>
+                    </details>
+                  ) : (
+                    <span title={full}>{summary}</span>
+                  );
+                })()}
                 <time>{note || seconds(Date.parse(item.timestamp), next ? Date.parse(next.timestamp) : end)}</time>
               </li>
             );

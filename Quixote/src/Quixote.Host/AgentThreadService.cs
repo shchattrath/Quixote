@@ -509,12 +509,13 @@ public sealed class AgentThreadService : IAsyncDisposable
     bool allowAllForSession,
     CancellationToken ct = default)
   {
-    List<(string Id, string OptionId)> extraApprovals = [];
+    List<(string Id, string OptionId, PermissionRequest Request)> extraApprovals = [];
     string? resolvedOptionId = optionId;
+    PermissionRequest? current;
 
     lock (_gate)
     {
-      if (!_pendingPermissions.Remove(requestId, out var current))
+      if (!_pendingPermissions.Remove(requestId, out current))
       {
         return;
       }
@@ -533,20 +534,37 @@ public sealed class AgentThreadService : IAsyncDisposable
           if (autoId is not null)
           {
             _pendingPermissions.Remove(otherId);
-            extraApprovals.Add((otherId, autoId));
+            extraApprovals.Add((otherId, autoId, otherReq));
           }
         }
       }
     }
 
+    try
+    {
+      await _runtime.RespondPermissionAsync(requestId, resolvedOptionId, ct).ConfigureAwait(false);
+    }
+    catch
+    {
+      lock (_gate)
+      {
+        _pendingPermissions.TryAdd(requestId, current);
+        foreach (var (otherId, _, otherReq) in extraApprovals)
+        {
+          _pendingPermissions.TryAdd(otherId, otherReq);
+        }
+      }
+      Changed?.Invoke();
+      throw;
+    }
+
     Broadcast("permission_resolved", new { requestId, optionId = resolvedOptionId });
     Changed?.Invoke();
-    await _runtime.RespondPermissionAsync(requestId, resolvedOptionId, ct).ConfigureAwait(false);
 
-    foreach (var (otherId, autoId) in extraApprovals)
+    foreach (var (otherId, autoId, _) in extraApprovals)
     {
-      Broadcast("permission_resolved", new { requestId = otherId, optionId = autoId });
       await _runtime.RespondPermissionAsync(otherId, autoId, ct).ConfigureAwait(false);
+      Broadcast("permission_resolved", new { requestId = otherId, optionId = autoId });
     }
   }
 

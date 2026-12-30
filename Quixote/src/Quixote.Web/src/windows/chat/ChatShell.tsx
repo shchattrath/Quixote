@@ -51,6 +51,8 @@ export function ChatShell({ chat, onOpen, slotRef, onSettings }: {
   const keyOf = (t: ThreadSummary) => `${t.id}:${t.pending!.requestId}`; // request ids repeat across chats
   const wantsInput = useRef(false);
   const timer = useRef(0);
+  const creating = useRef(false);
+  const navSeq = useRef(0);
   const current = useRef(chat);
   current.current = chat;
 
@@ -76,8 +78,9 @@ export function ChatShell({ chat, onOpen, slotRef, onSettings }: {
     try {
       const next = await api.threads();
       if (before === version.current) take(next); // else a newer list has already arrived
-    } catch {
-      // The connection banner already says the host is away.
+      setProblem("");
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : "Could not load chats");
     }
   }, [take]);
   useEffect(() => {
@@ -99,6 +102,7 @@ export function ChatShell({ chat, onOpen, slotRef, onSettings }: {
     root.current?.querySelector<HTMLElement>(`[data-testid="chat-row-${CSS.escape(id)}"] .cw-go`);
 
   const open = useCallback((id: string) => {
+    navSeq.current += 1;
     setPeek(null);
     setMenu(null);
     if (id !== current.current) onOpen(id);
@@ -238,15 +242,22 @@ export function ChatShell({ chat, onOpen, slotRef, onSettings }: {
     void read();
   };
   const create = () => {
+    if (creating.current) return;
+    creating.current = true;
+    const seq = navSeq.current;
     setProblem("");
     api.newThread().then((made) => {
       setCreated(made.id);
       window.setTimeout(() => setCreated((id) => (id === made.id ? "" : id)), 1000);
       setList((now) => now && { ...now, threads: [made, ...now.threads.filter((t) => t.id !== made.id)] });
       scroller.current!.scrollTop = 0;
-      wantsInput.current = true;
-      open(made.id);
-    }).catch(fail);
+      if (navSeq.current === seq) {
+        wantsInput.current = true;
+        open(made.id);
+      }
+    }).catch(fail).finally(() => {
+      creating.current = false;
+    });
   };
   const rename = (id: string, title: string) => {
     setRenaming("");
@@ -262,6 +273,8 @@ export function ChatShell({ chat, onOpen, slotRef, onSettings }: {
   };
   const remove = (id: string) => {
     setMenu(null);
+    const title = threads.find((t) => t.id === id)?.title ?? "this chat";
+    if (!window.confirm(`Delete "${title}"? This stops its agent and removes its history.`)) return;
     setProblem("");
     setLeaving((now) => [...now, id]);
     window.setTimeout(() => {
@@ -437,6 +450,7 @@ export function ChatShell({ chat, onOpen, slotRef, onSettings }: {
           onBlur={(e) => e.relatedTarget && !e.currentTarget.contains(e.relatedTarget) && setMenu(null)}
         >
           <button type="button" autoFocus onClick={() => { open(menu.id); onSettings(menu.id); }}>Chat Settings…</button>
+          <button type="button" onClick={() => { const id = menu.id; setMenu(null); setPeek({ id, from: "keys" }); }}>Preview</button>
           <button type="button" onClick={() => startRename(menu.id)}>Rename</button>
           <button type="button" onClick={() => remove(menu.id)}>Delete</button>
         </div>

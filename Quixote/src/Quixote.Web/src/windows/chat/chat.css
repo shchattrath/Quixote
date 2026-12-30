@@ -1,6 +1,6 @@
 /* The chat window. Sizes, colours and motion match the approved demo; tests/visual/chat-window compares the two pixel by pixel. */
 .cw {
-  --acc: #aa745f; --bg: var(--canvas); --card: var(--surface-strong); --rule: #ddd6c8; --mut: #6f685d;
+  --acc: #87523d; --bg: var(--canvas); --card: var(--surface-strong); --rule: #ddd6c8; --mut: #6f685d;
   --bar: color-mix(in srgb, var(--acc) 8%, var(--bg)); --sel: color-mix(in srgb, var(--acc) 17%, var(--bg));
   position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden;
   background: var(--bg); color: var(--ink); font: 400 13px var(--sans); -webkit-font-smoothing: auto;
@@ -49,7 +49,7 @@
 .cw-thread { position: relative; flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 8px; scrollbar-width: none; } /* no scroll bar over the text, the user asked; scrolling still works */
 .cw-thread::-webkit-scrollbar { display: none; }
 .cw-thread > * { flex-shrink: 0; }
-.cw .cw-thread .bubble { display: block; box-sizing: content-box; width: auto; max-width: 88%; margin: 0; padding: 0; border: 0; border-radius: 0; font-size: 15.5px; line-height: 1.55; color: inherit; background: none; animation: cw-rise .3s; }
+.cw .cw-thread .bubble { display: block; box-sizing: border-box; width: auto; max-width: 88%; margin: 0; padding: 0; border: 0; border-radius: 0; font-size: 15.5px; line-height: 1.55; color: inherit; background: none; animation: cw-rise .3s; }
 .cw .cw-thread .bubble.agent { align-self: flex-start; }
 .cw .cw-thread .bubble.user, .cw-peek .is-me { align-self: flex-end; padding: 6px 11px; border-radius: 14px 14px 4px 14px; background: var(--sel); }
 .cw .cw-thread :is(.bubble-markdown, .bubble-text) { font: inherit; line-height: inherit; color: inherit; }
@@ -155,6 +155,7 @@
 
 /* Message box */
 .cw-say { flex: none; display: flex; gap: 6px; align-items: flex-end; margin: 0; border: 1px solid var(--rule); background: var(--card); border-radius: 18px; padding: 5px 5px 5px 12px; }
+.cw-say:focus-within { outline: 2px solid var(--acc); outline-offset: 2px; }
 .cw-say textarea, .cw-say input { flex: 1; min-width: 0; height: 24px; max-height: 160px; margin: 0; padding: 4px 0; border: 0; outline: 0; resize: none; background: none; }
 .cw-say textarea::placeholder { white-space: nowrap; }
 /* Bitter sits 1px high in the preview's reply box. */
@@ -186,7 +187,7 @@
 .cw .cw-head button { color: var(--acc); white-space: nowrap; }
 .cw .cw-head .cw-x { margin-left: 8px; padding: 0 4px; font-size: 16px; line-height: 1; color: var(--mut); }
 .cw-log { display: flex; flex-direction: column; gap: 4px; max-height: 92px; overflow: auto; font-size: 12px; }
-.cw-log > * { flex-shrink: 0; box-sizing: content-box; max-width: 88%; line-height: 1.55; overflow-wrap: anywhere; animation: cw-rise .3s; }
+.cw-log > * { flex-shrink: 0; box-sizing: border-box; max-width: 88%; line-height: 1.55; overflow-wrap: anywhere; animation: cw-rise .3s; }
 .cw-log > :not(.is-me) { align-self: flex-start; padding: 4px 9px; border-radius: 4px 12px 12px 12px; background: var(--bg); }
 
 .cw-menu { position: absolute; z-index: 9; left: 72px; box-sizing: content-box; width: 112px; padding: 4px; background: var(--card); border: 1px solid var(--rule); border-radius: 10px; box-shadow: 0 8px 24px #0003; animation: cw-swell .16s; }

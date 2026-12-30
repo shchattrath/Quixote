@@ -122,7 +122,7 @@ export function ChatPane({
               items={item.items}
               live={turnActive && index === lastSteps && index > lastUser}
               endedAt={next?.kind === "message" ? next.message.timestamp : undefined}
-              waiting={state === "WaitingPermission" && pendingPermissions.length > 0}
+              waiting={state === "WaitingPermission" && pendingPermissions.length > 0 && index === lastSteps && index > lastUser}
             />
           );
         })}
@@ -189,6 +189,17 @@ export function ChatPane({
             onSend();
           }}
         />
+        {turnActive && !stop && (
+          <button
+            type="button"
+            data-testid="chat-cancel"
+            aria-label="Cancel turn"
+            title="Cancel current turn"
+            onClick={onStop}
+          >
+            <i />
+          </button>
+        )}
         <button
           type={stop ? "button" : "submit"}
           data-testid="chat-send"
