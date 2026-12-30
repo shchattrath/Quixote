@@ -6,13 +6,13 @@ One day, while hopping between CLI sessions, I realized it'd be nice to have my 
 
 That led me to realize chat isn't always the best interface. Say you're spinning up your project on a Kubernetes cluster. Do you really need to see the agent's entire inner monologue about the standup? Or would a progress bar like this work better?
 
-[INCLUDE MOCK 1 HERE]
+![A Cluster window starting a preview: a progress bar and the status of each service](docs/readme/cluster-window.png)
 
 Another example: I'm confident enough in my agents' skills and instructions that I'm often completely hands-off for the whole development cycle of the work items I assign. I write a high-level spec and let the agent do its job.
 
 If I'm doing this across several lead agents at once, do I really need to jump between separate chat windows? Or would a factory-style dashboard work better?
 
-[INCLUDE MOCK 2 HERE]
+![Six agent windows side by side, each tracking its own work item](docs/readme/agent-dashboard.png)
 
 These are just two common cases where chatting with your agent isn't always necessary. There are dozens more depending on your use case, and they span disciplines. A 3D or UX designer, for example, might prefer to prompt visually.
 
