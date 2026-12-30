@@ -1,1 +1,0 @@
-Compare the proposed UI with a nearby Quixote screen. Check that colors, corners, borders, spacing, typography and controls use the app’s existing patterns. Before the PR, compare screenshots in light and dark themes and at narrow widths. Identify the specific element that looks out of place and suggest the smallest correction.
