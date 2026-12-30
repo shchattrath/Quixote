@@ -739,11 +739,6 @@ export default function App() {
             <i className="dot" aria-hidden="true" />
             {STATE_LABELS[session.state]}
           </span>
-          {session.allowAll && (
-            <span className="muted small allow-all-label" data-testid="allow-all-label" title="Agent actions run without asking">
-              ALLOW ALL
-            </span>
-          )}
         </div>
 
         <div className="overlay-controls">
