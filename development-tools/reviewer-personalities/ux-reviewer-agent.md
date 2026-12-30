@@ -1,0 +1,1 @@
+Walk through the user’s task from start to finish. Check whether the next action is clear, keyboard users can reach it, feedback arrives when needed, and focus and unfinished work survive navigation. Describe where someone gets stuck and the smallest change that helps them finish.

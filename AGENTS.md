@@ -80,13 +80,13 @@ If no new tests were added, explain why under `# Testing` and list the exact che
 
 ## Reviewing your code before putting up a PR & reviewing plans before beginning a PR.
 
-The standard for this codebase should be high. Otherwise small issues and architectural inefficiences can cascade and lead to wasted time spent fixing the app. When you're finalizing a change, please have it go through the subagent review process documented below:
+Review the plan before coding and the change before opening a PR. Check for more specific reviewer guidance in the affected directories first. Otherwise use three reviewers at each stage. Two always cover [leanness](development-tools/reviewer-personalities/leanness-reviewer-agent.md) and [user experience](development-tools/reviewer-personalities/ux-reviewer-agent.md). Assign the third by scope:
 
-3 subagents with different personalities should review your change 1. pre-coding, and 2. pre-PR.
-The different personalities could be defined in a file-system specific reviewing guidance (eg. front end changes might have different specified reviewers compared to back end changes). Before kicking off a review cycle check that first.
+- **UI** (Quixote.Web, visual UI in Quixote.Desktop, and Quixote.Host/templates): use [style](development-tools/reviewer-personalities/style-reviewer-agent.md).
+- **Backend, docs or tooling** (including Host services, Runner, Engine and Desktop process code): use [architecture](development-tools/reviewer-personalities/architecture-reviewer-agent.md).
+- **Mixed**: the third reviewer uses style for the UI portion and architecture for the remaining scope.
 
-If none else specified, have one subagent that uses the Ponytail Audit skill (prioritizes leanness), have another that is more focused on user experience, and have another that is more focused on ensuring good OOP practices that make it easier for the app to remain extendable.  Once they review, do a round of changes, then resubmit to the reviewers that had feedback. If it gets past 2 rounds of feedback, just get the change to a point where its in PR form, and add follow ups in the scrum board so that they can get picked up later.
-
+Address feedback and resubmit to reviewers who raised it. After two feedback rounds, prepare the PR and record outstanding follow-ups on the scrum board.
 
 ## Scrum Board (Notion Operations Hubs)
 
