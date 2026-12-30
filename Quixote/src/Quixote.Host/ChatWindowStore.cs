@@ -158,6 +158,14 @@ public sealed partial class ChatWindowStore
     }
   }
 
+  public void Remove(string id)
+  {
+    lock (_gate)
+    {
+      if (_windows.Remove(id)) SaveLocked();
+    }
+  }
+
   public void Clear()
   {
     lock (_gate)

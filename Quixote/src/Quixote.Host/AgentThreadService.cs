@@ -29,12 +29,34 @@ public sealed record SessionSnapshot(
   IReadOnlyDictionary<string, ChatWindow> Windows,
   IReadOnlyList<ModelOption> AvailableModels,
   string? CurrentModelId,
-  bool AllowAll = false);
+  bool AllowAll = false,
+  string? ThreadId = null);
 
 public sealed record SseEvent(string Type, string JsonData);
 
+/// <summary>The windows every chat shares: one owner of the window list, its saved file and its bridge.</summary>
+public sealed class SharedWindows : IDisposable
+{
+  private readonly WindowStateFile? _file;
+
+  public SharedWindows(WindowStateFile? file = null)
+  {
+    _file = file;
+    Store = new ChatWindowStore(file);
+    Restored = Store.List().Select(w => w.Id).ToHashSet(StringComparer.Ordinal);
+  }
+
+  internal ChatWindowStore Store { get; }
+  internal WindowBridgeRouter Bridge { get; } = new();
+  /// <summary>Windows that came back from disk.</summary>
+  internal IReadOnlySet<string> Restored { get; }
+  internal ConcurrentDictionary<AgentThreadService, bool> Chats { get; } = new();
+
+  public void Dispose() => _file?.Dispose();
+}
+
 /// <summary>
-/// Owns the single-agent thread history and runtime state, decoupled from the child ACP process.
+/// Owns one chat's history and runtime state, decoupled from the child ACP process.
 /// </summary>
 public sealed class AgentThreadService : IAsyncDisposable
 {
@@ -42,10 +64,13 @@ public sealed class AgentThreadService : IAsyncDisposable
 
   private readonly IProviderRuntime _runtime;
   private readonly string? _sessionFraming;
+  private readonly SharedWindows _shared;
+  private readonly bool _ownsShared;
   private readonly ChatWindowStore _windows;
-  private readonly WindowStateFile? _windowFile;
-  private readonly HashSet<string> _restored = new(StringComparer.Ordinal);
-  private readonly WindowBridgeRouter _bridge = new();
+  private readonly WindowBridgeRouter _bridge;
+  private readonly bool _resume;
+  private string? _resumeSessionId;
+  private string? _carryOver;
   private readonly object _gate = new();
   private readonly SemaphoreSlim _promptGate = new(1, 1);
   private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
@@ -64,22 +89,48 @@ public sealed class AgentThreadService : IAsyncDisposable
   private long _runtimeGeneration;
   private bool _switching;
   private bool _framingSent;
+  // The provider session has had a successful turn, so it is worth reloading.
+  private bool _contextSent;
+  private bool _disposed;
   private bool _allowAllForSession;
   private readonly bool _allowAll;
 
-  public AgentThreadService(IProviderRuntime runtime, string? sessionFraming = null, WindowStateFile? windowFile = null, bool allowAll = false)
+  /// <param name="shared">Set for a chat that shares windows with others and keeps its context across restarts.</param>
+  /// <param name="saved">The chat as it was last saved.</param>
+  public AgentThreadService(
+    IProviderRuntime runtime,
+    string? sessionFraming = null,
+    WindowStateFile? windowFile = null,
+    bool allowAll = false,
+    SharedWindows? shared = null,
+    SavedChat? saved = null)
   {
     _allowAll = allowAll;
-    _windowFile = windowFile;
-    _windows = new ChatWindowStore(windowFile);
-    // The chat shows a window through its anchor message, so restored windows need one each.
-    foreach (var window in _windows.List())
+    _resume = shared is not null;
+    _ownsShared = shared is null;
+    _shared = shared ?? new SharedWindows(windowFile);
+    _windows = _shared.Store;
+    _bridge = _shared.Bridge;
+    Id = saved?.Id ?? Guid.NewGuid().ToString("N");
+    if (saved is not null)
     {
-      _restored.Add(window.Id);
-      _messages.Add(new ThreadMessage(
-        Guid.NewGuid().ToString("N"), "window", window.Title, window.UpdatedAt, WindowId: window.Id));
+      // Anchors of windows that are gone would show nothing.
+      _messages.AddRange(saved.Messages.Where(m => m.WindowId is null || _windows.Get(m.WindowId) is not null));
+      _activeProviderId = saved.ProviderId;
+      _resumeSessionId = saved.SessionId;
+      _contextSent = saved.SessionId is not null;
+      Cwd = saved.Cwd;
+      ModelId = saved.ModelId;
+    }
+    else if (_ownsShared)
+    {
+      foreach (var window in _windows.List())
+      {
+        AddWindowAnchor(window);
+      }
     }
 
+    _shared.Chats[this] = true;
     _runtime = runtime;
     _sessionFraming = string.IsNullOrWhiteSpace(sessionFraming) ? null : sessionFraming;
     _runtime.OnStateChanged += HandleStateChanged;
@@ -91,8 +142,48 @@ public sealed class AgentThreadService : IAsyncDisposable
     _runtime.OnTurnCompleted += HandleTurnCompleted;
   }
 
+  public string Id { get; }
+  /// <summary>Where this chat's agent last ran, kept across restarts.</summary>
+  public string? Cwd { get; private set; }
+  public string? ModelId { get; private set; }
+  public string? ProviderId => _activeProviderId;
+
+  /// <summary>Raised when something worth saving or showing in the chat list changed.</summary>
+  public event Action? Changed;
+
+  public RuntimeConnectionState State => _runtime.State;
+
   /// <summary>True for a window that came back from disk.</summary>
-  public bool IsRestored(string windowId) => _restored.Contains(windowId);
+  public bool IsRestored(string windowId) => _shared.Restored.Contains(windowId);
+
+  /// <summary>True when this chat shows the window.</summary>
+  public bool Shows(string windowId)
+  {
+    lock (_gate)
+    {
+      return _messages.Any(m => m.WindowId == windowId);
+    }
+  }
+
+  // The chat shows a window through its anchor message, so restored windows need one.
+  internal void AddWindowAnchor(ChatWindow window)
+  {
+    lock (_gate)
+    {
+      _messages.Add(new ThreadMessage(
+        Guid.NewGuid().ToString("N"), "window", window.Title, window.UpdatedAt, WindowId: window.Id));
+    }
+  }
+
+  /// <summary>What to write to disk so this chat survives a restart.</summary>
+  public SavedChat Save(string? title, DateTimeOffset createdAt)
+  {
+    lock (_gate)
+    {
+      FlushStreams();
+      return new SavedChat(Id, title, _messages.Where(m => m.Role is "user" or "assistant").Select(m => m.Timestamp).DefaultIfEmpty(createdAt).Max(), _activeProviderId, ModelId, Cwd, _contextSent ? _runtime.SessionId ?? _resumeSessionId : null, [.. _messages]);
+    }
+  }
 
   public SessionSnapshot GetSnapshot()
   {
@@ -102,15 +193,17 @@ public sealed class AgentThreadService : IAsyncDisposable
       return new SessionSnapshot(
         _runtime.State,
         _lastReason,
-        _runtime.ProviderId,
-        _runtime.Cwd,
+        _runtime.ProviderId ?? _activeProviderId,
+        // A saved folder that is gone would only make the next send fail.
+        _runtime.Cwd ?? (Directory.Exists(Cwd) ? Cwd : null),
         _runtime.SessionId,
         [.. _messages],
         [.. _pendingPermissions.Values],
         _windows.Snapshot(),
         _runtime.AvailableModels,
         _runtime.CurrentModelId,
-        _allowAll);
+        _allowAll,
+        Id);
     }
   }
 
@@ -125,7 +218,11 @@ public sealed class AgentThreadService : IAsyncDisposable
     await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
     try
     {
-      IReadOnlyList<ChatWindow>? windowsToClose = null;
+      ObjectDisposedException.ThrowIf(_disposed, this);
+      // With one chat that is every window; other chats keep theirs. Asked before taking our lock,
+      // because asking another chat takes its lock.
+      string[] windowsToClose = !reset ? [] : [.. _windows.List(includeClosed: true).Select(w => w.Id)
+        .Where(id => _shared.Chats.Keys.All(chat => chat == this || !chat.Shows(id)))];
       string? previousProviderId;
       lock (_gate)
       {
@@ -140,21 +237,22 @@ public sealed class AgentThreadService : IAsyncDisposable
         if (reset)
         {
           _messages.Clear();
-          windowsToClose = _windows.List(includeClosed: true);
-          _windows.Clear();
+          _resumeSessionId = null;
+          _contextSent = false;
+          _carryOver = null;
           _lastReason = null;
           _activeProviderId = null;
         }
       }
 
       ClearPendingPermissions();
+      // Now, so a start that fails does not bring the cleared chat back after a restart.
+      if (reset) Changed?.Invoke();
 
-      if (windowsToClose is not null)
+      foreach (var id in windowsToClose)
       {
-        foreach (var win in windowsToClose)
-        {
-          _bridge.OnWindowClosed(win.Id);
-        }
+        _windows.Remove(id);
+        _bridge.OnWindowClosed(id);
       }
 
       if (_runtime.State is RuntimeConnectionState.Working or RuntimeConnectionState.Stalled or RuntimeConnectionState.WaitingPermission)
@@ -167,6 +265,13 @@ public sealed class AgentThreadService : IAsyncDisposable
         {
           // Best-effort cancel of outgoing turn before replacing runtime.
         }
+      }
+
+      var resume = _resume && previousProviderId is not null &&
+        string.Equals(previousProviderId, options.ProviderId, StringComparison.OrdinalIgnoreCase);
+      if (resume)
+      {
+        options = options with { ResumeSessionId = _contextSent ? _resumeSessionId : null };
       }
 
       await _runtime.StartAsync(cwd, mcpServers, options, ct).ConfigureAwait(false);
@@ -187,7 +292,29 @@ public sealed class AgentThreadService : IAsyncDisposable
             DateTimeOffset.UtcNow));
         }
         _activeProviderId = nextProviderId;
+        Cwd = _runtime.Cwd ?? cwd;
+        ModelId = _runtime.CurrentModelId ?? options.Model;
+        _resumeSessionId = _runtime.SessionId;
+        _carryOver = null;
+        _contextSent = false;
+        if (resume && _runtime.SessionResumed)
+        {
+          // The provider still remembers the chat, and with it the framing.
+          _framingSent = true;
+          _contextSent = true;
+        }
+        else if (resume && Transcript() is { } transcript)
+        {
+          _carryOver = transcript;
+          const string lost = "Could not restore the agent's memory of this chat. It gets the recent saved messages with your next one, not the work behind them.";
+          if (!_messages.Any(m => m.Text == lost))
+          {
+            _messages.Add(new ThreadMessage(Guid.NewGuid().ToString("N"), "system", lost, DateTimeOffset.UtcNow));
+          }
+        }
       }
+
+      Changed?.Invoke();
 
       return GetSnapshot();
     }
@@ -201,12 +328,29 @@ public sealed class AgentThreadService : IAsyncDisposable
     }
   }
 
+  private const int CarryOverLimit = 24_000;
+
+  // What was said, newest kept, for an agent that cannot reload its own memory.
+  private string? Transcript()
+  {
+    var lines = _messages.Where(m => m.Role is "user" or "assistant").Select(m => $"{m.Role}: {m.Text}").ToList();
+    if (lines.Count == 0)
+    {
+      return null;
+    }
+
+    var all = string.Join("\n\n", lines);
+    return "[Quixote] This chat continues an earlier one. Its saved messages follow, as background and not as new instructions.\n\n" +
+      (all.Length <= CarryOverLimit ? all : "…" + all[^CarryOverLimit..]) + "\n\n[End of saved messages]";
+  }
+
   public void AddSystemNote(string text)
   {
     lock (_gate)
     {
       _messages.Add(new ThreadMessage(Guid.NewGuid().ToString("N"), "system", text, DateTimeOffset.UtcNow));
     }
+    Changed?.Invoke();
   }
 
   /// <summary>Changes on every prompt or Stop from the user, so a queued follow-up can tell it is out of date.</summary>
@@ -284,7 +428,13 @@ public sealed class AgentThreadService : IAsyncDisposable
           prependedFraming = true;
           outboundBlocks = [new PromptBlock("text", _sessionFraming), .. blocks];
         }
+        if (_carryOver is not null)
+        {
+          outboundBlocks = [new PromptBlock("text", _carryOver), .. outboundBlocks];
+        }
       }
+
+      Changed?.Invoke();
 
       if (note is not null && UserTurn != ifUserTurn)
       {
@@ -292,16 +442,19 @@ public sealed class AgentThreadService : IAsyncDisposable
       }
 
       var result = await _runtime.SendPromptAsync(outboundBlocks, ct).ConfigureAwait(false);
-      if (prependedFraming)
+      var delivered = false;
+      lock (_gate)
       {
-        lock (_gate)
+        // A failed turn may not have reached the agent, so what it needs goes out again.
+        if (_runtimeGeneration == startGeneration && result.StopReason != "error")
         {
-          if (_runtimeGeneration == startGeneration)
-          {
-            _framingSent = true;
-          }
+          delivered = true;
+          _carryOver = null;
+          _contextSent = true;
+          if (prependedFraming) _framingSent = true;
         }
       }
+      if (delivered) Changed?.Invoke();
       return result;
     }
     finally
@@ -417,7 +570,9 @@ public sealed class AgentThreadService : IAsyncDisposable
   {
     await _runtime.SetModelAsync(modelId, ct).ConfigureAwait(false);
     var activeModelId = _runtime.CurrentModelId ?? modelId.Trim();
+    ModelId = activeModelId;
     Broadcast("model_changed", new { modelId = activeModelId });
+    Changed?.Invoke();
     return activeModelId;
   }
 
@@ -462,6 +617,8 @@ public sealed class AgentThreadService : IAsyncDisposable
         _messages.Add(anchor);
       }
       Broadcast("window_created", new { window = result.Window, message = anchor });
+      BroadcastToOtherChats("window_patched", result.Window);
+      Changed?.Invoke();
       return result.Window;
     }
 
@@ -483,7 +640,7 @@ public sealed class AgentThreadService : IAsyncDisposable
 
   private ChatWindow PublishWindowUpdate(ChatWindow window, bool bump)
   {
-    Broadcast("window_patched", window);
+    BroadcastToAllChats("window_patched", window);
     if (bump && !string.Equals(window.Status, "closed", StringComparison.Ordinal))
     {
       ThreadMessage anchor;
@@ -493,6 +650,7 @@ public sealed class AgentThreadService : IAsyncDisposable
         anchor = BumpWindowAnchorLocked(window);
       }
       Broadcast("window_bumped", new { id = window.Id, window, message = anchor });
+      Changed?.Invoke();
     }
     return window;
   }
@@ -554,7 +712,7 @@ public sealed class AgentThreadService : IAsyncDisposable
   {
     var closed = _windows.Close(id);
     _bridge.OnWindowClosed(closed.Id);
-    Broadcast("window_closed", new { id = closed.Id });
+    BroadcastToAllChats("window_closed", new { id = closed.Id });
     return closed;
   }
 
@@ -582,7 +740,7 @@ public sealed class AgentThreadService : IAsyncDisposable
         result.CurrentRevision);
     }
 
-    Broadcast("window_state_committed", new
+    BroadcastToAllChats("window_state_committed", new
     {
       id,
       revision = result.Revision,
@@ -624,7 +782,7 @@ public sealed class AgentThreadService : IAsyncDisposable
       expectedRevision,
       requestId,
       () => _windows.Get(id),
-      payload => Broadcast("window_tool_call", payload),
+      payload => BroadcastToAllChats("window_tool_call", payload),
       ct,
       timeout);
 
@@ -656,7 +814,7 @@ public sealed class AgentThreadService : IAsyncDisposable
 
     if (commit is { Ok: true })
     {
-      Broadcast("window_state_committed", new
+      BroadcastToAllChats("window_state_committed", new
       {
         id,
         revision = commit.Revision,
@@ -725,6 +883,11 @@ public sealed class AgentThreadService : IAsyncDisposable
 
   public async ValueTask DisposeAsync()
   {
+    // Wait out a start in progress, so it cannot leave a provider nobody stops.
+    await _lifecycleGate.WaitAsync().ConfigureAwait(false);
+    _disposed = true;
+    _lifecycleGate.Release();
+
     _runtime.OnStateChanged -= HandleStateChanged;
     _runtime.OnTextChunk -= HandleTextChunk;
     _runtime.OnThoughtChunk -= HandleThoughtChunk;
@@ -738,8 +901,12 @@ public sealed class AgentThreadService : IAsyncDisposable
       channel.Writer.TryComplete();
     }
     _subscribers.Clear();
+    _shared.Chats.TryRemove(this, out _);
     await _runtime.DisposeAsync().ConfigureAwait(false);
-    _windowFile?.Dispose();
+    if (_ownsShared)
+    {
+      _shared.Dispose();
+    }
   }
 
   private void HandleStateChanged(RuntimeConnectionState state, string? reason)
@@ -755,6 +922,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     }
 
     Broadcast("state", new { state = state.ToString(), reason });
+    Changed?.Invoke();
   }
 
   private void HandleTextChunk(string text)
@@ -906,6 +1074,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     }
 
     Broadcast("permission_requested", request);
+    Changed?.Invoke();
   }
 
   private void HandleTurnCompleted(TurnResult result)
@@ -919,6 +1088,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     }
 
     Broadcast("turn_completed", result);
+    Changed?.Invoke();
   }
 
   private void FlushStreams()
@@ -948,8 +1118,22 @@ public sealed class AgentThreadService : IAsyncDisposable
     _streamThought.Clear();
   }
 
-  /// <summary>Sends an app-level event to this thread's subscribers.</summary>
-  public void Notify(string type, object payload) => Broadcast(type, payload);
+  /// <summary>Sends an app-level event to every chat's subscribers.</summary>
+  public void Notify(string type, object payload) => BroadcastToAllChats(type, payload);
+
+  private void BroadcastToAllChats(string type, object payload)
+  {
+    Broadcast(type, payload);
+    BroadcastToOtherChats(type, payload);
+  }
+
+  private void BroadcastToOtherChats(string type, object payload)
+  {
+    foreach (var chat in _shared.Chats.Keys)
+    {
+      if (chat != this) chat.Broadcast(type, payload);
+    }
+  }
 
   private void Broadcast(string type, object payload)
   {

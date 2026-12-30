@@ -254,6 +254,7 @@ public sealed class AcpProviderRuntime(
   private CancellationTokenSource? _activeTurnCts;
   private long _lastActivityTicks;
   private volatile bool _stopping;
+  private volatile bool _suppressReplay;
 
   public RuntimeConnectionState State { get; private set; } = RuntimeConnectionState.Offline;
   public string? SessionId { get; private set; }
@@ -262,6 +263,7 @@ public sealed class AcpProviderRuntime(
   public IReadOnlyList<ModelOption> AvailableModels { get; private set; } = [];
   public string? CurrentModelId { get; private set; }
   public bool SupportsImages { get; private set; }
+  public bool SessionResumed { get; private set; }
 
   public event Action<RuntimeConnectionState, string?>? OnStateChanged;
   public event Action<string>? OnTextChunk;
@@ -290,6 +292,8 @@ public sealed class AcpProviderRuntime(
     Cwd = Path.GetFullPath(cwd);
     _inactivityTimeout = options.InactivityTimeout ?? _defaultInactivityTimeout;
     _stopping = false;
+    _suppressReplay = false;
+    SessionResumed = false;
     Transition(RuntimeConnectionState.Starting, $"Starting {provider.DisplayName}...");
 
     try
@@ -298,10 +302,10 @@ public sealed class AcpProviderRuntime(
       _client = new AcpTransportClient(_transport.Reader, _transport.Writer)
       {
         OnActivity = RecordActivity,
-        OnTextChunk = text => OnTextChunk?.Invoke(text),
-        OnThoughtChunk = thought => OnThoughtChunk?.Invoke(thought),
-        OnPlanUpdated = plan => OnPlanUpdated?.Invoke(plan),
-        OnToolUpdate = tool => OnToolUpdate?.Invoke(tool),
+        OnTextChunk = text => { if (!_suppressReplay) OnTextChunk?.Invoke(text); },
+        OnThoughtChunk = thought => { if (!_suppressReplay) OnThoughtChunk?.Invoke(thought); },
+        OnPlanUpdated = plan => { if (!_suppressReplay) OnPlanUpdated?.Invoke(plan); },
+        OnToolUpdate = tool => { if (!_suppressReplay) OnToolUpdate?.Invoke(tool); },
         OnPermissionRequested = HandlePermissionAsync,
         OnClosed = HandleClosed
       };
@@ -320,10 +324,37 @@ public sealed class AcpProviderRuntime(
         capabilities.TryGetProperty("promptCapabilities", out var prompts) &&
         prompts.TryGetProperty("image", out var image) &&
         image.ValueKind == System.Text.Json.JsonValueKind.True;
-      var newSession = await _client.NewSessionAsync(Cwd, mcpServers, startToken).ConfigureAwait(false);
-      SessionId = newSession.SessionId;
-      AvailableModels = newSession.AvailableModels;
-      CurrentModelId = newSession.CurrentModelId;
+      AcpSessionResult session;
+      if (!string.IsNullOrWhiteSpace(options.ResumeSessionId))
+      {
+        try
+        {
+          _suppressReplay = true;
+          session = await _client.LoadSessionAsync(
+            options.ResumeSessionId.Trim(),
+            Cwd,
+            mcpServers,
+            startToken).ConfigureAwait(false);
+          SessionResumed = true;
+        }
+        catch (AcpRpcException error) when (error.Code != AuthRequiredErrorCode)
+        {
+          _suppressReplay = false;
+          session = await _client.NewSessionAsync(Cwd, mcpServers, startToken).ConfigureAwait(false);
+        }
+        finally
+        {
+          _suppressReplay = false;
+        }
+      }
+      else
+      {
+        session = await _client.NewSessionAsync(Cwd, mcpServers, startToken).ConfigureAwait(false);
+      }
+
+      SessionId = session.SessionId;
+      AvailableModels = session.AvailableModels;
+      CurrentModelId = session.CurrentModelId;
 
       if (provider.SupportsConfigOptions)
       {
@@ -339,6 +370,7 @@ public sealed class AcpProviderRuntime(
       SessionId = null;
       AvailableModels = [];
       CurrentModelId = null;
+      SessionResumed = false;
       Transition(RuntimeConnectionState.AuthRequired, provider.AuthHint);
       throw new InvalidOperationException(provider.AuthHint, error);
     }
@@ -349,6 +381,7 @@ public sealed class AcpProviderRuntime(
       SessionId = null;
       AvailableModels = [];
       CurrentModelId = null;
+      SessionResumed = false;
       Transition(RuntimeConnectionState.Error, message);
       throw new InvalidOperationException(message, error);
     }
@@ -581,6 +614,7 @@ public sealed class AcpProviderRuntime(
     SessionId = null;
     AvailableModels = [];
     CurrentModelId = null;
+    SessionResumed = false;
     if (State != RuntimeConnectionState.Offline)
     {
       Transition(RuntimeConnectionState.Offline);

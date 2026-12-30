@@ -38,7 +38,9 @@ public sealed class QuixoteHostSession : IAsyncDisposable
   private static readonly Lazy<WindowShelf> Shelf = new(WindowShelf.LoadDefault);
 
   private readonly HttpListener _listener;
-  private readonly AgentThreadService _thread;
+  private readonly Chats _chats;
+  // Window routes work on the windows every chat shares, so any chat serves them.
+  private AgentThreadService _thread => _chats.Default;
   private readonly WindowAgentPool _windowAgents;
   private WindowCheck? _windowCheck;
   private bool _allowAll;
@@ -55,7 +57,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
   private QuixoteHostSession(
     HttpListener listener,
     string baseUrl,
-    AgentThreadService thread,
+    Chats chats,
     WindowAgentPool windowAgents,
     string? wwwRoot,
     string? scriptsDirectory,
@@ -64,7 +66,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
   {
     _listener = listener;
     WebUiUrl = baseUrl;
-    _thread = thread;
+    _chats = chats;
     _windowAgents = windowAgents;
     _wwwRoot = wwwRoot;
     _scriptsDirectory = scriptsDirectory;
@@ -144,15 +146,16 @@ public sealed class QuixoteHostSession : IAsyncDisposable
           defaultInactivityTimeout: options.InactivityTimeout,
           autoApprovePermission: request => QxWinPermissionPolicy.TryAutoApprove(request, runtime!.Cwd));
       };
-    var thread = new AgentThreadService(
-      runtimeFactory(),
+    var chats = new Chats(
+      runtimeFactory,
       options.SessionFraming,
-      options.PersistWindows ? new WindowStateFile(options.QuixoteDataDirectory) : null,
-      options.AllowAll);
+      options.AllowAll,
+      new SharedWindows(options.PersistWindows ? new WindowStateFile(options.QuixoteDataDirectory) : null),
+      options.PersistWindows ? Path.Combine(options.QuixoteDataDirectory, "chats") : null);
     WindowCheck? check = null;
     var windowAgents = new WindowAgentPool(
       runtimeFactory,
-      onChanged: windowId => thread.Notify("window_agent", new { windowId }),
+      onChanged: windowId => chats.Default.Notify("window_agent", new { windowId }),
       runTurn: (windowId, agent, text, turnCt) => check is null
         ? agent.SendPromptAsync([new PromptBlock("text", text)], turnCt)
         : check.RunWindowAsync(windowId, agent, text, turnCt),
@@ -160,7 +163,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     if (options.VerifyWindows)
     {
       check = new WindowCheck(
-        thread,
+        chats.Default,
         id => windowAgents.View(id).Working,
         // The sandbox header the app's iframe attribute gives, and no internet during the check.
         window => $"{baseUrl}api/windows/{Uri.EscapeDataString(window.Id)}/frame?check=1&token={Uri.EscapeDataString(window.FrameToken!)}",
@@ -171,7 +174,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     var uiApprovalToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
     var scriptsDir = ResolveScriptsDirectory();
 
-    return Task.FromResult(new QuixoteHostSession(listener, baseUrl.TrimEnd('/'), thread, windowAgents, wwwRoot, scriptsDir, token, uiApprovalToken) { _windowCheck = check, _allowAll = options.AllowAll });
+    return Task.FromResult(new QuixoteHostSession(listener, baseUrl.TrimEnd('/'), chats, windowAgents, wwwRoot, scriptsDir, token, uiApprovalToken) { _windowCheck = check, _allowAll = options.AllowAll });
   }
 
   public async Task<QuixoteTeardownResult> StopAsync()
@@ -212,7 +215,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
     try
     {
-      await _thread.DisposeAsync().ConfigureAwait(false);
+      await _chats.DisposeAsync().ConfigureAwait(false);
     }
     catch (Exception error)
     {
@@ -253,7 +256,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     res.Headers["Access-Control-Allow-Origin"] = WebUiUrl;
     res.Headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS";
     res.Headers["Access-Control-Allow-Headers"] =
-      "Content-Type, Authorization, X-Quixote-Id, X-Quixote-Title, X-Quixote-Placement, X-Quixote-Height, X-Quixote-Status, X-Quixote-Bump";
+      "Content-Type, Authorization, X-Quixote-Thread, X-Quixote-Id, X-Quixote-Title, X-Quixote-Placement, X-Quixote-Height, X-Quixote-Status, X-Quixote-Bump";
 
     if (req.HttpMethod == "OPTIONS")
     {
@@ -291,8 +294,8 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       }
 
       // Under the desktop app only the user drives the session, or an agent could approve itself.
-      if (_desktopAttached && req.HttpMethod == "POST" &&
-          path.StartsWith("/api/session/", StringComparison.Ordinal) && !HasValidUiApprovalToken(req))
+      if (_desktopAttached && req.HttpMethod != "GET" &&
+          (path.StartsWith("/api/session/", StringComparison.Ordinal) || IsThreadPath(path)) && !HasValidUiApprovalToken(req))
       {
         await WriteJsonAsync(res, 403, new { error = "Only the Quixote app window can do this." }).ConfigureAwait(false);
         return;
@@ -300,39 +303,37 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
       if (path == "/api/session" && req.HttpMethod == "GET")
       {
-        await WriteJsonAsync(res, 200, _thread.GetSnapshot()).ConfigureAwait(false);
+        await WriteJsonAsync(res, 200, _chats.Get(req.QueryString["thread"]).GetSnapshot()).ConfigureAwait(false);
         return;
       }
 
       if (path == "/api/session/start" && req.HttpMethod == "POST")
       {
         var body = await ReadJsonAsync<StartSessionRequest>(req).ConfigureAwait(false);
-        var env = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-          ["QUIXOTE_HOST_URL"] = WebUiUrl,
-          ["QUIXOTE_SESSION_TOKEN"] = SessionToken
-        };
-        var cleared = body.Reset ? _thread.ListWindows(includeClosed: true) : [];
+        var chat = _chats.Get(req.QueryString["thread"]);
+        var env = AgentEnvironment(chat.Id);
+        var cleared = body.Reset ? chat.ListWindows(includeClosed: true) : [];
         SessionSnapshot snapshot;
         try
         {
-          snapshot = await _thread.StartAsync(
+          await _chats.StartAsync(chat, () => chat.StartAsync(
             body.Cwd,
             body.McpServers,
             new RuntimeStartOptions(
               body.ProviderId,
-              body.Model,
+              body.Model ?? (body.ProviderId == chat.ProviderId ? chat.ModelId : null),
               body.ReasoningEffort,
               _allowAll,
               Environment: env,
               PrependPathDirectory: _scriptsDirectory),
             reset: body.Reset,
-            ct: _stop.Token).ConfigureAwait(false);
+            ct: _stop.Token), _stop.Token).ConfigureAwait(false);
+          snapshot = chat.GetSnapshot();
         }
         finally
         {
           // Windows are cleared before the provider starts, so their agents go even if that fails.
-          foreach (var window in cleared)
+          foreach (var window in cleared.Where(w => chat.GetWindow(w.Id) is null))
           {
             _ = _windowAgents.CloseWindowAsync(window.Id);
           }
@@ -345,9 +346,18 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       if (path == "/api/session/stop" && req.HttpMethod == "POST")
       {
         // Together, so a window provider slow to cancel does not delay the main stop.
-        var windows = _windowAgents.StopAllTurnsAsync(_stop.Token);
-        var snapshot = await _thread.StopAsync(_stop.Token).ConfigureAwait(false);
-        await windows.ConfigureAwait(false);
+        var chat = _chats.Get(req.QueryString["thread"]);
+        var windows = _windowAgents.StopAllTurnsAsync(
+          [.. chat.ListWindows(includeClosed: true).Select(w => w.Id).Where(chat.Shows)], _stop.Token);
+        var snapshot = await chat.StopAsync(_stop.Token).ConfigureAwait(false);
+        try
+        {
+          await windows.ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+          // Their queued turns are already dropped.
+        }
         await WriteJsonAsync(res, 200, snapshot).ConfigureAwait(false);
         return;
       }
@@ -361,42 +371,42 @@ public sealed class QuixoteHostSession : IAsyncDisposable
             ? throw new ArgumentException("Prompt text or blocks is required.")
             : [new PromptBlock("text", body.Text)];
 
-        var currentState = _thread.GetSnapshot().State;
-        if (currentState is RuntimeConnectionState.Offline or RuntimeConnectionState.Error)
+        var chat = _chats.Get(req.QueryString["thread"]);
+        _chats.Touch(chat);
+        if (chat.State is RuntimeConnectionState.Offline or RuntimeConnectionState.Error)
         {
+          // A saved chat carries on with the provider, model and folder it had.
           var providerId = !string.IsNullOrWhiteSpace(body.ProviderId)
             ? body.ProviderId
-            : ProviderCatalog.BuiltIn.Values.FirstOrDefault()?.Id
+            : chat.ProviderId ?? ProviderCatalog.BuiltIn.Values.FirstOrDefault()?.Id
               ?? throw new InvalidOperationException("No provider is configured to auto-start the session.");
-          var cwd = string.IsNullOrWhiteSpace(body.Cwd) ? Directory.GetCurrentDirectory() : body.Cwd;
-          var env = new Dictionary<string, string>(StringComparer.Ordinal)
-          {
-            ["QUIXOTE_HOST_URL"] = WebUiUrl,
-            ["QUIXOTE_SESSION_TOKEN"] = SessionToken
-          };
-          await _thread.StartAsync(
+          var cwd = !string.IsNullOrWhiteSpace(body.Cwd) ? body.Cwd
+            : chat.Cwd is { } saved && Directory.Exists(saved) ? saved
+            : Directory.GetCurrentDirectory();
+          var model = body.Model ?? (providerId == chat.ProviderId ? chat.ModelId : null);
+          await _chats.StartAsync(chat, () => chat.StartAsync(
             cwd,
             mcpServers: null,
             new RuntimeStartOptions(
               providerId,
-              body.Model,
+              model,
               body.ReasoningEffort,
               _allowAll,
-              Environment: env,
+              Environment: AgentEnvironment(chat.Id),
               PrependPathDirectory: _scriptsDirectory),
-            ct: _stop.Token).ConfigureAwait(false);
+            ct: _stop.Token), _stop.Token).ConfigureAwait(false);
         }
 
         var result = _windowCheck is null
-          ? await _thread.SendPromptAsync(blocks, _stop.Token).ConfigureAwait(false)
-          : await _windowCheck.RunMainAsync(blocks, _stop.Token).ConfigureAwait(false);
+          ? await chat.SendPromptAsync(blocks, _stop.Token).ConfigureAwait(false)
+          : await _windowCheck.RunMainAsync(chat, blocks, _stop.Token).ConfigureAwait(false);
         await WriteJsonAsync(res, 200, result).ConfigureAwait(false);
         return;
       }
 
       if (path == "/api/session/cancel" && req.HttpMethod == "POST")
       {
-        await _thread.CancelTurnAsync(_stop.Token).ConfigureAwait(false);
+        await _chats.Get(req.QueryString["thread"]).CancelTurnAsync(_stop.Token).ConfigureAwait(false);
         await WriteJsonAsync(res, 200, new { cancelled = true }).ConfigureAwait(false);
         return;
       }
@@ -404,16 +414,17 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       if (path == "/api/session/config" && req.HttpMethod == "POST")
       {
         var body = await ReadJsonAsync<ConfigOptionRequest>(req).ConfigureAwait(false);
-        await _thread.SetConfigOptionAsync(body.Key, body.Value, _stop.Token).ConfigureAwait(false);
+        await _chats.Get(req.QueryString["thread"]).SetConfigOptionAsync(body.Key, body.Value, _stop.Token).ConfigureAwait(false);
         await WriteJsonAsync(res, 200, new { updated = true }).ConfigureAwait(false);
         return;
       }
 
       if (path == "/api/session/model" && req.HttpMethod == "POST")
       {
+        var chat = _chats.Get(req.QueryString["thread"]);
         var body = await ReadJsonAsync<SetModelRequest>(req).ConfigureAwait(false);
-        var modelId = await _thread.SetModelAsync(body.ModelId, _stop.Token).ConfigureAwait(false);
-        var snapshot = _thread.GetSnapshot();
+        var modelId = await chat.SetModelAsync(body.ModelId, _stop.Token).ConfigureAwait(false);
+        var snapshot = chat.GetSnapshot();
         await WriteJsonAsync(res, 200, new
         {
           modelId,
@@ -427,14 +438,20 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       {
         var requestId = Uri.UnescapeDataString(path[permPrefix.Length..]);
         var body = await ReadJsonAsync<PermissionResponseRequest>(req).ConfigureAwait(false);
-        await _thread.RespondPermissionAsync(requestId, body.OptionId, body.AllowAllForSession, _stop.Token).ConfigureAwait(false);
+        await _chats.Get(req.QueryString["thread"]).RespondPermissionAsync(requestId, body.OptionId, body.AllowAllForSession, _stop.Token).ConfigureAwait(false);
         await WriteJsonAsync(res, 200, new { resolved = true }).ConfigureAwait(false);
         return;
       }
 
       if (path == "/api/events" && req.HttpMethod == "GET")
       {
-        await HandleSseAsync(res).ConfigureAwait(false);
+        await HandleSseAsync(res, _chats.Get(req.QueryString["thread"])).ConfigureAwait(false);
+        return;
+      }
+
+      if (IsThreadPath(path))
+      {
+        await HandleThreadRouteAsync(req, res, path).ConfigureAwait(false);
         return;
       }
 
@@ -494,18 +511,18 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     }
   }
 
-  private async Task HandleSseAsync(HttpListenerResponse res)
+  private async Task HandleSseAsync(HttpListenerResponse res, AgentThreadService chat)
   {
     res.StatusCode = 200;
     res.ContentType = "text/event-stream; charset=utf-8";
     res.Headers["Cache-Control"] = "no-cache";
     res.Headers["Connection"] = "keep-alive";
 
-    var (id, reader) = _thread.Subscribe();
+    var (id, reader) = chat.Subscribe();
     try
     {
       await using var writer = new StreamWriter(res.OutputStream, new UTF8Encoding(false), leaveOpen: true);
-      var snapshot = _thread.GetSnapshot();
+      var snapshot = chat.GetSnapshot();
       await writer.WriteAsync($"event: state\ndata: {JsonSerializer.Serialize(new { state = snapshot.State.ToString(), reason = snapshot.Reason }, JsonOptions)}\n\n").ConfigureAwait(false);
       await writer.FlushAsync().ConfigureAwait(false);
 
@@ -520,9 +537,58 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     }
     finally
     {
-      _thread.Unsubscribe(id);
+      chat.Unsubscribe(id);
       try { res.Close(); } catch { }
     }
+  }
+
+  private static bool IsThreadPath(string path) =>
+    path == "/api/threads" || path.StartsWith("/api/threads/", StringComparison.Ordinal);
+
+  private async Task HandleThreadRouteAsync(HttpListenerRequest req, HttpListenerResponse res, string path)
+  {
+    var id = path.Length > "/api/threads/".Length ? Uri.UnescapeDataString(path["/api/threads/".Length..]) : null;
+    switch (req.HttpMethod)
+    {
+      case "GET" when id is null:
+        await WriteJsonAsync(res, 200, new { threads = _chats.List(), defaultThreadId = _chats.DefaultId, maxRunning = Chats.MaxRunning }).ConfigureAwait(false);
+        return;
+      case "POST" when id is null:
+        await WriteJsonAsync(res, 200, _chats.Create()).ConfigureAwait(false);
+        return;
+      case "PATCH" when id is not null:
+        var body = await ReadJsonAsync<RenameThreadRequest>(req).ConfigureAwait(false);
+        await WriteJsonAsync(res, 200, _chats.Rename(id, body.Title)).ConfigureAwait(false);
+        return;
+      case "DELETE" when id is not null:
+        await _chats.DeleteAsync(id).ConfigureAwait(false);
+        await WriteJsonAsync(res, 200, new { deletedId = id, defaultThreadId = _chats.DefaultId }).ConfigureAwait(false);
+        return;
+      default:
+        await WriteJsonAsync(res, 404, new { error = "Not found." }).ConfigureAwait(false);
+        return;
+    }
+  }
+
+  private Dictionary<string, string> AgentEnvironment(string chatId) => new(StringComparer.Ordinal)
+  {
+    ["QUIXOTE_HOST_URL"] = WebUiUrl,
+    ["QUIXOTE_SESSION_TOKEN"] = SessionToken,
+    ["QUIXOTE_THREAD_ID"] = chatId
+  };
+
+  // The chat that shows the window, else the one whose agent is asking.
+  private AgentThreadService ChatFor(string? windowId, HttpListenerRequest req)
+  {
+    var asking = _chats.Find(req.Headers["X-Quixote-Thread"]);
+    var showing = windowId is null ? null : _chats.Showing(windowId);
+    // Otherwise one chat's agent would silently replace another chat's window.
+    if (asking is not null && showing is not null && !asking.Shows(windowId!))
+    {
+      throw new InvalidOperationException($"Window id '{windowId}' belongs to another chat. Use a different id.");
+    }
+
+    return showing ?? asking ?? _chats.Default;
   }
 
   private async Task ServeStaticAsync(HttpListenerResponse res, string path)
@@ -625,7 +691,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     if (req.HttpMethod == "POST")
     {
       var data = await ReadJsonObjectAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
-      var window = _thread.UpsertHtmlWindow(
+      var window = ChatFor(GetWindowMeta(req, "id", "X-Quixote-Id"), req).UpsertHtmlWindow(
         Templates.Value.Compose(name, data),
         GetWindowMeta(req, "id", "X-Quixote-Id"),
         GetWindowMeta(req, "title", "X-Quixote-Title"),
@@ -782,7 +848,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
             resolvedLibs = Shelf.Value.Resolve(requestedLibs);
           }
 
-          var htmlWindow = _thread.UpsertHtmlWindow(html, id, title, placement, height, status, bump, libs: resolvedLibs);
+          var htmlWindow = ChatFor(id, req).UpsertHtmlWindow(html, id, title, placement, height, status, bump, libs: resolvedLibs);
           await WriteJsonAsync(res, 200, htmlWindow).ConfigureAwait(false);
           return;
         }
@@ -811,7 +877,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
           }
           body["libs"] = normalized;
         }
-        var window = _thread.CreateOrUpsertWindow(body, bump);
+        var window = ChatFor(body["id"] is JsonValue wanted && wanted.TryGetValue<string>(out var wantedId) ? wantedId : null, req).CreateOrUpsertWindow(body, bump);
         await WriteJsonAsync(res, 200, window).ConfigureAwait(false);
         return;
       }
@@ -834,7 +900,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         {
           var bump = ParseOptionalBool(GetWindowMeta(req, "bump", "X-Quixote-Bump"), "bump");
           var patch = await ReadJsonObjectAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
-          var updated = _thread.PatchWindow(id, patch, bump);
+          var updated = ChatFor(id, req).PatchWindow(id, patch, bump);
           if (MayIgnoreData(updated, patch))
           {
             var body = JsonSerializer.SerializeToNode(updated, JsonOptions)!.AsObject();
@@ -868,9 +934,10 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
   private bool RunWindowAgent(string id, string promptText)
   {
-    var mainSnap = _thread.GetSnapshot();
+    var chat = _chats.Showing(id) ?? _chats.Default;
+    var mainSnap = chat.GetSnapshot();
     // A restored window is clickable before any session exists; do not guess a folder to run an agent in.
-    if (string.IsNullOrWhiteSpace(mainSnap.Cwd) && _thread.IsRestored(id))
+    if (chat.State == RuntimeConnectionState.Offline && chat.Cwd is null && chat.IsRestored(id))
     {
       throw new WindowBridgeException("NO_SESSION", "Send a chat message first, then try again.", 409);
     }
@@ -881,17 +948,12 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     var cwd = !string.IsNullOrWhiteSpace(mainSnap.Cwd)
       ? mainSnap.Cwd
       : Directory.GetCurrentDirectory();
-    var env = new Dictionary<string, string>(StringComparer.Ordinal)
-    {
-      ["QUIXOTE_HOST_URL"] = WebUiUrl,
-      ["QUIXOTE_SESSION_TOKEN"] = SessionToken
-    };
     var startOptions = new RuntimeStartOptions(
       providerId,
-      mainSnap.CurrentModelId,
+      (mainSnap.CurrentModelId ?? chat.ModelId),
       ReasoningEffort: null,
       AllowAllActions: _allowAll,
-      Environment: env,
+      Environment: AgentEnvironment(chat.Id),
       PrependPathDirectory: _scriptsDirectory);
     var windowFraming =
       $"You are a dedicated subagent for Quixote interactive window '{id}'. " +
@@ -1540,6 +1602,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
   private sealed record ConfigOptionRequest(string Key, string Value);
   private sealed record SetModelRequest(string ModelId);
+  private sealed record RenameThreadRequest(string? Title = null);
   private sealed record PermissionResponseRequest(string? OptionId, bool AllowAllForSession = false);
   private sealed record SetWindowInternetRequest(bool Approved);
   private sealed record WindowAgentMessageRequest(string? Text);

@@ -137,11 +137,11 @@ function configureSecurityPolicies() {
       !mainWindow.isDestroyed() &&
       details.webContentsId === mainWindow.webContents.id &&
       details.frame?.parent === null &&
-      details.method === "POST"
+      ["POST", "PATCH", "DELETE"].includes(details.method)
     ) {
       try {
         const parsed = new URL(details.url);
-        if (parsed.origin === allowedOrigin && /^\/api\/(windows\/[^/]+\/(internet|agent\/(message|stop|permissions\/[^/]+))|session\/(start|stop|prompt|cancel|config|model|permissions\/[^/]+))$/.test(parsed.pathname)) {
+        if (parsed.origin === allowedOrigin && /^\/api\/(windows\/[^/]+\/(internet|agent\/(message|stop|permissions\/[^/]+))|threads(\/[^/]+)?|session\/(start|stop|prompt|cancel|config|model|permissions\/[^/]+))$/.test(parsed.pathname)) {
           callback({
             requestHeaders: {
               ...details.requestHeaders,
