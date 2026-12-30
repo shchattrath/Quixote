@@ -196,3 +196,42 @@ test("narrow viewport keeps long user bubbles inside thread", async ({ page }) =
   expect(bubbleBox!.x).toBeGreaterThanOrEqual(threadBox!.x - 1);
   expect(bubbleBox!.x + bubbleBox!.width).toBeLessThanOrEqual(threadBox!.x + threadBox!.width + 1);
 });
+
+test("streaming auto-scrolls to bottom and breaks on upward wheel", async ({ page }) => {
+  await page.setViewportSize({ width: 420, height: 500 });
+  const longHistory = Array.from({ length: 14 }, (_, i) => ({
+    id: `m${i}`,
+    role: i % 2 === 0 ? "user" : "assistant",
+    text: `Message ${i}: ${"lorem ipsum dolor sit amet ".repeat(4)}`,
+    timestamp: "2026-12-30T10:00:00Z",
+  }));
+  const body = JSON.stringify({
+    sessionId: "t1",
+    state: "Working",
+    messages: longHistory,
+    pendingPermissions: [],
+    windows: {},
+  });
+  await page.route("**/api/threads/t1/session", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body }),
+  );
+  await page.route("**/api/session", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body }),
+  );
+
+  await page.goto("/");
+  const thread = page.getByTestId("message-list");
+  await expect(thread).toBeVisible();
+
+  // 1. Starts pinned at the bottom
+  await expect.poll(async () =>
+    thread.evaluate((el) => Math.abs(el.scrollHeight - el.scrollTop - el.clientHeight)),
+  ).toBeLessThanOrEqual(4);
+
+  // 2. Upward wheel moves scrollTop away from bottom
+  await page.mouse.move(200, 200);
+  await page.mouse.wheel(0, -180);
+  await expect.poll(async () =>
+    thread.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight),
+  ).toBeGreaterThan(20);
+});

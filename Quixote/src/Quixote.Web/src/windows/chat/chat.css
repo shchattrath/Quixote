@@ -50,8 +50,6 @@
 .cw-thread::-webkit-scrollbar { display: none; }
 .cw-thread-content { display: flex; flex-direction: column; gap: 8px; }
 .cw-thread-content > * { flex-shrink: 0; }
-.cw-jump-bottom { position: sticky; bottom: 10px; align-self: center; z-index: 5; padding: 5px 12px; border-radius: 999px; border: 1px solid rgba(43, 39, 35, 0.14); background: rgba(250, 248, 244, 0.92); backdrop-filter: blur(8px); color: #2b2723; font-size: 12px; font-weight: 500; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08); }
-.cw-jump-bottom:hover { background: #fff; border-color: rgba(43, 39, 35, 0.24); }
 .cw-thread > * { flex-shrink: 0; }
 .cw .cw-thread .bubble { display: block; box-sizing: border-box; width: auto; max-width: 88%; margin: 0; padding: 0; border: 0; border-radius: 0; font-size: 15.5px; line-height: 1.55; color: inherit; background: none; animation: cw-rise .3s; }
 .cw .cw-thread .bubble.agent { align-self: flex-start; }
@@ -208,4 +206,4 @@
 @keyframes cw-spin { to { transform: rotate(360deg); } }
 @keyframes cw-wave { 0%, 80%, 100% { opacity: .22; transform: scale(.92); } 35% { opacity: 1; transform: scale(1.05); } }
 
-.cw .cw-starting { display: flex; align-items: center; gap: 8px; color: var(--mut); font-size: 15.5px; }
+.cw .cw-starting { display: flex; align-items: center; gap: 8px; color: var(--mut); font-size: 15.5px; line-height: 1.55; }

@@ -42,7 +42,7 @@ export function ChatPane({
   session, loaded, queue, draft, setDraft, inputRef, busy, canCompose, canSend, canCancel, willQueue,
   onSend, onStop, onPermission, windows, theme, tabIds, onOpenAsTab, onShowTab, setup,
 }: ChatPaneProps) {
-  const { scrollRef, contentRef, isAtBottom, scrollToBottom } = useStickToBottom({
+  const { scrollRef, contentRef } = useStickToBottom({
     initial: "instant",
     resize: "instant",
   });
@@ -120,15 +120,6 @@ export function ChatPane({
           thinking && <Dots />
         )}
         </div>
-        {!isAtBottom && (
-          <button
-            type="button"
-            className="cw-jump-bottom"
-            onClick={() => scrollToBottom()}
-          >
-            ↓ New messages
-          </button>
-        )}
       </div>
 
       <FollowUpQueue
