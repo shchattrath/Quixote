@@ -8,7 +8,6 @@ module.exports = {
     extraResource: [
       path.resolve(__dirname, "staged-resources", "wwwroot"),
       path.resolve(__dirname, "staged-resources", "runner"),
-      path.resolve(__dirname, "staged-resources", "mcp-bridge"),
     ],
     ignore: [
       /^\/staged-resources/,

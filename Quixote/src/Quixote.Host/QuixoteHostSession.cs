@@ -262,6 +262,8 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         await WriteJsonAsync(res, 200, new
         {
           status = "ok",
+          // Where an agent starts when the working directory box is left blank.
+          defaultCwd = Directory.GetCurrentDirectory(),
           providers = ProviderCatalog.BuiltIn.Values.Select(p => new
           {
             id = p.Id,

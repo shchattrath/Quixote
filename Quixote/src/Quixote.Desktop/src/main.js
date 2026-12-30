@@ -5,6 +5,7 @@ const {
   RunnerSupervisor,
   buildCspForRequest,
   buildRuntimeEnvironment,
+  ensureWorkspace,
   isAllowedExternalUrl,
   isPopoutUrl,
   resolveRuntimePaths,
@@ -305,16 +306,17 @@ async function boot() {
     extraArgs.push("--no-external-integrations");
   }
 
-  supervisor = new RunnerSupervisor({
-    ...runtimePaths,
-    env: buildRuntimeEnvironment(),
-    extraArgs,
-    onUnexpectedExit: (message) => {
-      showErrorScreen("Quixote backend stopped unexpectedly", message);
-    },
-  });
-
   try {
+    supervisor = new RunnerSupervisor({
+      ...runtimePaths,
+      env: buildRuntimeEnvironment(),
+      cwd: app.isPackaged ? ensureWorkspace(app.getPath("home")) : undefined,
+      extraArgs,
+      onUnexpectedExit: (message) => {
+        showErrorScreen("Quixote backend stopped unexpectedly", message);
+      },
+    });
+
     const readyUrl = await supervisor.start();
     allowedOrigin = new URL(readyUrl).origin;
     supervisor.sendUiToken(uiApprovalToken);

@@ -35,6 +35,7 @@ export interface ProviderInfo {
 export interface HealthResponse {
   status: string;
   providers: ProviderInfo[];
+  defaultCwd?: string;
 }
 
 export interface SessionMessage {

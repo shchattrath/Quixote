@@ -112,18 +112,12 @@ jobs:
           if-no-files-found: ignore
 
   desktop-package:
-    if: github.event_name == 'workflow_dispatch'
     name: Desktop Package & Smoke (${{ matrix.label }})
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            label: Windows x64
-            rid: win-x64
-          - os: macos-15
-            label: macOS ARM64
-            rid: osx-arm64
+        # Pull requests package macOS only; a manual run covers both platforms.
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-15","label":"macOS ARM64","rid":"osx-arm64"}]' || '[{"os":"windows-latest","label":"Windows x64","rid":"win-x64"},{"os":"macos-15","label":"macOS ARM64","rid":"osx-arm64"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     defaults:
@@ -157,5 +151,13 @@ jobs:
           QUIXOTE_RID: ${{ matrix.rid }}
         run: npm run package
 
+      - name: Check the packaged Mac app is complete
+        if: runner.os == 'macOS'
+        run: |
+          resources=out/Quixote-darwin-arm64/Quixote.app/Contents/Resources
+          test -x "$resources/runner/Quixote.Runner"
+          test -f "$resources/wwwroot/index.html"
+
       - name: Run packaged desktop smoke suite
+        if: github.event_name == 'workflow_dispatch'
         run: npm run test:smoke
