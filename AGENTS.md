@@ -68,6 +68,7 @@ If no new tests were added, explain why under `# Testing` and list the exact che
   - **Isolated Worktrees:** Every agent working on a code task must create its own temporary `git worktree` for its feature branch instead of editing the shared repo checkout directly, and remove the worktree once merged.
 - **Framing & Secrets:** Quixote owns agent framing, system prompts, and room notes. Secrets, OAuth,
   API keys, and credentials stay owned by `AgentEngine/`.
+- **No unasked extras:** Add nothing new the user can see or click unless the user asked for it in their own words. When a feature is added or removed, don't add weird front-end elements to indicate that unless it's deeply relevant or an actual button is needed. Prioritize minimal bloat.
 - **Keep changes minimal:** Make the smallest complete change; avoid unrequested abstractions, demo/mock code, or bloat.
 - **Use Ponytail:** Always use the ponytail skill for audits, before merging please follow the review process documented in the review section
 
