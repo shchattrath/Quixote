@@ -1,18 +1,23 @@
-# Quixote
-WIP
+How people will interact with computers in the future is hard to predict, but I find it fascinating to think about.
 
-A personal project of mine, more details once ready!
+I recently rewatched Dune: Part Two ahead of Dune 3's release. The near-total absence of computer interfaces on Arrakis got me wondering how we'll interact with technology decades from now. This repo isn't an attempt to answer that long-term question. It's my attempt to redesign how I interact with computers today. Mostly, it's a place for me to build my ideal agent harness, one that has everything.
 
-## Build the Mac app
+One day, while hopping between CLI sessions, I realized it'd be nice to have my own Claude Code–style UX that I could use and extend myself. I work with dozens of agents day to day, and staring at all their messages gets exhausting. At some point I started wondering: if I have 90% faith in what my agents generate, do I even need to read every thought?
 
-Needs an Apple silicon Mac, Node 22 and the .NET 10 SDK.
+That led me to realize chat isn't always the best interface. Say you're spinning up your project on a Kubernetes cluster. Do you really need to see the agent's entire inner monologue about the standup? Or would a progress bar like this work better?
 
-```sh
-cd Quixote/src/Quixote.Desktop && npm ci && npm run package
-```
+[INCLUDE MOCK 1 HERE]
 
-The app is `Quixote/src/Quixote.Desktop/out/Quixote-darwin-arm64/Quixote.app`; copy it to `~/Applications`.
+Another example: I'm confident enough in my agents' skills and instructions that I'm often completely hands-off for the whole development cycle of the work items I assign. I write a high-level spec and let the agent do its job.
 
-- Agents start in `~/Quixote Workspace`, which the app creates. To use a project, type its full path in the working directory box.
-- Agent CLIs are found in Homebrew, `~/.local/bin`, `~/.npm-global`, Volta and asdf. CLIs installed only under nvm or fnm are not found.
-- It is not signed or notarized, so it is for the machine that built it.
+If I'm doing this across several lead agents at once, do I really need to jump between separate chat windows? Or would a factory-style dashboard work better?
+
+[INCLUDE MOCK 2 HERE]
+
+These are just two common cases where chatting with your agent isn't always necessary. There are dozens more depending on your use case, and they span disciplines. A 3D or UX designer, for example, might prefer to prompt visually.
+
+Quixote is meant to become my personal operations center: one place to do everything development-related, in a way that's easy to track.
+
+Its main interface is, well, chat. But the more you use it, the more you can create new agent interfaces and start relying on them, saving them, templating them, and building them into how you work. The concept is simple. I call them "windows": programmable UXs with their own custom harness logic, specced by the user and the agent, and displayed in a way the user curates themselves.
+
+Concepts like this usually fall flat and start to feel "sloppy." I think the main reason is a lack of stylistic consistency. That's why Quixote prioritizes aesthetics. The goal is a smooth experience that still feels like a real application, not a bunch of vibe-coded boxes glued together.
