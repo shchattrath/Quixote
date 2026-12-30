@@ -37,8 +37,8 @@
   --card-shadow: 0 3px 16px rgba(70, 61, 48, 0.025);
   --bubble-shadow: 0 5px 18px rgba(70, 61, 48, 0.035);
   --radius: 10px;
-  --serif: "Source Serif 4", Georgia, serif;
-  --sans: "Inter", system-ui, sans-serif;
+  --serif: "Bitter", Georgia, serif;
+  --sans: "Bitter", Georgia, serif;
   --mono: "JetBrains Mono", Consolas, monospace;
   --dur-fast: 120ms;
   --dur-base: 180ms;
@@ -176,7 +176,7 @@ body {
   color: var(--ink);
   background-color: var(--canvas);
   background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.035'/%3E%3C/svg%3E");
-  font: 14px/1.5 var(--sans);
+  font: 500 14px/1.5 var(--sans);
   -webkit-font-smoothing: antialiased;
 }
 
