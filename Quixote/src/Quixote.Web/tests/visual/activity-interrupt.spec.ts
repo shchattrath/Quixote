@@ -176,15 +176,14 @@ test("Activity Stack collapses/expands and shows working dots while Working", as
   // First turn's 4 activity items are grouped into one collapsed ActivityStack
   const stack = page.getByTestId("activity-stack:t1");
   await expect(stack).toBeVisible();
-  const toggle = stack.locator("button.activity-stack-toggle");
+  const toggle = stack.locator("button.cw-steps-head");
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(toggle).toContainText("4 steps");
-  await expect(toggle).toContainText("qx win html");
 
   // Expand to inspect all 4 steps
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
-  await expect(stack.locator("ol.activity-stack-list li")).toHaveCount(4);
+  await expect(stack.locator("ol li")).toHaveCount(4);
   await expect(stack).toContainText("castle.html");
 
   // Final assistant reply stays standalone outside the stack
@@ -483,7 +482,7 @@ test("expanded Activity Stack shows full multi-line plan steps and marks interru
   await expect(stack).toHaveAttribute("data-tone", "interrupted");
 
   // Expanding shows both lines of the multi-line plan and marks the pending tool as interrupted
-  await stack.locator("button.activity-stack-toggle").click();
+  await stack.locator("button.cw-steps-head").click();
   await expect(stack).toContainText("- [completed] Read file");
   await expect(stack).toContainText("- [in_progress] Review edits");
   await expect(stack.getByTestId("message:tool:tc-pending")).toContainText("interrupted");

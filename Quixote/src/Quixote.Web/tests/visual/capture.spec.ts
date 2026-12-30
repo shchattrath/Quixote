@@ -71,7 +71,7 @@ test("sends a prompt and allows cancel while prompt is in flight", async ({ page
   await expect(page.getByTestId("connection-status")).toHaveAttribute("data-state", "Ready");
   const activityStack = page.getByTestId("activity-stack:m1");
   await expect(activityStack).toBeVisible();
-  await activityStack.locator("button.activity-stack-toggle").click();
+  await activityStack.locator("button.cw-steps-head").click();
   await expect(page.getByTestId("message:thought:m1")).toBeVisible();
   await expect(page.getByTestId("message:tool:t1")).toContainText("git status");
   await expect(page.getByTestId("message:assistant:m3")).toContainText("Everything is clean.");

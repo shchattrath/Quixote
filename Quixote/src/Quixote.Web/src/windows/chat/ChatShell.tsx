@@ -25,7 +25,12 @@ const still = () => window.matchMedia("(prefers-reduced-motion: reduce)").matche
  * The chat window's frame: the side bar, the name on top, and the preview of another chat.
  * It stays while chats are switched; the open chat draws its conversation into `slotRef`.
  */
-export function ChatShell({ chat, onOpen, slotRef }: { chat: string; onOpen: (id: string) => void; slotRef: Ref<HTMLDivElement> }) {
+export function ChatShell({ chat, onOpen, slotRef, onSettings }: {
+  chat: string;
+  onOpen: (id: string) => void;
+  slotRef: Ref<HTMLDivElement>;
+  onSettings: (id: string) => void;
+}) {
   const [list, setList] = useState<ThreadList | null>(null);
   const [expanded, setExpanded] = useState(savedOpen);
   const [peek, setPeek] = useState<{ id: string; from: "agent" | "mouse" | "keys" } | null>(null);
@@ -276,7 +281,7 @@ export function ChatShell({ chat, onOpen, slotRef }: { chat: string; onOpen: (id
   };
   const showMenu = (id: string, row: number) => {
     const { offsetTop, scrollTop } = scroller.current!;
-    const top = Math.min(offsetTop + LIST_TOP + STEP * row - scrollTop + 40, root.current!.clientHeight - 70);
+    const top = Math.min(offsetTop + LIST_TOP + STEP * row - scrollTop + 40, root.current!.clientHeight - 100);
     setMenu(menu?.id === id ? null : { id, top });
   };
   const closeMenu = () => {
@@ -431,7 +436,8 @@ export function ChatShell({ chat, onOpen, slotRef }: { chat: string; onOpen: (id
           style={{ top: menu.top }}
           onBlur={(e) => e.relatedTarget && !e.currentTarget.contains(e.relatedTarget) && setMenu(null)}
         >
-          <button type="button" autoFocus onClick={() => startRename(menu.id)}>Rename</button>
+          <button type="button" autoFocus onClick={() => { open(menu.id); onSettings(menu.id); }}>Chat Settings…</button>
+          <button type="button" onClick={() => startRename(menu.id)}>Rename</button>
           <button type="button" onClick={() => remove(menu.id)}>Delete</button>
         </div>
       )}

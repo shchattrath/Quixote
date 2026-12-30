@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("a blank working directory box shows which folder the agent will use", async ({ page }) => {
+test("an unchosen starting directory shows which folder the agent will use", async ({ page }) => {
   await page.route("**/api/health", (route) =>
     route.fulfill({
       contentType: "application/json",
@@ -20,6 +20,6 @@ test("a blank working directory box shows which folder the agent will use", asyn
   await page.goto("/");
 
   const box = page.getByTestId("cwd-input");
-  await expect(box).toHaveAttribute("placeholder", "Quixote Workspace");
+  await expect(box).toHaveText("Quixote Workspace");
   await expect(box).toHaveAttribute("title", "Working directory: /Users/sam/Quixote Workspace");
 });

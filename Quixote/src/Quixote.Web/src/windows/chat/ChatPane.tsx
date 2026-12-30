@@ -1,11 +1,11 @@
-import { memo, useEffect, useMemo, useRef, type RefObject } from "react";
-import { ActivityStack } from "../../ActivityStack";
+import { memo, useEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
 import { MessageItem } from "../../ChatParts";
 import { FollowUpQueue } from "../../FollowUpQueue";
 import { groupTranscriptItems } from "../../sessionState";
 import type { ChatWindow, SessionSnapshot } from "../../types";
 import type { useFollowUpQueue } from "../../useFollowUpQueue";
 import { Ask, Dots } from "./Ask";
+import { Steps } from "./Steps";
 
 // A long chat must not be drawn again for every word that streams in.
 const Message = memo(MessageItem);
@@ -32,12 +32,14 @@ export interface ChatPaneProps {
   tabIds: string[];
   onOpenAsTab: (window: ChatWindow) => void;
   onShowTab: (id: string) => void;
+  /** Shown in place of the conversation while there is none. */
+  setup: ReactNode;
 }
 
 /** One chat's conversation and message box. */
 export function ChatPane({
   session, loaded, queue, draft, setDraft, inputRef, busy, canCompose, canSend, canCancel, willQueue,
-  onSend, onStop, onPermission, windows, theme, tabIds, onOpenAsTab, onShowTab,
+  onSend, onStop, onPermission, windows, theme, tabIds, onOpenAsTab, onShowTab, setup,
 }: ChatPaneProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -79,6 +81,10 @@ export function ChatPane({
   const thinking = working && items[items.length - 1]?.kind !== "activity";
   const stop = canCancel && !draft.trim();
   const unable = stop ? busy : willQueue ? !canCompose : busy || !canSend;
+  const turnActive = state === "Working" || state === "WaitingPermission" || state === "Stalled";
+  const lastSteps = items.map((item) => item.kind).lastIndexOf("activity");
+  const lastUser = items.map((item) => item.kind === "message" && item.message.role === "user").lastIndexOf(true);
+  let cards = 0; // ids change when a finished turn is read back; a card's place does not, so it can fold
 
   return (
     <>
@@ -93,7 +99,7 @@ export function ChatPane({
           atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
         }}
       >
-        {loaded && messages.length === 0 && !working && state !== "Starting" && <div className="cw-hello">What can I help with?</div>}
+        {loaded && messages.length === 0 && !working && state !== "Starting" && setup}
         {items.map((item, index) => {
           if (item.kind !== "activity")
             return (
@@ -108,15 +114,15 @@ export function ChatPane({
                 onShowTab={onShowTab}
               />
             );
-          const trailing = index === items.length - 1;
+          const next = items[index + 1];
           return (
-            <ActivityStack
-              key={`activity:${item.id}`}
+            <Steps
+              key={`steps:${cards++}`}
               id={item.id}
               items={item.items}
-              isWorking={trailing && state === "Working"}
-              isActiveTurn={trailing && (state === "Working" || state === "WaitingPermission" || state === "Stalled")}
-              highlightLatestThought={trailing && state === "WaitingPermission" && pendingPermissions.length > 0}
+              live={turnActive && index === lastSteps && index > lastUser}
+              endedAt={next?.kind === "message" ? next.message.timestamp : undefined}
+              waiting={state === "WaitingPermission" && pendingPermissions.length > 0}
             />
           );
         })}

@@ -9,7 +9,7 @@ test("a long chat with activity rows cannot be scrolled past the input", async (
     { id: `a${i}`, role: "assistant", text: "Done.\n\nMore.\n\nMore.", timestamp },
   ]).flat();
   await page.reload();
-  await expect(page.locator(".activity-stack")).toHaveCount(20);
+  await expect(page.locator(".cw-steps")).toHaveCount(20);
   const spill = await page.evaluate(() =>
     [...document.querySelectorAll<HTMLElement>(".dock-host *")]
       .filter((el) => !el.matches(".cw-thread, .sr-only") && !el.closest(".cw-thread"))

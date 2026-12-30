@@ -1,5 +1,6 @@
 import { ChatPane } from "./windows/chat/ChatPane";
 import { ChatShell } from "./windows/chat/ChatShell";
+import { ChatSettings, Setup } from "./windows/chat/Setup";
 import { keptChat, leaveChat } from "./keptChat";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Square } from "lucide-react";
@@ -83,6 +84,9 @@ function stateTone(state: ConnectionState): "ok" | "warn" | "danger" | "idle" {
   return "idle";
 }
 
+// The header of a chat still being read shows what was last known, so switching chats does not flash "Offline".
+let lastState: ConnectionState = "Offline";
+
 interface ChatSessionProps {
   chat: string;
   /** The place inside the Chat tab where this chat's conversation is drawn. */
@@ -96,10 +100,12 @@ interface ChatSessionProps {
   onShowTab: (id: string) => void;
   theme: Theme;
   onToggleTheme: () => void;
+  settingsOpen: boolean;
+  onCloseSettings: () => void;
 }
 
 // Everything that belongs to one chat. Switching replaces it; tabs and windows outside it stay.
-function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onWindowTab, onOpenAsTab, tabIds, onShowTab, theme, onToggleTheme }: ChatSessionProps) {
+function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onWindowTab, onOpenAsTab, tabIds, onShowTab, theme, onToggleTheme, settingsOpen, onCloseSettings }: ChatSessionProps) {
   const [api] = useState(() => chatApi(chat));
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [session, setSession] = useState<SessionSnapshot>(EMPTY_SESSION);
@@ -116,10 +122,10 @@ function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onWindowTab
     };
   }, [session.sessionId, session.messages]);
   const [loaded, setLoaded] = useState(false);
-  const [providerId, setProviderId] = useState("");
-  const [cwd, setCwd] = useState("");
-  const [defaultCwd, setDefaultCwd] = useState("");
   const [kept] = useState(() => keptChat(chat));
+  const [providerId, setProviderId] = useState(kept.providerId ?? "");
+  const [cwd, setCwd] = useState(kept.cwd ?? "");
+  const [defaultCwd, setDefaultCwd] = useState("");
   const [draft, showDraft] = useState(kept.draft);
   const setDraft = useCallback((next: string | ((current: string) => string)) => {
     kept.draft = typeof next === "function" ? next(kept.draft) : next;
@@ -439,6 +445,20 @@ function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onWindowTab
     session.state === "Starting" ||
     session.state === "Stalled";
 
+  const known = loaded || session.state !== EMPTY_SESSION.state; // events can arrive before the first read
+  if (known) lastState = kept.state = session.state;
+  const shownState = known ? session.state : (kept.state ?? lastState);
+
+  const setup = {
+    providers,
+    providerId: (isRunning && session.providerId) || providerId,
+    cwd: (isRunning && session.cwd) || cwd,
+    defaultCwd,
+    disabled: isRunning || busy,
+    onProvider: (id: string) => setProviderId((kept.providerId = id)),
+    onFolder: (path: string) => setCwd((kept.cwd = path)),
+  };
+
   const bannerText =
     error ||
     // Starting, and a request waiting for you, are shown in the conversation itself.
@@ -451,52 +471,25 @@ function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onWindowTab
         <div className="overlay-brand">
           <strong>Quixote</strong>
           <span
-            className={`pill status-pill tone-${stateTone(session.state)}`}
+            className={`pill status-pill tone-${stateTone(shownState)}`}
             data-testid="connection-status"
-            data-state={session.state}
+            data-state={shownState}
             role="status"
             aria-live="polite"
           >
             <i className="dot" aria-hidden="true" />
-            {STATE_LABELS[session.state]}
+            {STATE_LABELS[shownState]}
           </span>
         </div>
 
         <div className="overlay-controls">
-          <select
-            className="input compact-input"
-            aria-label="Provider"
-            data-testid="provider-select"
-            title={providers.find((provider) => provider.id === providerId)?.displayName || providerId || "Provider"}
-            value={(isRunning && session.providerId) || providerId}
-            disabled={isRunning || busy}
-            onChange={(event) => setProviderId(event.target.value)}
-          >
-            {providers.map((provider) => (
-              <option key={provider.id} value={provider.id}>
-                {provider.displayName}
-              </option>
-            ))}
-          </select>
-
-          <input
-            className="input compact-input cwd-input"
-            aria-label="Working directory"
-            data-testid="cwd-input"
-            title={cwd && cwd !== "." ? cwd : `Working directory: ${defaultCwd || "."}`}
-            placeholder={defaultCwd.split(/[\\/]/).filter(Boolean).pop() ?? "Working directory (.)"}
-            value={cwd}
-            disabled={isRunning || busy}
-            onChange={(event) => setCwd(event.target.value)}
-          />
-
           {/* No Start button: sending a message starts the session. */}
-          {isRunning && (
+          {shownState !== "Offline" && shownState !== "Error" && shownState !== "AuthRequired" && (
             <button
               type="button"
               className="btn"
               data-testid="session-stop"
-              disabled={busy}
+              disabled={busy || !known}
               onClick={() => {
                 inputRef.current?.focus(); // this button disappears; keep keyboard focus
                 void handleStop();
@@ -546,6 +539,7 @@ function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onWindowTab
       )}
 
       {createPortal(
+        <>
         <ChatPane
           session={session}
           loaded={loaded}
@@ -566,7 +560,18 @@ function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onWindowTab
           tabIds={tabIds}
           onOpenAsTab={onOpenAsTab}
           onShowTab={onShowTab}
-        />,
+          setup={<Setup {...setup} head="Select a provider and starting directory" />}
+        />
+        {settingsOpen && (
+          <ChatSettings
+            {...setup}
+            onClose={() => {
+              onCloseSettings();
+              inputRef.current?.focus();
+            }}
+          />
+        )}
+        </>,
         slot,
       )}
     </>
@@ -581,6 +586,7 @@ export default function App() {
   const [showRequest, setShowRequest] = useState({ id: "", n: 0 });
   const [windows, setWindows] = useState<Record<string, ChatWindow>>({});
   const [tabsRestored, setTabsRestored] = useState(false);
+  const [settingsFor, setSettingsFor] = useState<string | null>(null); // "" is the first chat's id
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -731,6 +737,8 @@ export default function App() {
             onShowTab={handleShowTab}
             theme={theme}
             onToggleTheme={toggleTheme}
+            settingsOpen={settingsFor === chat}
+            onCloseSettings={() => setSettingsFor(null)}
           />
         </PrivilegedChatWindow>
       )}
@@ -743,7 +751,7 @@ export default function App() {
           onCloseWindow={handleCloseWorkspaceWindow}
           chat={
             <PrivilegedChatWindow threadId={chat}>
-              <ChatShell chat={chat} onOpen={openChat} slotRef={setSlot} />
+              <ChatShell chat={chat} onOpen={openChat} slotRef={setSlot} onSettings={setSettingsFor} />
             </PrivilegedChatWindow>
           }
           renderWindow={(win) => <SubwindowRunner window={win} live={windows[win.id]} theme={theme} onClose={handleCloseWorkspaceWindow} showRequest={showRequest.id === win.id ? showRequest.n : 0} />}

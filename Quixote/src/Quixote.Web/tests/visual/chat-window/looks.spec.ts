@@ -61,6 +61,7 @@ for (const width of [420, 700, 1100]) {
       await page.getByTestId("chat-row-trip").getByLabel(/^Options/).click();
       await demo.locator(".row", { hasText: "Trip ideas" }).hover();
       await demo.locator(".row", { hasText: "Trip ideas" }).locator(".more").click();
+      await run(demo, `document.querySelector("#menu").insertAdjacentHTML("afterbegin","<button>Chat Settings…</button>")`);
       await expect(page.getByText("Rename")).toBeVisible();
       await same("options", { stop: true });
       await page.keyboard.press("Escape");
@@ -74,7 +75,10 @@ for (const width of [420, 700, 1100]) {
       await same("new reply", { stop: true });
       await page.getByTestId("new-chat").click();
       await demo.locator(".new").click();
-      await expect(page.getByText("What can I help with?")).toBeVisible();
+      // The setup card took the greeting's place, so both are left out of the comparison.
+      await expect(page.getByText("Select a provider and starting directory")).toBeVisible();
+      await page.addStyleTag({ content: ".cw-thread > .cw-setup { visibility: hidden }" });
+      await demo.addStyleTag({ content: ".hello { visibility: hidden }" });
       await expect(page.getByTestId("chat-input")).toBeFocused();
       await expect(demo.locator("main input")).toBeFocused();
       await page.getByTestId("chat-title").hover();

@@ -1,0 +1,107 @@
+import { useEffect, useId, useRef, useState } from "react";
+import { deriveTone, findLatestThought, formatActivityLabel } from "../../ActivityStack";
+import type { SessionMessage } from "../../types";
+
+const KINDS: Record<string, string> = { read: "read", search: "search", execute: "run", edit: "edit", delete: "delete", move: "move", fetch: "fetch", think: "think" };
+const seconds = (from: number, to: number) => (Number.isFinite(to - from) ? `${Math.max(0, Math.round((to - from) / 1000))}s` : "");
+
+// A step that arrives while the agent works slides in the way a new chat does in the side bar, and its square pops.
+const arrive = (row: HTMLLIElement) => {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  row.animate({ height: ["0px", `${row.offsetHeight}px`], paddingBlock: ["0px", "7px"], opacity: [0, 1], transform: ["translateX(-26px)", "none"] },
+    { duration: 400, easing: "cubic-bezier(.22, 1, .36, 1)" });
+  row.querySelector("i")!.animate({ transform: ["scale(2.6)", "none"], opacity: [0, 1] }, { duration: 300, delay: 150, fill: "backwards" });
+  // The row grows after the chat has scrolled, so follow it if the reader was at the bottom.
+  const thread = row.closest(".cw-thread");
+  if (thread && thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80) {
+    const end = performance.now() + 450;
+    const follow = () => { thread.scrollTop = thread.scrollHeight; if (performance.now() < end) requestAnimationFrame(follow); };
+    follow();
+  }
+};
+
+/** What the agent did for one reply: open while its turn runs, then folded to one line that reopens. */
+export function Steps({ id, items, live, endedAt, waiting }: {
+  id: string;
+  items: SessionMessage[];
+  /** This card's turn is still going. */
+  live: boolean;
+  /** When what followed the steps began, if anything has. */
+  endedAt?: string;
+  /** A permission request is up: a folded card still shows the latest reasoning. */
+  waiting: boolean;
+}) {
+  const [picked, setPicked] = useState<boolean | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [stopped, setStopped] = useState<number>();
+  const wasLive = useRef(live);
+  const panel = useId();
+  const open = picked ?? live;
+  const fresh = useRef(false);
+  const mounted = useRef(false);
+  fresh.current = live && (mounted.current || items.length === 1); // a card reopened mid-turn shows its steps as they were
+  useEffect(() => { mounted.current = true; }, []);
+  const [enter] = useState(() => (row: HTMLLIElement | null) => { if (row && fresh.current) arrive(row); });
+  const running = live && !endedAt;
+
+  useEffect(() => {
+    if (wasLive.current && !live) {
+      setStopped(Date.now());
+      setPicked(null);
+    }
+    wasLive.current = live;
+  }, [live]);
+
+  useEffect(() => {
+    if (!running) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [running]);
+
+  const tone = deriveTone(items, live, live);
+  const end = endedAt ? Date.parse(endedAt) : running ? now : (stopped ?? NaN);
+  const count = items.length === 1 ? "1 step" : `${items.length} steps`;
+  const took = seconds(Date.parse(items[0].timestamp), end);
+  const outcome = tone === "error" ? "failed" : tone === "interrupted" ? "interrupted" : took && `done in ${took}`;
+  const thought = waiting && !open ? findLatestThought(items) : undefined;
+
+  return (
+    <section className={`cw-steps${open ? "" : " is-shut"}${live ? " is-live" : ""}`} data-testid={`activity-stack:${id}`} data-tone={tone}>
+      <button type="button" className="cw-steps-head" aria-expanded={open} aria-controls={panel} onClick={() => setPicked(!open)}>
+        <b>{live ? "Working" : count}</b>
+        <span>{live ? count : outcome}</span>
+      </button>
+      {thought && (
+        <div className="activity-stack-reasoning" data-testid="activity-stack-reasoning" role="region" aria-label="Agent reasoning" tabIndex={0}>
+          {thought.text.trim()}
+        </div>
+      )}
+      <div className="cw-steps-body">
+        <ol id={panel}>
+          {items.map((item, index) => {
+            const tool = item.role === "tool";
+            const pending = item.toolStatus === "running" || item.toolStatus === "pending";
+            const failed = item.toolStatus === "error" || item.toolStatus === "failed";
+            const current = running && index === items.length - 1;
+            const note = failed ? "failed" : pending && !live ? "interrupted" : "";
+            const next = items[index + 1];
+            return (
+              <li
+                key={index} // ids can change when read back; a row must not arrive twice
+                ref={enter}
+                className={[current && "is-now", failed && "is-failed"].filter(Boolean).join(" ")}
+                data-testid={tool ? `message:tool:${item.toolCallId ?? item.id}` : `message:${item.role}:${item.id}`}
+              >
+                <i aria-hidden />
+                <code>{tool ? (KINDS[item.toolKind ?? ""] ?? "tool") : item.role === "thought" ? "think" : "info"}</code>
+                <span title={item.text.trim()}>{tool ? formatActivityLabel(item).summary : item.text.trim().replace(/^Info:\s*/i, "")}</span>
+                <time>{note || seconds(Date.parse(item.timestamp), next ? Date.parse(next.timestamp) : end)}</time>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+    </section>
+  );
+}

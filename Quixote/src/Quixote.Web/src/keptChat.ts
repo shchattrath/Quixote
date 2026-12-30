@@ -3,6 +3,9 @@ import { newQueueStore, type QueueStore } from "./useFollowUpQueue";
 
 interface Kept {
   draft: string;
+  /** Picked for this chat and not yet used by a session. */
+  state?: import("./types").ConnectionState; providerId?: string;
+  cwd?: string;
   queue: QueueStore;
   /** Redraws the composer showing this chat now, which may not be the one that started a send. */
   show?: (draft: string) => void;
