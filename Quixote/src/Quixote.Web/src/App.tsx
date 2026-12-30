@@ -12,6 +12,7 @@ import { ComposerSendButton, MessageItem, PermissionCard } from "./ChatParts";
 import { SettingsMenu } from "./SettingsMenu";
 import { SubwindowRunner } from "./SubwindowRunner";
 import { DockWorkspace } from "./DockWorkspace";
+import { PrivilegedChatWindow } from "./windows/chat";
 import {
   closeWorkspaceWindow,
   createInitialWorkspaceState,
@@ -903,10 +904,10 @@ export default function App() {
           onSelectWindow={handleSelectWorkspaceWindow}
           onCloseWindow={handleCloseWorkspaceWindow}
           chat={
-            <>
+            <PrivilegedChatWindow>
               <ChatList onOpen={openChat} />
               <div className="chat-main" ref={setSlot} />
-            </>
+            </PrivilegedChatWindow>
           }
           renderWindow={(win) => <SubwindowRunner window={win} live={windows[win.id]} theme={theme} onClose={handleCloseWorkspaceWindow} showRequest={showRequest.id === win.id ? showRequest.n : 0} />}
         />

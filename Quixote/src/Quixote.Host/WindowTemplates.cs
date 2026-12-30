@@ -28,7 +28,7 @@ public sealed class WindowTemplates
     foreach (var folder in Directory.GetDirectories(root))
     {
       var name = Path.GetFileName(folder);
-      if (name.StartsWith('_'))
+      if (name.StartsWith('_') || ReservedWindows.IsReserved(name))
       {
         continue;
       }
@@ -149,10 +149,17 @@ public sealed class WindowTemplates
     }
   }
 
-  private Entry Find(string name) =>
-    _entries.TryGetValue(name, out var entry)
+  private Entry Find(string name)
+  {
+    if (ReservedWindows.IsReserved(name))
+    {
+      throw new ArgumentException($"Window type '{name}' is reserved and cannot be used as a template.");
+    }
+
+    return _entries.TryGetValue(name, out var entry)
       ? entry
       : throw new KeyNotFoundException($"Template '{name}' not found. Try `qx win templates <words>`.");
+  }
 
   private static string[] Words(string text) =>
     text.ToLowerInvariant()

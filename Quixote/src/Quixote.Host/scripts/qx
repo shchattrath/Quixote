@@ -72,6 +72,53 @@ case "$SUB" in
     ID="${1:?Missing window id}"
     exec curl --fail-with-body -sS -X DELETE -H "$AUTH" -H "$THREAD_HDR" "$BASE/$ID"
     ;;
+  publish)
+    ID="${1:?Missing window id}"
+    shift
+    DIR=""
+    TITLE=""
+    HEIGHT=""
+    PLACEMENT=""
+    BUMP=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --dir) DIR="${2:?Missing value for --dir}"; shift 2 ;;
+        --title) TITLE="${2:?Missing value for --title}"; shift 2 ;;
+        --height) HEIGHT="${2:?Missing value for --height}"; shift 2 ;;
+        --placement) PLACEMENT="${2:?Missing value for --placement}"; shift 2 ;;
+        --bump) BUMP="true"; shift ;;
+        *) echo "Unknown option for publish: $1" >&2; exit 2 ;;
+      esac
+    done
+    : "${DIR:?--dir is required}"
+    ABS_DIR="$(cd "$DIR" 2>/dev/null && pwd || printf '%s' "$DIR")"
+    json_esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+    PAYLOAD="{\"dir\":\"$(json_esc "$ABS_DIR")\""
+    [ -n "$TITLE" ] && PAYLOAD="$PAYLOAD,\"title\":\"$(json_esc "$TITLE")\""
+    [ -n "$HEIGHT" ] && PAYLOAD="$PAYLOAD,\"height\":$HEIGHT"
+    [ -n "$PLACEMENT" ] && PAYLOAD="$PAYLOAD,\"placement\":\"$(json_esc "$PLACEMENT")\""
+    [ -n "$BUMP" ] && PAYLOAD="$PAYLOAD,\"bump\":true"
+    PAYLOAD="$PAYLOAD}"
+    printf '%s' "$PAYLOAD" | exec curl --fail-with-body -sS -X POST -H "$AUTH" -H "$THREAD_HDR" -H "Content-Type: application/json" --data-binary @- "$BASE/$ID/publish"
+    ;;
+  export)
+    ID="${1:?Missing window id}"
+    shift
+    DIR=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --dir) DIR="${2:?Missing value for --dir}"; shift 2 ;;
+        *) echo "Unknown option for export: $1" >&2; exit 2 ;;
+      esac
+    done
+    : "${DIR:?--dir is required}"
+    case "$DIR" in
+      /*) ABS_DIR="$DIR" ;;
+      *) ABS_DIR="$(pwd)/$DIR" ;;
+    esac
+    json_esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+    printf '{"dir":"%s"}' "$(json_esc "$ABS_DIR")" | exec curl --fail-with-body -sS -X POST -H "$AUTH" -H "$THREAD_HDR" -H "Content-Type: application/json" --data-binary @- "$BASE/$ID/export"
+    ;;
   html)
     ID=""
     TITLE=""

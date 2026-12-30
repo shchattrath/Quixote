@@ -115,7 +115,8 @@ public sealed class AgentThreadService : IAsyncDisposable
     if (saved is not null)
     {
       // Anchors of windows that are gone would show nothing.
-      _messages.AddRange(saved.Messages.Where(m => m.WindowId is null || _windows.Get(m.WindowId) is not null));
+      // Never drop window anchors on startup; if a window failed to load, the UI renders an error card instead.
+      _messages.AddRange(saved.Messages);
       _activeProviderId = saved.ProviderId;
       _resumeSessionId = saved.SessionId;
       _contextSent = saved.SessionId is not null;
@@ -600,6 +601,22 @@ public sealed class AgentThreadService : IAsyncDisposable
     return PublishUpsertedWindow(result, bump);
   }
 
+  public ChatWindow PublishWindowFolder(
+    string folderPath,
+    string? id = null,
+    string? title = null,
+    string? placement = null,
+    int? height = null,
+    bool bump = false,
+    IReadOnlyList<string>? libs = null)
+  {
+    var result = _windows.PublishFolder(folderPath, id, title, placement, height, libs);
+    return PublishUpsertedWindow(result, bump);
+  }
+
+  public void ExportWindowFolder(string id, string destinationDir) =>
+    _windows.ExportFolder(id, destinationDir);
+
   private ChatWindow PublishUpsertedWindow(CreateWindowResult result, bool bump)
   {
     if (result.Created)
@@ -712,6 +729,11 @@ public sealed class AgentThreadService : IAsyncDisposable
   {
     var closed = _windows.Close(id);
     _bridge.OnWindowClosed(closed.Id);
+    lock (_gate)
+    {
+      _messages.RemoveAll(m => string.Equals(m.WindowId, closed.Id, StringComparison.Ordinal));
+    }
+    Changed?.Invoke();
     BroadcastToAllChats("window_closed", new { id = closed.Id });
     return closed;
   }

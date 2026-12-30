@@ -75,6 +75,21 @@ export function MessageItem({
   if (message.role === "window") {
     const win = message.windowId ? windows?.[message.windowId] : undefined;
     if (!win) return null;
+    if (win.loadError) {
+      return (
+        <article
+          className="window-card window-card-error"
+          data-testid={`window-load-error-${win.id}`}
+          role="alert"
+        >
+          <div className="window-error-body">
+            <div className="window-error-msg">
+              <strong>{win.title || win.id}</strong>: {win.loadError}
+            </div>
+          </div>
+        </article>
+      );
+    }
     return <ChatWindowCard window={win} theme={theme} onOpenAsTab={onOpenAsTab} inTab={tabIds?.includes(win.id)} onShowTab={onShowTab} />;
   }
 

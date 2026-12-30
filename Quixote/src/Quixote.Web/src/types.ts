@@ -21,6 +21,8 @@ export interface ChatWindow {
   version: number;
   updatedAt: string;
   error?: string | null;
+  loadError?: string | null;
+  contentHash?: string | null;
   placement?: ChatWindowPlacement | null;
   displayMode?: WindowDisplayMode | null;
   frameToken?: string | null;
