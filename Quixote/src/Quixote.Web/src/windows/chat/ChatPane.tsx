@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
+import { useStickToBottom } from "use-stick-to-bottom";
 import { MessageItem } from "../../ChatParts";
 import { FollowUpQueue } from "../../FollowUpQueue";
 import { groupTranscriptItems } from "../../sessionState";
@@ -41,53 +42,12 @@ export function ChatPane({
   session, loaded, queue, draft, setDraft, inputRef, busy, canCompose, canSend, canCancel, willQueue,
   onSend, onStop, onPermission, windows, theme, tabIds, onOpenAsTab, onShowTab, setup,
 }: ChatPaneProps) {
-  const listRef = useRef<HTMLDivElement>(null);
-  const atBottom = useRef(true);
-  const programmaticScroll = useRef(false);
-  const readingAt = useRef(0);
-  const rafRef = useRef(0);
+  const { scrollRef, contentRef, isAtBottom, scrollToBottom } = useStickToBottom({
+    initial: "instant",
+    resize: "smooth",
+  });
   const { messages, pendingPermissions, state } = session;
   const last = messages[messages.length - 1];
-
-  useEffect(() => {
-    const el = listRef.current;
-    if (!el || !atBottom.current) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      el.scrollTop = el.scrollHeight;
-      return;
-    }
-    const step = () => {
-      if (!atBottom.current) return;
-      const target = el.scrollHeight - el.clientHeight;
-      const diff = target - el.scrollTop;
-      programmaticScroll.current = true;
-      if (diff <= 1) {
-        el.scrollTop = target;
-        requestAnimationFrame(() => { programmaticScroll.current = false; });
-        return;
-      }
-      el.scrollTop += diff * 0.28;
-      rafRef.current = requestAnimationFrame(step);
-    };
-    rafRef.current = requestAnimationFrame(step);
-    return () => {
-      cancelAnimationFrame(rafRef.current);
-      programmaticScroll.current = false;
-    };
-  }, [messages.length, last?.text.length, last?.windowId && windows[last.windowId]?.version, pendingPermissions.length, state]);
-
-  // A new width wraps the text again, and a hidden tab loses its place.
-  useEffect(() => {
-    const el = listRef.current!;
-    let hidden = false;
-    const observer = new ResizeObserver(() => {
-      if (el.clientHeight && atBottom.current) el.scrollTop = el.scrollHeight;
-      else if (hidden && el.clientHeight) el.scrollTop = readingAt.current;
-      hidden = !el.clientHeight;
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
 
   useEffect(() => {
     const el = inputRef.current;
@@ -115,29 +75,9 @@ export function ChatPane({
       <div
         className={`cw-thread${opening.current === messages.length ? " is-enter" : ""}`}
         data-testid="message-list"
-        ref={listRef}
-        onWheel={(e) => {
-          if (e.deltaY < 0) {
-            atBottom.current = false;
-            cancelAnimationFrame(rafRef.current);
-            programmaticScroll.current = false;
-          }
-        }}
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          if (!el.clientHeight) return; // hidden behind a tab: its numbers mean nothing
-          const prev = readingAt.current;
-          readingAt.current = el.scrollTop;
-          if (!programmaticScroll.current) {
-            if (el.scrollTop < prev) {
-              atBottom.current = false;
-              cancelAnimationFrame(rafRef.current);
-            } else if (el.scrollHeight - el.scrollTop - el.clientHeight <= 4) {
-              atBottom.current = true;
-            }
-          }
-        }}
+        ref={scrollRef}
       >
+        <div ref={contentRef} className="cw-thread-content">
         {loaded && messages.length === 0 && !working && state !== "Starting" && setup}
         {items.map((item, index) => {
           if (item.kind !== "activity")
@@ -178,6 +118,16 @@ export function ChatPane({
           </div>
         ) : (
           thinking && <Dots />
+        )}
+        </div>
+        {!isAtBottom && (
+          <button
+            type="button"
+            className="cw-jump-bottom"
+            onClick={() => scrollToBottom()}
+          >
+            ↓ New messages
+          </button>
         )}
       </div>
 
