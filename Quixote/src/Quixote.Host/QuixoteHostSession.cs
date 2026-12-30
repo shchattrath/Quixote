@@ -321,7 +321,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
             body.McpServers,
             new RuntimeStartOptions(
               body.ProviderId,
-              body.Model,
+              body.Model ?? (body.ProviderId == chat.ProviderId ? chat.ModelId : null),
               body.ReasoningEffort,
               _allowAll,
               Environment: env,
@@ -347,8 +347,8 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       {
         // Together, so a window provider slow to cancel does not delay the main stop.
         var chat = _chats.Get(req.QueryString["thread"]);
-        var windows = Task.WhenAll(chat.ListWindows(includeClosed: true).Where(w => chat.Shows(w.Id))
-          .Select(w => _windowAgents.StopTurnsAsync(w.Id, _stop.Token)).ToArray());
+        var windows = _windowAgents.StopAllTurnsAsync(
+          [.. chat.ListWindows(includeClosed: true).Select(w => w.Id).Where(chat.Shows)], _stop.Token);
         var snapshot = await chat.StopAsync(_stop.Token).ConfigureAwait(false);
         try
         {
@@ -421,9 +421,10 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
       if (path == "/api/session/model" && req.HttpMethod == "POST")
       {
+        var chat = _chats.Get(req.QueryString["thread"]);
         var body = await ReadJsonAsync<SetModelRequest>(req).ConfigureAwait(false);
-        var modelId = await _chats.Get(req.QueryString["thread"]).SetModelAsync(body.ModelId, _stop.Token).ConfigureAwait(false);
-        var snapshot = _chats.Get(req.QueryString["thread"]).GetSnapshot();
+        var modelId = await chat.SetModelAsync(body.ModelId, _stop.Token).ConfigureAwait(false);
+        var snapshot = chat.GetSnapshot();
         await WriteJsonAsync(res, 200, new
         {
           modelId,
@@ -577,9 +578,18 @@ public sealed class QuixoteHostSession : IAsyncDisposable
   };
 
   // The chat that shows the window, else the one whose agent is asking.
-  private AgentThreadService ChatFor(string? windowId, HttpListenerRequest req) =>
-    (windowId is null ? null : _chats.Showing(windowId)) ??
-    _chats.Find(req.Headers["X-Quixote-Thread"]) ?? _chats.Default;
+  private AgentThreadService ChatFor(string? windowId, HttpListenerRequest req)
+  {
+    var asking = _chats.Find(req.Headers["X-Quixote-Thread"]);
+    var showing = windowId is null ? null : _chats.Showing(windowId);
+    // Otherwise one chat's agent would silently replace another chat's window.
+    if (asking is not null && showing is not null && !asking.Shows(windowId!))
+    {
+      throw new InvalidOperationException($"Window id '{windowId}' belongs to another chat. Use a different id.");
+    }
+
+    return showing ?? asking ?? _chats.Default;
+  }
 
   private async Task ServeStaticAsync(HttpListenerResponse res, string path)
   {
@@ -940,7 +950,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       : Directory.GetCurrentDirectory();
     var startOptions = new RuntimeStartOptions(
       providerId,
-      mainSnap.CurrentModelId,
+      (mainSnap.CurrentModelId ?? chat.ModelId),
       ReasoningEffort: null,
       AllowAllActions: _allowAll,
       Environment: AgentEnvironment(chat.Id),

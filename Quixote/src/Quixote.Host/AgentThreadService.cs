@@ -89,6 +89,9 @@ public sealed class AgentThreadService : IAsyncDisposable
   private long _runtimeGeneration;
   private bool _switching;
   private bool _framingSent;
+  // The provider session has had a successful turn, so it is worth reloading.
+  private bool _contextSent;
+  private bool _disposed;
   private bool _allowAllForSession;
   private readonly bool _allowAll;
 
@@ -115,6 +118,7 @@ public sealed class AgentThreadService : IAsyncDisposable
       _messages.AddRange(saved.Messages.Where(m => m.WindowId is null || _windows.Get(m.WindowId) is not null));
       _activeProviderId = saved.ProviderId;
       _resumeSessionId = saved.SessionId;
+      _contextSent = saved.SessionId is not null;
       Cwd = saved.Cwd;
       ModelId = saved.ModelId;
     }
@@ -177,7 +181,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     lock (_gate)
     {
       FlushStreams();
-      return new SavedChat(Id, title, _messages.Where(m => m.Role is "user" or "assistant").Select(m => m.Timestamp).DefaultIfEmpty(createdAt).Max(), _activeProviderId, ModelId, Cwd, _runtime.SessionId ?? _resumeSessionId, [.. _messages]);
+      return new SavedChat(Id, title, _messages.Where(m => m.Role is "user" or "assistant").Select(m => m.Timestamp).DefaultIfEmpty(createdAt).Max(), _activeProviderId, ModelId, Cwd, _contextSent ? _runtime.SessionId ?? _resumeSessionId : null, [.. _messages]);
     }
   }
 
@@ -190,7 +194,8 @@ public sealed class AgentThreadService : IAsyncDisposable
         _runtime.State,
         _lastReason,
         _runtime.ProviderId ?? _activeProviderId,
-        _runtime.Cwd ?? Cwd,
+        // A saved folder that is gone would only make the next send fail.
+        _runtime.Cwd ?? (Directory.Exists(Cwd) ? Cwd : null),
         _runtime.SessionId,
         [.. _messages],
         [.. _pendingPermissions.Values],
@@ -213,7 +218,11 @@ public sealed class AgentThreadService : IAsyncDisposable
     await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
     try
     {
-      string[] windowsToClose = [];
+      ObjectDisposedException.ThrowIf(_disposed, this);
+      // With one chat that is every window; other chats keep theirs. Asked before taking our lock,
+      // because asking another chat takes its lock.
+      string[] windowsToClose = !reset ? [] : [.. _windows.List(includeClosed: true).Select(w => w.Id)
+        .Where(id => _shared.Chats.Keys.All(chat => chat == this || !chat.Shows(id)))];
       string? previousProviderId;
       lock (_gate)
       {
@@ -227,11 +236,9 @@ public sealed class AgentThreadService : IAsyncDisposable
 
         if (reset)
         {
-          // With one chat that is every window; other chats keep theirs.
-          windowsToClose = [.. _windows.List(includeClosed: true).Select(w => w.Id)
-            .Where(id => _shared.Chats.Keys.All(chat => chat == this || !chat.Shows(id)))];
           _messages.Clear();
           _resumeSessionId = null;
+          _contextSent = false;
           _carryOver = null;
           _lastReason = null;
           _activeProviderId = null;
@@ -239,6 +246,8 @@ public sealed class AgentThreadService : IAsyncDisposable
       }
 
       ClearPendingPermissions();
+      // Now, so a start that fails does not bring the cleared chat back after a restart.
+      if (reset) Changed?.Invoke();
 
       foreach (var id in windowsToClose)
       {
@@ -262,7 +271,7 @@ public sealed class AgentThreadService : IAsyncDisposable
         string.Equals(previousProviderId, options.ProviderId, StringComparison.OrdinalIgnoreCase);
       if (resume)
       {
-        options = options with { ResumeSessionId = _resumeSessionId };
+        options = options with { ResumeSessionId = _contextSent ? _resumeSessionId : null };
       }
 
       await _runtime.StartAsync(cwd, mcpServers, options, ct).ConfigureAwait(false);
@@ -287,19 +296,21 @@ public sealed class AgentThreadService : IAsyncDisposable
         ModelId = _runtime.CurrentModelId ?? options.Model;
         _resumeSessionId = _runtime.SessionId;
         _carryOver = null;
+        _contextSent = false;
         if (resume && _runtime.SessionResumed)
         {
           // The provider still remembers the chat, and with it the framing.
           _framingSent = true;
+          _contextSent = true;
         }
         else if (resume && Transcript() is { } transcript)
         {
           _carryOver = transcript;
-          _messages.Add(new ThreadMessage(
-            Guid.NewGuid().ToString("N"),
-            "system",
-            "Could not restore the agent's memory of this chat. It gets the saved messages with your next one, not the work behind them.",
-            DateTimeOffset.UtcNow));
+          const string lost = "Could not restore the agent's memory of this chat. It gets the recent saved messages with your next one, not the work behind them.";
+          if (!_messages.Any(m => m.Text == lost))
+          {
+            _messages.Add(new ThreadMessage(Guid.NewGuid().ToString("N"), "system", lost, DateTimeOffset.UtcNow));
+          }
         }
       }
 
@@ -431,23 +442,19 @@ public sealed class AgentThreadService : IAsyncDisposable
       }
 
       var result = await _runtime.SendPromptAsync(outboundBlocks, ct).ConfigureAwait(false);
+      var delivered = false;
       lock (_gate)
       {
-        if (_runtimeGeneration == startGeneration)
+        // A failed turn may not have reached the agent, so what it needs goes out again.
+        if (_runtimeGeneration == startGeneration && result.StopReason != "error")
         {
+          delivered = true;
           _carryOver = null;
+          _contextSent = true;
+          if (prependedFraming) _framingSent = true;
         }
       }
-      if (prependedFraming)
-      {
-        lock (_gate)
-        {
-          if (_runtimeGeneration == startGeneration)
-          {
-            _framingSent = true;
-          }
-        }
-      }
+      if (delivered) Changed?.Invoke();
       return result;
     }
     finally
@@ -563,7 +570,9 @@ public sealed class AgentThreadService : IAsyncDisposable
   {
     await _runtime.SetModelAsync(modelId, ct).ConfigureAwait(false);
     var activeModelId = _runtime.CurrentModelId ?? modelId.Trim();
+    ModelId = activeModelId;
     Broadcast("model_changed", new { modelId = activeModelId });
+    Changed?.Invoke();
     return activeModelId;
   }
 
@@ -874,6 +883,11 @@ public sealed class AgentThreadService : IAsyncDisposable
 
   public async ValueTask DisposeAsync()
   {
+    // Wait out a start in progress, so it cannot leave a provider nobody stops.
+    await _lifecycleGate.WaitAsync().ConfigureAwait(false);
+    _disposed = true;
+    _lifecycleGate.Release();
+
     _runtime.OnStateChanged -= HandleStateChanged;
     _runtime.OnTextChunk -= HandleTextChunk;
     _runtime.OnThoughtChunk -= HandleThoughtChunk;

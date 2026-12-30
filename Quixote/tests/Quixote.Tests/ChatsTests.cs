@@ -62,6 +62,18 @@ public sealed class ChatsTests : IDisposable
     await Post(http, $"/api/session/prompt?thread={ids[4]}", new { text = "me too" });
     Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/api/session?thread=nope")).StatusCode);
 
+    // One chat's agent cannot take over another chat's window.
+    var window = new { id = "todo", type = "mermaid", title = "Todo", payload = new { source = "graph LR; A-->B;" } };
+    async Task<HttpStatusCode> CreateAs(string chat)
+    {
+      using var request = new HttpRequestMessage(HttpMethod.Post, "/api/windows") { Content = JsonContent.Create(window) };
+      request.Headers.Add("X-Quixote-Thread", chat);
+      return (await http.SendAsync(request)).StatusCode;
+    }
+
+    Assert.Equal(HttpStatusCode.OK, await CreateAs(ids[1]));
+    Assert.Equal(HttpStatusCode.Conflict, await CreateAs(ids[2]));
+
     var path = Path.Combine(_data, "chats", ids[0] + ".json");
     Assert.True(File.Exists(path));
     (await http.DeleteAsync($"/api/threads/{ids[0]}")).EnsureSuccessStatusCode();

@@ -37,7 +37,6 @@ internal sealed class Chats : IAsyncDisposable
     public string? Title { get; set; }
     public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
     public DateTimeOffset LastUsed { get; set; }
-    public bool Starting { get; set; }
   }
 
   private readonly Func<IProviderRuntime> _runtimeFactory;
@@ -47,6 +46,8 @@ internal sealed class Chats : IAsyncDisposable
   private readonly string? _directory;
   private readonly object _gate = new();
   private readonly object _saveGate = new();
+  // One start at a time, so two cannot both take the last free place.
+  private readonly SemaphoreSlim _startGate = new(1, 1);
   private readonly Dictionary<string, Chat> _chats = new(StringComparer.Ordinal);
   private string _defaultId;
   private string _published = "";
@@ -186,24 +187,23 @@ internal sealed class Chats : IAsyncDisposable
   /// </summary>
   public async Task StartAsync(AgentThreadService service, Func<Task> start, CancellationToken ct)
   {
-    Chat chat;
-    Chat? idle = null;
-    lock (_gate)
-    {
-      chat = _chats.GetValueOrDefault(service.Id) ?? throw new KeyNotFoundException($"Chat '{service.Id}' not found.");
-      var running = _chats.Values.Where(c => c != chat && (c.Starting || IsLive(c.Service.State))).ToList();
-      if (running.Count >= MaxRunning)
-      {
-        idle = running.Where(c => !c.Starting && c.Service.State == RuntimeConnectionState.Ready).MinBy(c => c.LastUsed)
-          ?? throw new InvalidOperationException($"{MaxRunning} chats are already working. Wait for one to finish, or stop one.");
-      }
-
-      chat.Starting = true;
-      chat.LastUsed = DateTimeOffset.UtcNow;
-    }
-
+    await _startGate.WaitAsync(ct).ConfigureAwait(false);
     try
     {
+      Chat? idle = null;
+      lock (_gate)
+      {
+        var chat = _chats.GetValueOrDefault(service.Id) ?? throw new KeyNotFoundException($"Chat '{service.Id}' not found.");
+        var running = _chats.Values.Where(c => c != chat && IsLive(c.Service.State)).ToList();
+        if (running.Count >= MaxRunning)
+        {
+          idle = running.Where(c => c.Service.State == RuntimeConnectionState.Ready).MinBy(c => c.LastUsed)
+            ?? throw new InvalidOperationException($"{MaxRunning} chats are already working. Wait for one to finish, or stop one.");
+        }
+
+        chat.LastUsed = DateTimeOffset.UtcNow;
+      }
+
       if (idle is not null)
       {
         await idle.Service.StopAsync(ct).ConfigureAwait(false);
@@ -213,7 +213,7 @@ internal sealed class Chats : IAsyncDisposable
     }
     finally
     {
-      lock (_gate) chat.Starting = false;
+      _startGate.Release();
     }
   }
 
