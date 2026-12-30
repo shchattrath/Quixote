@@ -1,7 +1,7 @@
 import { detailNotice, readableDetail } from "../../ChatParts";
 import type { PermissionRequest } from "../../types";
 
-/** Bouncing dots: this chat is working. */
+/** Baseline fade dots: this chat is working. */
 export const Dots = () => <div className="cw-dots" role="status" aria-label="Working"><i /><i /><i /></div>;
 
 /** What an agent wants to run, and the answers its provider accepts. */

@@ -98,10 +98,10 @@
 .cw-steps li.is-now i { background: var(--acc); animation: cw-blink .8s infinite; }
 .cw-steps li.is-failed i { background: var(--danger); }
 @keyframes cw-blink { 50% { opacity: .25; } }
-.cw-dots { align-self: flex-start; max-width: 88%; font-size: 15.5px; line-height: 1.55; animation: cw-rise .3s; }
-.cw-dots i { display: inline-block; width: 5px; height: 5px; margin-right: 3px; border-radius: 50%; background: var(--acc); animation: cw-hop .9s infinite; }
-.cw-dots i:nth-child(2) { animation-delay: .15s; }
-.cw-dots i:nth-child(3) { animation-delay: .3s; }
+.cw-dots { align-self: flex-start; display: inline-flex; align-items: center; gap: 3px; max-width: 88%; min-height: 1.55em; font-size: 15.5px; line-height: 1.55; animation: cw-rise .3s; }
+.cw-dots i { display: inline-block; width: 4px; height: 4px; border-radius: 50%; background: var(--acc); opacity: .22; animation: cw-wave 1.4s ease-in-out infinite; }
+.cw-dots i:nth-child(2) { animation-delay: .22s; }
+.cw-dots i:nth-child(3) { animation-delay: .44s; }
 .cw .follow-up-queue { max-width: none; margin: 0; }
 .cw .follow-up-queue .btn { height: 26px; padding: 0 10px; border: 1px solid var(--rule); border-radius: 999px; background: var(--card); }
 
@@ -199,6 +199,6 @@
 @keyframes cw-pop { from { transform: scale(2.6); opacity: 0; } }
 @keyframes cw-nudge { 50% { transform: scale(1.3); } }
 @keyframes cw-spin { to { transform: rotate(360deg); } }
-@keyframes cw-hop { 40% { transform: translateY(-4px); } }
+@keyframes cw-wave { 0%, 80%, 100% { opacity: .22; transform: scale(.92); } 35% { opacity: 1; transform: scale(1.05); } }
 
 .cw .cw-starting { display: flex; align-items: center; gap: 8px; color: var(--mut); font-size: 15.5px; }
