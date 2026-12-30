@@ -12,7 +12,7 @@ internal static class WindowFonts
     :where(h1, h2, h3, .serif) { font-family: var(--serif); font-weight: 500; }
     :where(code, pre, kbd, samp, .mono) { font-family: var(--mono); }
     :where(button, input, select, textarea) { font-family: inherit; }
-    :where(body) { font-size: 14px; line-height: 1.5; }
+    :where(body) { font-size: 14px; line-height: 1.5; font-weight: 400; }
     """;
 
   private static readonly Lazy<string> Css = new(Build);
@@ -27,8 +27,7 @@ internal static class WindowFonts
     var css = new StringBuilder("<style data-quixote-fonts>\n");
     foreach (var (file, family, weights) in new[]
     {
-      ("inter", "Inter", new[] { 400, 500, 600 }),
-      ("source-serif-4", "Source Serif 4", new[] { 400, 500, 600 }),
+      ("bitter", "Bitter", new[] { 400, 500, 600 }),
       ("jetbrains-mono", "JetBrains Mono", new[] { 400, 500 })
     })
     {

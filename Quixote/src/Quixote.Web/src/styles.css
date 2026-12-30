@@ -37,8 +37,8 @@
   --card-shadow: 0 3px 16px rgba(70, 61, 48, 0.025);
   --bubble-shadow: 0 5px 18px rgba(70, 61, 48, 0.035);
   --radius: 10px;
-  --serif: "Source Serif 4", Georgia, serif;
-  --sans: "Inter", system-ui, sans-serif;
+  --serif: "Bitter", Georgia, serif;
+  --sans: "Bitter", Georgia, serif;
   --mono: "JetBrains Mono", Consolas, monospace;
   --dur-fast: 120ms;
   --dur-base: 180ms;
@@ -176,7 +176,7 @@ body {
   color: var(--ink);
   background-color: var(--canvas);
   background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.035'/%3E%3C/svg%3E");
-  font: 14px/1.5 var(--sans);
+  font: 400 14px/1.5 var(--sans);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -760,32 +760,12 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
   color: var(--muted);
 }
 
-.composer-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
-}
-
-.composer-hint {
-  color: var(--muted);
-  font-size: 11.5px;
-  white-space: nowrap;
-}
-
 .composer-actions {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   margin-left: auto;
   flex-shrink: 0;
-}
-
-@media (max-width: 520px) {
-  .composer-hint { display: none; }
 }
 
 .btn {
@@ -1613,17 +1593,9 @@ select.input { width: auto; cursor: pointer; }
   color: var(--ink);
 }
 
-.overlay-shell > .chat-thread {
-  flex: 1 1 0;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
 .settings-anchor {
-  position: fixed;
-  left: 16px;
-  bottom: 16px;
+  position: relative;
+  flex: none;
   z-index: 30;
 }
 
@@ -1635,8 +1607,8 @@ select.input { width: auto; cursor: pointer; }
 
 .settings-popover {
   position: absolute;
-  left: 0;
-  bottom: calc(100% + 8px);
+  right: 0;
+  top: calc(100% + 8px);
   width: 260px;
   max-width: calc(100vw - 32px);
   padding: 12px 14px;
@@ -1745,12 +1717,6 @@ select.input { width: auto; cursor: pointer; }
   color: var(--danger);
 }
 
-@media (max-width: 840px) {
-  .overlay-shell .composer {
-    padding-left: 56px;
-  }
-}
-
 .overlay-topbar {
   display: flex;
   align-items: center;
@@ -1782,23 +1748,6 @@ select.input { width: auto; cursor: pointer; }
   white-space: nowrap;
 }
 
-.overlay-controls .compact-input {
-  height: 32px;
-  padding: 4px 10px;
-  font-size: 12px;
-  width: auto;
-  min-width: 56px;
-  max-width: 140px;
-  flex: 0 1 auto;
-}
-
-.overlay-controls .cwd-input {
-  flex: 0 1 180px;
-  width: 180px;
-  min-width: 48px;
-  max-width: 180px;
-}
-
 .overlay-controls .btn {
   flex-shrink: 0;
   white-space: nowrap;
@@ -1813,14 +1762,6 @@ select.input { width: auto; cursor: pointer; }
   .overlay-brand,
   .overlay-controls {
     gap: 6px;
-  }
-
-  .overlay-controls .compact-input {
-    padding: 4px 6px;
-  }
-
-  .overlay-controls .cwd-input {
-    min-width: 36px;
   }
 }
 
@@ -2600,16 +2541,6 @@ select.input { width: auto; cursor: pointer; }
   min-width: 0;
 }
 
-.subwindow-kind-badge {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  padding: 2px 6px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  color: var(--muted);
-}
-
 .subwindow-title {
   font-size: 12.5px;
   font-weight: 600;
@@ -2699,30 +2630,7 @@ select.input { width: auto; cursor: pointer; }
 @container (max-width: 640px) {
   .subwindow-body { flex-direction: column; }
   .agent-panel { width: auto; height: 60%; border-left: 0; border-top: 1px solid var(--line); }
-  /* Leaves room for the settings button in the bottom-left corner. */
-  .agent-panel .composer { padding-left: 56px; }
 }
 
-.chat-list { width: 208px; flex: none; display: flex; flex-direction: column; gap: 6px; min-height: 0; padding: 8px 8px 56px; /* the settings button floats below */ background: var(--rail); border-right: 1px solid var(--line); font-size: 13px; }
-.chat-list ul { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; list-style: none; margin: 0; padding: 0; }
-.chat-list li { display: flex; align-items: center; gap: 2px; padding-right: 2px; border: 1px solid transparent; border-radius: 9px; transition: background-color var(--dur-fast) var(--ease-out); }
-.chat-list li:hover { background: color-mix(in srgb, var(--nav-active) 60%, transparent); }
-.chat-list li.is-current { background: var(--nav-active); border-color: color-mix(in srgb, var(--sage) 12%, var(--line)); font-weight: 600; }
-.chat-list-new { flex: none; justify-content: flex-start; }
-.chat-list-open, .chat-list input { flex: 1; min-width: 0; font: inherit; color: inherit; border: 0; padding: 6px 8px; border-radius: 8px; background: none; text-align: left; }
-.chat-list input { border: 1px solid var(--line-strong); background: var(--surface-strong); }
-.chat-list-open { display: flex; align-items: baseline; gap: 6px; cursor: pointer; }
-.chat-list-open span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.chat-list-open small { flex: none; color: var(--ink-soft); font-weight: 400; }
-.chat-list .icon-btn:hover { background: color-mix(in srgb, var(--surface-strong) 70%, transparent); }
-.chat-list-delete { flex: none; opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
-.chat-list li:hover .chat-list-delete, .chat-list li:focus-within .chat-list-delete { opacity: 1; }
-@media (hover: none) { .chat-list-delete { opacity: 1; } }
-.chat-list .banner { border-radius: 8px; }
-.chat-list li :focus-visible { outline-offset: -2px; } /* the scrolling list clips an outside ring */
-.dock-pane.workspace-chat-pane { flex-direction: row; } /* the list sits beside the conversation */
-.chat-list-toggle { flex: none; align-self: flex-start; }
-.chat-list.is-collapsed { width: auto; padding: 8px 4px; background: transparent; border-right: 0; }
-.chat-list.is-overlay:not(.is-collapsed) { position: absolute; z-index: 5; top: 0; bottom: 0; left: 0; max-width: 100%; box-shadow: var(--shadow); }
-.chat-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.chat-list-limit { margin: 0; padding: 2px 8px; color: var(--ink-soft); font-size: 12px; }
+/* The status word stays whole in a narrow window; the fields beside it shrink instead. */
+.overlay-brand { flex: none; }

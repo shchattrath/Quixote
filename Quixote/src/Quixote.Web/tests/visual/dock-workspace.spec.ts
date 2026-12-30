@@ -98,7 +98,7 @@ test("three panes in a small window all stay on screen, with the send button ins
     bars.flatMap((bar) => [...bar.querySelectorAll("button")].filter((b) => b.getBoundingClientRect().right > bar.getBoundingClientRect().right + 1)).length);
   await expect.poll(async () => Math.max(...(await page.locator(".flexlayout__tabset").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().right))))).toBeLessThanOrEqual(701);
   expect(await spill()).toBe(0);
-  const card = (await page.locator(".composer-card").boundingBox())!;
+  const card = (await page.getByTestId("chat-composer").boundingBox())!;
   const send = (await page.getByRole("button", { name: "Send" }).boundingBox())!;
   expect(send.x + send.width).toBeLessThanOrEqual(card.x + card.width);
 });

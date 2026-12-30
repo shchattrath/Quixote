@@ -242,7 +242,7 @@ test("stress 2: ChatWindow SSE bursts, out-of-order versions, broken->valid Merm
   await page.goto("/");
 
   // 1. Broken mermaid should stay v2 (not overwritten by stale v1 created or patched)
-  await expect(page.getByTestId("chat-window:win-mmd")).toContainText("v2");
+  await expect(page.getByTestId("chat-window:win-mmd")).toContainText("Broken");
   await expect(page.getByTestId("chat-window:win-mmd")).toContainText("Diagram render error", { timeout: 10000 });
 
   // 2. Empty mermaid source in ready state should NOT be stuck on "Rendering diagram…"

@@ -176,6 +176,15 @@ public sealed class AgentThreadService : IAsyncDisposable
     }
   }
 
+  /// <summary>What this chat is asking the user to allow, if anything.</summary>
+  public PermissionRequest? PendingPermission
+  {
+    get
+    {
+      lock (_gate) return _pendingPermissions.Values.FirstOrDefault();
+    }
+  }
+
   /// <summary>What to write to disk so this chat survives a restart.</summary>
   public SavedChat Save(string? title, DateTimeOffset createdAt)
   {
@@ -488,6 +497,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     {
       Broadcast("permission_resolved", new { requestId, optionId = (string?)null });
     }
+    Changed?.Invoke();
   }
 
   public Task RespondPermissionAsync(string requestId, string? optionId, CancellationToken ct = default) =>
@@ -499,12 +509,13 @@ public sealed class AgentThreadService : IAsyncDisposable
     bool allowAllForSession,
     CancellationToken ct = default)
   {
-    List<(string Id, string OptionId)> extraApprovals = [];
+    List<(string Id, string OptionId, PermissionRequest Request)> extraApprovals = [];
     string? resolvedOptionId = optionId;
+    PermissionRequest? current;
 
     lock (_gate)
     {
-      if (!_pendingPermissions.Remove(requestId, out var current))
+      if (!_pendingPermissions.Remove(requestId, out current))
       {
         return;
       }
@@ -523,19 +534,37 @@ public sealed class AgentThreadService : IAsyncDisposable
           if (autoId is not null)
           {
             _pendingPermissions.Remove(otherId);
-            extraApprovals.Add((otherId, autoId));
+            extraApprovals.Add((otherId, autoId, otherReq));
           }
         }
       }
     }
 
-    Broadcast("permission_resolved", new { requestId, optionId = resolvedOptionId });
-    await _runtime.RespondPermissionAsync(requestId, resolvedOptionId, ct).ConfigureAwait(false);
-
-    foreach (var (otherId, autoId) in extraApprovals)
+    try
     {
-      Broadcast("permission_resolved", new { requestId = otherId, optionId = autoId });
+      await _runtime.RespondPermissionAsync(requestId, resolvedOptionId, ct).ConfigureAwait(false);
+    }
+    catch
+    {
+      lock (_gate)
+      {
+        _pendingPermissions.TryAdd(requestId, current);
+        foreach (var (otherId, _, otherReq) in extraApprovals)
+        {
+          _pendingPermissions.TryAdd(otherId, otherReq);
+        }
+      }
+      Changed?.Invoke();
+      throw;
+    }
+
+    Broadcast("permission_resolved", new { requestId, optionId = resolvedOptionId });
+    Changed?.Invoke();
+
+    foreach (var (otherId, autoId, _) in extraApprovals)
+    {
       await _runtime.RespondPermissionAsync(otherId, autoId, ct).ConfigureAwait(false);
+      Broadcast("permission_resolved", new { requestId = otherId, optionId = autoId });
     }
   }
 

@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 
 const PROOF_DIR = process.env.QUIXOTE_PROOF_DIR || "";
 
-test("locks outer window scroll with long transcript and toggles theme from bottom-left Settings", async ({
+test("locks outer window scroll with long transcript and toggles theme from top-bar Settings", async ({
   page,
 }) => {
   await page.route("**/api/health", (route) =>
@@ -22,7 +22,7 @@ test("locks outer window scroll with long transcript and toggles theme from bott
     text:
       idx % 2 === 0
         ? `User prompt #${idx / 2 + 1}: explain how the layout scroll container stays pinned.`
-        : `Assistant response #${Math.floor(idx / 2) + 1}: Only the inner transcript scrolls while the header, composer, and bottom-left Settings button remain anchored inside the viewport.`,
+        : `Assistant response #${Math.floor(idx / 2) + 1}: Only the inner transcript scrolls while the header, composer, and top-bar Settings button remain anchored inside the viewport.`,
     timestamp: `2026-12-25T11:${String(idx).padStart(2, "0")}:00.000Z`,
   }));
 
@@ -56,7 +56,7 @@ test("locks outer window scroll with long transcript and toggles theme from bott
   // Outer document must not scroll even with a long transcript
   const scrollMetrics = await page.evaluate(() => {
     window.scrollTo(0, 500);
-    const thread = document.querySelector(".chat-thread") as HTMLElement | null;
+    const thread = document.querySelector(".cw-thread") as HTMLElement | null;
     return {
       docScrollHeight: document.documentElement.scrollHeight,
       docClientHeight: document.documentElement.clientHeight,
@@ -72,7 +72,7 @@ test("locks outer window scroll with long transcript and toggles theme from bott
 
   // Header and composer remain pinned inside the viewport
   const headerBox = await page.locator("header.topbar").boundingBox();
-  const composerBox = await page.locator("footer.composer").boundingBox();
+  const composerBox = await page.getByTestId("chat-composer").boundingBox();
   expect(headerBox).not.toBeNull();
   expect(composerBox).not.toBeNull();
   expect(headerBox!.y).toBeGreaterThanOrEqual(0);
@@ -82,13 +82,12 @@ test("locks outer window scroll with long transcript and toggles theme from bott
   await expect(page.locator("header.topbar").getByRole("switch")).toHaveCount(0);
   await expect(page.locator("header.topbar").getByRole("button", { name: /Switch to/i })).toHaveCount(0);
 
-  // Bottom-left gear button opens Settings popover
+  // The gear button in the top bar opens Settings popover
   const settingsBtn = page.getByTestId("settings-button");
   await expect(settingsBtn).toBeVisible();
   const btnBox = await settingsBtn.boundingBox();
   expect(btnBox).not.toBeNull();
-  expect(btnBox!.x).toBeLessThan(60);
-  expect(btnBox!.y + btnBox!.height).toBeGreaterThan(640);
+  expect(btnBox!.y + btnBox!.height).toBeLessThan(80);
 
   await settingsBtn.click();
   const panel = page.getByTestId("settings-panel");
@@ -123,8 +122,8 @@ test("locks outer window scroll with long transcript and toggles theme from bott
   expect(narrowCheck.overflowX).toBe(false);
   expect(narrowCheck.overflowY).toBe(false);
   const narrowBtnBox = await settingsBtn.boundingBox();
-  const narrowCardBox = await page.locator(".composer-card").boundingBox();
+  const narrowCardBox = await page.getByTestId("chat-composer").boundingBox();
   expect(narrowBtnBox).not.toBeNull();
   expect(narrowCardBox).not.toBeNull();
-  expect(narrowBtnBox!.x + narrowBtnBox!.width).toBeLessThanOrEqual(narrowCardBox!.x);
+  expect(narrowBtnBox!.y + narrowBtnBox!.height).toBeLessThanOrEqual(narrowCardBox!.y);
 });

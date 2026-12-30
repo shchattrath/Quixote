@@ -145,10 +145,8 @@ export function ChatWindowCard({
         <header className="chat-window-head">
           <div className="chat-window-title-group">
             <strong className="chat-window-title">{win.title}</strong>
-            <span className="pill soft">{win.type}</span>
           </div>
           <div className="chat-window-meta">
-            <span className="pill soft">v{win.version}</span>
             <span className={`pill status-pill window-status-${win.status}`}>{win.status}</span>
             {!isClosed && !elsewhere && (
               <div className="chat-window-actions">

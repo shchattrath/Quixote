@@ -1,0 +1,77 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+#app{--acc:#aa745f;--bg:#f3efe6;--card:#fbf9f4;--line:#ddd6c8;--ink:#2d2a25;--mut:#6f685d;--rail:color-mix(in srgb,var(--acc) 8%,var(--bg));--sel:color-mix(in srgb,var(--acc) 17%,var(--bg))}#app.dark{--bg:#1c1714;--card:#2e2621;--line:#453b32;--ink:#eee6dc;--mut:#a99c8d}
+body{margin:0;font:400 13px Bitter,Georgia,serif}button,input{font:inherit;color:inherit;background:none;border:0;padding:0}button{cursor:pointer}
+#app{position:relative;display:flex;height:540px;overflow:hidden;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:14px}
+nav{flex:none;width:184px;box-sizing:border-box;padding:7px 6px;display:flex;flex-direction:column;gap:2px;background:var(--rail);border-right:1px solid var(--line);overflow:hidden;white-space:nowrap;transition:width .3s cubic-bezier(.22,1,.36,1)}.shut nav{width:47px}
+.tog,.new{height:30px;flex:none;text-align:left;padding:0 8px;border-radius:8px}.new b{display:inline-grid;place-items:center;width:18px;height:18px;margin-right:9px;border-radius:50%;background:var(--acc);color:#fff;transition:transform .25s}.new:hover b{transform:rotate(90deg)}
+#list{position:relative;flex:1;overflow:hidden auto;scrollbar-width:none;display:flex;flex-direction:column;gap:2px;padding-top:5px}
+#pill{position:absolute;left:0;right:0;height:42px;border-radius:11px;background:var(--sel);transition:top .3s cubic-bezier(.6,0,.2,1),height .2s}
+.row{position:relative;display:flex;align-items:center;gap:7px;height:42px;flex:none;border-radius:11px;padding:0 3px 0 4px;cursor:pointer;user-select:none}.row:hover{background:color-mix(in srgb,var(--sel) 55%,transparent)}
+.av{position:relative;flex:none;width:26px;height:26px;box-sizing:border-box;border:1px solid var(--line);border-radius:8px;background:var(--card);display:grid;place-items:center;font-size:11px}
+.t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:12px}.t small{display:block;font-size:10.5px;color:var(--mut);overflow:hidden;text-overflow:ellipsis}
+.more{width:20px;height:24px;border-radius:6px;opacity:0;flex:none}.row:hover .more,.row:focus-within .more,.row.on .more{opacity:1}
+.wait .av::after,.fresh .av::after{content:"";position:absolute;top:-3px;right:-3px;width:8px;height:8px;border-radius:50%;background:var(--acc);animation:pop .3s}
+.wait .av::after{content:"!";top:-5px;right:-5px;width:13px;height:13px;color:#fff;font:700 9px/13px system-ui;text-align:center;animation:nudge 1.4s infinite}.wait small{color:var(--acc)!important}
+.busy .av{border-color:transparent;border-radius:50%}.busy .av::before{content:"";position:absolute;inset:-1px;border-radius:50%;border:1.5px solid var(--acc);border-top-color:transparent;animation:spin .8s linear infinite}
+.shut .t,.shut .more,.shut .new span{display:none}
+main{flex:1;min-width:0;display:flex;flex-direction:column;padding:10px 12px;gap:9px}
+header{color:var(--mut);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#thread{flex:1;overflow:auto;display:flex;flex-direction:column;gap:8px}#thread.enter>*{animation:rise .4s cubic-bezier(.22,1,.36,1) backwards}#thread.enter>:nth-child(2){animation-delay:.08s}#thread.enter>:nth-child(3){animation-delay:.16s}
+.m{align-self:flex-start;max-width:88%;line-height:1.55;animation:rise .3s}.m.me{align-self:flex-end;padding:6px 11px;border-radius:14px 14px 4px 14px;background:var(--sel)}
+.hello{margin:auto;text-align:center;font-size:17px}
+.dots i{display:inline-block;width:5px;height:5px;margin-right:3px;border-radius:50%;background:var(--acc);animation:hop .9s infinite}.dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}
+.say{display:flex;gap:6px;align-items:center;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:5px 5px 5px 12px}.say input{flex:1;min-width:0;outline:0}.say button{width:24px;height:24px;flex:none;border-radius:50%;background:var(--acc);color:#fff}
+.ask{display:flex;flex-direction:column;gap:5px}.ask code{font-size:11px;color:var(--mut)}.acts{display:flex;flex-wrap:wrap;gap:5px}.acts button{border:1px solid var(--line);border-radius:999px;padding:3px 10px;background:var(--card);animation:rise .3s backwards}.acts button:nth-child(2){animation-delay:.07s}.acts button:nth-child(3){animation-delay:.14s}.acts button:first-child{background:var(--acc);border-color:var(--acc);color:#fff}
+#thread .ask{align-self:stretch;border:1px solid var(--line);border-radius:12px;padding:9px 11px;animation:rise .3s}
+#peek{position:absolute;z-index:5;width:262px;transition:left .3s cubic-bezier(.22,1,.36,1),top .2s;animation:swell .35s cubic-bezier(.3,1.4,.5,1)}
+#peek .card{display:flex;flex-direction:column;gap:7px;padding:9px 10px;background:var(--card);border:1px solid var(--line);border-radius:15px;box-shadow:0 14px 34px #0004}
+#peek i.tail{position:absolute;left:-5px;width:10px;height:10px;transform:rotate(45deg);background:var(--card);border-left:1px solid var(--line);border-bottom:1px solid var(--line)}
+.head{display:flex;justify-content:space-between;gap:8px;font-size:12px}.head button{color:var(--acc);white-space:nowrap}.head .x{margin-left:8px;padding:0 4px;font-size:16px;line-height:1;color:var(--mut)}
+#peek .log{display:flex;flex-direction:column;gap:4px;max-height:92px;overflow:auto;font-size:12px}#peek .m:not(.me){padding:4px 9px;border-radius:4px 12px 12px 12px;background:var(--bg)}
+#menu{position:absolute;z-index:9;width:112px;padding:4px;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px #0003;animation:swell .16s}#menu button{display:block;width:100%;text-align:left;padding:5px 8px;border-radius:6px}#menu button:hover{background:var(--sel)}
+.row.in{animation:in .4s cubic-bezier(.22,1,.36,1)}.row.out{animation:in .25s reverse forwards}
+.ctl{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.ctl button{border:1px solid #8886;border-radius:8px;padding:3px 9px;font-size:12px}
+@keyframes in{from{height:0;opacity:0;transform:translateX(-26px)}}@keyframes rise{from{opacity:0;transform:translateY(9px)}}@keyframes swell{from{opacity:0;transform:translateX(-14px) scale(.65)}}@keyframes pop{from{transform:scale(2.6);opacity:0}}@keyframes nudge{50%{transform:scale(1.3)}}@keyframes spin{to{transform:rotate(360deg)}}@keyframes hop{40%{transform:translateY(-4px)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head><body>
+<div id="app" class="shut"><nav><button class="tog" aria-label="Show or hide chats">☰</button><button class="new" aria-label="New chat"><b>+</b><span>New chat</span></button><div id="list"><div id="pill"></div></div></nav><main><header></header><div id="thread"></div><form class="say"><input aria-label="Message" placeholder="Ask anything…"><button aria-label="Send">↑</button></form></main></div>
+<div class="ctl" id="demo"><button data-d="perm">Needs permission</button><button data-d="call">Needs your call</button><button data-d="reply">New reply arrives</button></div>
+<div class="ctl" id="tone"></div>
+<script>
+const $=h=>{const t=document.createElement("template");t.innerHTML=h;return t.content.firstChild},q=s=>app.querySelector(s),list=q("#list"),pill=q("#pill"),thread=q("#thread"),head=q("header");
+const ASK={perm:{label:"Permission check",text:"Can I run the tests?",code:"npm test",acts:["Allow once","Allow all","Deny"]},call:{label:"Needs your call",text:"Which day should the trip start?",code:"",acts:["Friday","Saturday"]}};
+let chats=[],on,peeked,box;
+const paint=c=>{c.el.classList.toggle("wait",!!c.ask);c.el.classList.toggle("busy",!!(c.busy&&!c.ask));c.el.classList.toggle("fresh",!!(c.fresh&&!c.ask));c.el.classList.toggle("on",c==on);c.el.querySelector(".n").textContent=c.name;c.el.querySelector("small").textContent=c.ask?ASK[c.ask].label:c.busy?"Working…":c.log.length?c.log.at(-1)[1]:"No messages yet"};
+const slide=()=>{if(on){pill.style.top=on.el.offsetTop+"px";pill.style.display=""}else pill.style.display="none"};
+const bubble=(me,text)=>{const d=$(`<div class="m${me?" me":""}"></div>`);d.textContent=text;return d};
+const askEl=c=>{const a=ASK[c.ask],e=$(`<div class="ask">${a.text}${a.code?`<code>${a.code}</code>`:""}<div class="acts">${a.acts.map(x=>`<button>${x}</button>`).join("")}</div></div>`);e.querySelectorAll("button").forEach(b=>b.onclick=ev=>{ev.stopPropagation();answer(c,b.textContent)});return e};
+const draw=(enter)=>{if(!on)return;head.textContent=on.name;thread.className=enter?"enter":"";thread.replaceChildren(...(on.log.length||on.ask||on.busy?on.log.map(m=>bubble(...m)):[$('<div class="hello">What can I help with?</div>')]));if(on.ask)thread.append(askEl(on));if(on.busy)thread.append($('<div class="m dots" aria-label="Working"><i></i><i></i><i></i></div>'));thread.scrollTop=1e4};
+const fill=()=>{if(!box)return;const log=box.querySelector(".log");log.replaceChildren(...peeked.log.map(m=>bubble(...m)));if(peeked.busy)log.append($('<div class="m dots"><i></i><i></i><i></i></div>'));log.scrollTop=1e4;box.querySelector(".slot").replaceChildren(...(peeked.ask?[askEl(peeked)]:[]));place()};
+const update=c=>{paint(c);if(c==on)draw();if(c==peeked)fill()};
+const place=()=>{if(!box)return;const w=app.classList.contains("shut")?47:184,W=app.clientWidth,H=app.clientHeight,h=box.offsetHeight,mid=list.offsetTop+peeked.el.offsetTop-list.scrollTop+21,top=Math.max(8,Math.min(mid-40,H-h-8)),y=Math.max(10,Math.min(mid-top-5,h-20));box.style.left=w+10+"px";box.style.width=Math.min(262,W-w-18)+"px";box.style.top=top+"px";box.querySelector(".tail").style.top=y+"px";box.style.transformOrigin=`0 ${y}px`};
+const shutPeek=()=>{box?.remove();box=peeked=null};
+const dismiss=()=>{if(peeked)peeked.later=true;shutPeek()};
+const away=e=>{if(!peeked||e.target.closest?.("#peek,.ctl,.tog")||e.type=="focusin"&&e.target.closest(".row"))return;if((e.metaKey||e.ctrlKey)&&peeked.el.contains(e.target))return;dismiss()};["pointerdown","wheel","input","focusin"].forEach(t=>document.addEventListener(t,away,{capture:true,passive:true}));
+const nextAsk=()=>{const n=chats.find(c=>c.ask&&!c.later&&c!=on);if(n&&!box)peek(n)};
+const peek=c=>{shutPeek();peeked=c;box=$(`<div id="peek" role="dialog" aria-label="Preview of ${c.name}"><div class="card"><div class="head"><b></b><span><button class="open">Open ⤢</button><button class="x" aria-label="Dismiss preview">×</button></span></div><div class="log"></div><div class="slot"></div><form class="say"><input aria-label="Reply to ${c.name}" placeholder="Reply without opening…"><button aria-label="Send reply">↑</button></form></div><i class="tail"></i></div>`);box.querySelector("b").textContent=c.name;app.append(box);
+box.querySelector(".open").onclick=()=>open(c);box.querySelector(".x").onclick=()=>{dismiss();nextAsk()};box.querySelector("form").onsubmit=e=>{e.preventDefault();send(c,e.target.querySelector("input"))};fill()};
+const open=c=>{shutPeek();on=c;c.fresh=false;chats.forEach(paint);slide();draw(true)};
+const work=(c,text)=>{c.busy=true;update(c);clearTimeout(c.timer);c.timer=setTimeout(()=>{c.busy=false;c.log.push([0,text]);c.fresh=c!=on&&c!=peeked;update(c)},1600)};
+const send=(c,input)=>{const v=input.value.trim();if(!v)return;input.value="";c.log.push([1,v]);if(c.ask){c.log.push([0,"Noted. I still need your answer above."]);update(c)}else work(c,"Done. This is an example reply.")};
+const answer=(c,a)=>{c.ask=null;c.log.push([1,a]);work(c,a=="Deny"?"Okay, I skipped the tests.":a.startsWith("Allow")?"Tests passed.":a+" it is. Trip updated.");setTimeout(()=>{if(peeked==c&&!c.ask){dismiss();nextAsk()}},2600)};
+const menu=(c)=>{const old=q("#menu");old?.remove();const m=$('<div id="menu"><button>Rename</button><button style="color:var(--acc)">Delete</button></div>');app.append(m);m.style.left="72px";m.style.top=Math.min(list.offsetTop+c.el.offsetTop-list.scrollTop+32,app.clientHeight-70)+"px";
+m.children[0].onclick=()=>{m.remove();const n=c.el.querySelector(".n");n.contentEditable=true;n.focus();getSelection().selectAllChildren(n);const done=()=>{n.contentEditable=false;c.name=n.textContent.trim()||c.name;update(c)};n.onblur=done;n.onkeydown=e=>{e.stopPropagation();if(e.key=="Enter"){e.preventDefault();n.blur()}};n.onclick=e=>e.stopPropagation()};
+m.children[1].onclick=()=>{m.remove();clearTimeout(c.timer);c.el.classList.add("out");setTimeout(()=>{if(peeked==c)shutPeek();c.el.remove();chats=chats.filter(x=>x!=c);if(on==c){if(!chats.length)create();else open(chats[0])}else slide()},240)}};
+const make=(name,log)=>{const c={name,log,el:$('<div class="row" tabindex="0" role="button"><span class="av"></span><span class="t"><span class="n"></span><small></small></span><button class="more" aria-label="Chat options">⋯</button></div>')};c.el.querySelector(".av").textContent=name[0];
+const go=e=>{if(e.metaKey||e.ctrlKey){c.later=false;peeked==c?dismiss():peek(c)}else open(c)};c.el.onclick=go;c.el.onkeydown=e=>{if(e.key=="Enter"&&e.target==c.el)go(e)};c.el.oncontextmenu=e=>{e.preventDefault();e.ctrlKey?go(e):menu(c)};c.el.querySelector(".more").onclick=e=>{e.stopPropagation();menu(c)};return c};
+const create=()=>{const c=make("New chat",[]);c.el.classList.add("in");chats.unshift(c);pill.after(c.el);list.scrollTop=0;open(c);setTimeout(()=>{c.el.classList.remove("in");slide();place();q("main input").focus({preventScroll:true})},420)};
+[["Sales report",[[1,"Summarise this quarter's sales"],[0,"Revenue rose in the north and held steady elsewhere."]]],["Fix the build",[[0,"I found the broken import and fixed it."]]],["Trip ideas",[[1,"Kraków in spring?"],[0,"Three days fits nicely."]]],["Meal plan",[[0,"Pierogi on Friday, as requested."]]],["Budget",[[0,"December is closed."]]],["Release notes",[[0,"The draft covers five changes."]]]].forEach(x=>{const c=make(...x);chats.push(c);list.append(c.el);paint(c)});
+q(".new").onclick=create;q("main form").onsubmit=e=>{e.preventDefault();send(on,q("main input"))};
+q(".tog").onclick=()=>{app.classList.toggle("shut");q("#menu")?.remove();place()};
+app.addEventListener("pointerdown",e=>{if(!e.target.closest("#menu,.more"))q("#menu")?.remove();});
+app.onkeydown=e=>{if(e.key=="Escape"){q("#menu")?.remove();dismiss()}};list.onscroll=place;addEventListener("resize",()=>{place();slide()});
+const need=(i,kind)=>{const c=chats.find(x=>x.name==i)||chats.find(x=>x!=on);if(!c)return;c.ask=kind;c.later=false;c.busy=false;clearTimeout(c.timer);update(c);if(c!=on)peek(c)};
+demo.onclick=e=>{const d=e.target.dataset.d;if(d=="perm")need("Fix the build","perm");if(d=="call")need("Trip ideas","call");if(d=="reply"){const c=chats.find(x=>x!=on&&x!=peeked&&!x.ask&&!x.busy);if(c)work(c,"Here is an update for you.")}};
+[["Clay","#aa745f"],["Sage","#66785f"],["Blue","#4f74a3"],["Plum","#8a5f85"],["Ochre","#9a742f"],["Light / dark"],["Build this"]].forEach(([n,v])=>{const b=$(`<button>${v?`<span style="color:${v}">●</span> `:""}${n}</button>`);tone.append(b);b.onclick=()=>n=="Build this"?window.openbotPage?.sendMessage("Build the full preview chats mock."):v?app.style.setProperty("--acc",v):app.classList.toggle("dark")});
+open(chats[0]);setTimeout(()=>need("Fix the build","perm"),1200);
+</script></body></html>

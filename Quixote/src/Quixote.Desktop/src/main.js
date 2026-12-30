@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, session, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } = require("electron");
 const crypto = require("node:crypto");
 const path = require("node:path");
 const {
@@ -241,7 +241,8 @@ function createMainWindow() {
     show: process.env.QUIXOTE_ELECTRON_HIDDEN !== "1",
     title: "Quixote",
     backgroundColor: "#f3efe6",
-    webPreferences: webPreferences(),
+    // Only the main window can ask for a folder; pop-outs get no preload.
+    webPreferences: { ...webPreferences(), preload: path.join(__dirname, "preload.js") },
   });
 
   guardContents(win.webContents, true);
@@ -288,6 +289,19 @@ app.on("before-quit", (event) => {
     shutdownComplete = true;
     app.quit();
   });
+});
+
+// The page asks, the person picks: it only ever learns the one folder chosen in the system dialog.
+ipcMain.handle("quixote:choose-folder", async (event, current) => {
+  const contents = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
+  if (!contents || event.sender !== contents || event.senderFrame !== contents.mainFrame) return null;
+  if (!allowedOrigin || new URL(event.senderFrame.url).origin !== allowedOrigin) return null;
+  const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+    title: "Choose folder",
+    properties: ["openDirectory", "createDirectory"],
+    defaultPath: typeof current === "string" && path.isAbsolute(current) ? current : undefined,
+  });
+  return canceled ? null : (filePaths[0] ?? null);
 });
 
 async function boot() {

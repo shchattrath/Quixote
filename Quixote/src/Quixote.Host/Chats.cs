@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Quixote.Engine;
 
 namespace Quixote.Host;
@@ -20,13 +21,18 @@ public sealed record ChatSummary(
   string Preview,
   DateTimeOffset UpdatedAt,
   int MessageCount,
-  string Status);
+  string Status,
+  IReadOnlyList<ChatLine> Tail,
+  PermissionRequest? Pending = null);
+
+/// <summary>One of a chat's latest messages, shortened, so it can be read without opening the chat.</summary>
+public sealed record ChatLine(string Id, string Role, string Text);
 
 /// <summary>
 /// Every conversation, each with its own agent. They are saved one file each, and at most
 /// <see cref="MaxRunning"/> agents run at once.
 /// </summary>
-internal sealed class Chats : IAsyncDisposable
+internal sealed partial class Chats : IAsyncDisposable
 {
   public const int MaxRunning = 4;
   private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -46,6 +52,7 @@ internal sealed class Chats : IAsyncDisposable
   private readonly string? _directory;
   private readonly object _gate = new();
   private readonly object _saveGate = new();
+  private readonly object _publishGate = new();
   // One start at a time, so two cannot both take the last free place.
   private readonly SemaphoreSlim _startGate = new(1, 1);
   private readonly Dictionary<string, Chat> _chats = new(StringComparer.Ordinal);
@@ -265,21 +272,25 @@ internal sealed class Chats : IAsyncDisposable
 
   private void Publish()
   {
-    var threads = List();
-    var next = JsonSerializer.Serialize(threads, JsonOptions);
-    lock (_gate)
+    // Read and send together, so an older list never arrives after a newer one.
+    lock (_publishGate)
     {
+      var threads = List();
+      var next = JsonSerializer.Serialize(threads, JsonOptions);
       if (next == _published) return;
       _published = next;
+      Default.Notify("chats", new { threads, defaultThreadId = DefaultId, maxRunning = MaxRunning });
     }
-
-    Default.Notify("chats", new { threads });
   }
 
   private static ChatSummary Summarize(Chat chat)
   {
     var saved = chat.Service.Save(chat.Title, chat.CreatedAt);
-    var said = saved.Messages.Where(m => m.Role is "user" or "assistant" && !string.IsNullOrWhiteSpace(m.Text)).ToList();
+    var said = saved.Messages
+      .Where(m => m.Role is "user" or "assistant")
+      .Select(m => new ChatLine(m.Id, m.Role, OneLine(m.Role == "user" ? m.Text : ProofLine().Replace(m.Text, ""))))
+      .Where(m => m.Text.Length > 0)
+      .ToList();
     var title = saved.Title ?? said.FirstOrDefault(m => m.Role == "user")?.Text ?? "New chat";
     var status = chat.Service.State switch
     {
@@ -287,9 +298,15 @@ internal sealed class Chats : IAsyncDisposable
       RuntimeConnectionState.Starting or RuntimeConnectionState.Working or RuntimeConnectionState.Stalled => "working",
       _ => "idle"
     };
-    return new ChatSummary(saved.Id, Clip(OneLine(title), 60), Clip(OneLine(said.LastOrDefault()?.Text ?? ""), 100),
-      saved.UpdatedAt, said.Count, status);
+    return new ChatSummary(saved.Id, Clip(OneLine(title), 60), Clip(said.LastOrDefault()?.Text ?? "", 100),
+      saved.UpdatedAt, said.Count, status,
+      [.. said.TakeLast(3).Select(m => m.Text.Length > 200 ? m with { Text = Clip(m.Text, 200) + "…" } : m)],
+      chat.Service.PendingPermission);
   }
+
+  // The window check's proof lines are for Quixote, not the reader.
+  [GeneratedRegex("^(SEEN:|WINDOW CHECK:).*$", RegexOptions.Multiline)]
+  private static partial Regex ProofLine();
 
   private static string OneLine(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 

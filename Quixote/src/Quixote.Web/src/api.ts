@@ -155,6 +155,9 @@ return {
     if (handlers.onWindowCheck) {
       listen<unknown>("window_check", handlers.onWindowCheck);
     }
+    listen<ThreadList>("chats", (data) => {
+      window.dispatchEvent(new CustomEvent("quixote:chats", { detail: data }));
+    });
     listen<{ windowId: string }>("window_agent", (data) => {
       window.dispatchEvent(new CustomEvent("quixote:window_agent", { detail: data }));
     });

@@ -49,10 +49,10 @@ test("a single chat has no rail or tabs", async ({ page }) => {
   await openChat(page);
   await expect(page.getByTestId("workspace-sidebar")).toHaveCount(0);
   await expect(page.getByRole("tab")).toHaveCount(0);
-  await expect(page.getByTestId("provider-select")).toHaveValue("copilot");
+  await expect(page.getByTestId("provider-select").locator('[aria-pressed="true"]')).toHaveAttribute("value", "copilot");
   const pane = await page.locator(".workspace-chat-pane").boundingBox();
   expect(pane!.x).toBe(0); // the chat list is inside the Chat tab
-  expect((await page.locator(".chat-thread").boundingBox())!.x).toBe(208);
+  expect((await page.getByTestId("message-list").boundingBox())!.x).toBe(138); // 58px chat list, 80px margin
   await proof(page, "single-chat");
 });
 
@@ -91,9 +91,9 @@ test("the provider picker keeps the picked provider while a send starts the sess
   host.world.holdPrompt = true;
   await page.reload();
   await page.getByTestId("connection-status").and(page.locator('[data-state="Offline"]')).waitFor();
-  await page.getByTestId("provider-select").selectOption("claude");
+  await page.getByTestId("provider-select").locator('[value="claude"]').click();
+  const prompt = page.waitForRequest("**/api/session/prompt");
   await page.getByTestId("chat-input").fill("hi");
   await page.getByTestId("chat-input").press("Enter");
-  await expect.poll(host.prompts).toEqual(["hi"]);
-  await expect(page.getByTestId("provider-select")).toHaveValue("claude");
+  expect((await prompt).postDataJSON()).toMatchObject({ providerId: "claude" });
 });

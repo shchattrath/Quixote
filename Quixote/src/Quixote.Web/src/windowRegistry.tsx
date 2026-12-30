@@ -67,7 +67,7 @@ const MERMAID_THEMES: Record<UiTheme, Record<string, string>> = {
     lineColor: "#6d7472",
     textColor: "#2c2824",
     mainBkg: "#e4ebe3",
-    fontFamily: "Inter, system-ui, sans-serif",
+    fontFamily: "Bitter, Georgia, serif",
   },
   dark: {
     primaryColor: "#29332b",
@@ -82,7 +82,7 @@ const MERMAID_THEMES: Record<UiTheme, Record<string, string>> = {
     lineColor: "#959d9b",
     textColor: "#eee6dc",
     mainBkg: "#29332b",
-    fontFamily: "Inter, system-ui, sans-serif",
+    fontFamily: "Bitter, Georgia, serif",
   },
 };
 

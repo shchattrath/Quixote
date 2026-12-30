@@ -6,7 +6,7 @@ const PROOF_DIR = process.env.QUIXOTE_PROOF_DIR || "";
 if (PROOF_DIR) test.use({ video: "on" });
 const HUGE_HEREDOC = `cat << 'EOF' > /tmp/castle.html\n${"<div>castle-wall-segment-0123456789</div>\n".repeat(260)}EOF`;
 
-test("10 KB permission command stays compact & scrollable with crisp 1-line banner", async ({
+test("10 KB permission command stays compact & scrollable without a banner", async ({
   page,
 }) => {
   await page.route("**/api/health", (route) =>
@@ -59,15 +59,11 @@ test("10 KB permission command stays compact & scrollable with crisp 1-line bann
   await page.goto("/");
 
   const banner = page.getByTestId("status-banner");
-  await expect(banner).toBeVisible();
-  await expect(banner).toContainText("Permission needed");
-  await expect(banner).not.toContainText("castle-wall-segment");
+  // The request is in the conversation and the top bar says so; no banner repeats it.
+  await expect(page.getByTestId("connection-status")).toContainText("Permission needed");
+  await expect(banner.filter({ hasText: "castle-wall-segment" })).toHaveCount(0);
 
-  const bannerBox = await banner.boundingBox();
-  expect(bannerBox).not.toBeNull();
-  expect(bannerBox!.height).toBeLessThanOrEqual(64);
-
-  const permDetail = page.locator(".perm-detail");
+  const permDetail = page.locator(".cw-ask code");
   await expect(permDetail).toBeVisible();
   const detailBox = await permDetail.boundingBox();
   expect(detailBox).not.toBeNull();
@@ -90,7 +86,7 @@ test("10 KB permission command stays compact & scrollable with crisp 1-line bann
   }
 });
 
-test("Activity Stack collapses/expands and shows live Thinking timer while Working", async ({
+test("Activity Stack collapses/expands and shows working dots while Working", async ({
   page,
 }) => {
   await page.route("**/api/health", (route) =>
@@ -180,24 +176,21 @@ test("Activity Stack collapses/expands and shows live Thinking timer while Worki
   // First turn's 4 activity items are grouped into one collapsed ActivityStack
   const stack = page.getByTestId("activity-stack:t1");
   await expect(stack).toBeVisible();
-  const toggle = stack.locator("button.activity-stack-toggle");
+  const toggle = stack.locator("button.cw-steps-head");
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(toggle).toContainText("4 steps");
-  await expect(toggle).toContainText("qx win html");
 
   // Expand to inspect all 4 steps
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
-  await expect(stack.locator("ol.activity-stack-list li")).toHaveCount(4);
+  await expect(stack.locator("ol li")).toHaveCount(4);
   await expect(stack).toContainText("castle.html");
 
   // Final assistant reply stays standalone outside the stack
   await expect(page.getByTestId("message:assistant:a1")).toContainText("Here is your 3D castle.");
 
-  // Second turn is Working with no thought/tool chunks yet -> live "Thinking… Xs" bar
-  const liveThinking = page.getByTestId("activity-stack:thinking-live");
-  await expect(liveThinking).toBeVisible();
-  await expect(liveThinking).toContainText(/Thinking… \d+s/);
+  // Second turn is Working with no thought/tool chunks yet -> the demo's bouncing dots
+  await expect(page.getByTestId("message-list").getByRole("status", { name: "Working" })).toBeVisible();
 
   if (PROOF_DIR) {
     await page.evaluate(() => {
@@ -277,12 +270,12 @@ test("Composer stays enabled and queues follow-ups while Working or Stalled", as
   await expect(page.getByTestId("chat-cancel")).toHaveCount(0);
   await expect(sendBtn).toHaveAttribute("data-mode", "stop");
   await expect(sendBtn).toHaveAttribute("aria-label", "Cancel turn");
-  expect(await sendBtn.boundingBox()).toMatchObject({ width: 34, height: 34 });
+  expect(await sendBtn.boundingBox()).toMatchObject({ width: 24, height: 24 });
   await expect(sendBtn).toBeEnabled();
   await input.fill("Interrupt while working");
   await expect(sendBtn).toHaveAttribute("data-mode", "send");
   await expect(sendBtn).toHaveAttribute("aria-label", "Queue follow-up");
-  expect(await sendBtn.boundingBox()).toMatchObject({ width: 34, height: 34 });
+  expect(await sendBtn.boundingBox()).toMatchObject({ width: 24, height: 24 });
   await sendBtn.click();
   await expect(page.getByTestId("queued-item")).toContainText("Interrupt while working");
   expect(sentPrompts).toEqual([]);
@@ -489,7 +482,7 @@ test("expanded Activity Stack shows full multi-line plan steps and marks interru
   await expect(stack).toHaveAttribute("data-tone", "interrupted");
 
   // Expanding shows both lines of the multi-line plan and marks the pending tool as interrupted
-  await stack.locator("button.activity-stack-toggle").click();
+  await stack.locator("button.cw-steps-head").click();
   await expect(stack).toContainText("- [completed] Read file");
   await expect(stack).toContainText("- [in_progress] Review edits");
   await expect(stack.getByTestId("message:tool:tc-pending")).toContainText("interrupted");

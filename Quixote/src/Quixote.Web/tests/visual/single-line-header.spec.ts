@@ -66,8 +66,6 @@ test("header stays strictly single-line with zero overflow across wide, medium, 
     const locators = [
       page.locator("header.overlay-topbar strong"),
       page.getByTestId("connection-status"),
-      page.getByTestId("provider-select"),
-      page.getByTestId("cwd-input"),
       page.getByTestId("session-stop"),
     ];
 

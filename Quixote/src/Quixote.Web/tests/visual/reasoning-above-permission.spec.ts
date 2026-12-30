@@ -88,6 +88,9 @@ test("keeps latest agent reasoning visible above permission card across sequenti
   await page.goto("/");
 
   // Reasoning strip is visible directly above the permission card even though the latest item is a tool call
+  await expect(page.getByTestId("message:thought:t1")).toBeVisible();
+  // Folding the live card keeps the latest reasoning above the request.
+  await page.getByTestId("activity-stack:t1").locator("button.cw-steps-head").click();
   const reasoning = page.getByTestId("activity-stack-reasoning");
   const permCard = page.getByTestId("permission-card:perm-1");
   await expect(reasoning).toBeVisible();

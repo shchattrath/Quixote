@@ -3,6 +3,9 @@ import { newQueueStore, type QueueStore } from "./useFollowUpQueue";
 
 interface Kept {
   draft: string;
+  /** Picked for this chat and not yet used by a session. */
+  state?: import("./types").ConnectionState; providerId?: string;
+  cwd?: string;
   queue: QueueStore;
   /** Redraws the composer showing this chat now, which may not be the one that started a send. */
   show?: (draft: string) => void;
@@ -21,6 +24,8 @@ export function keptChat(id: string): Kept {
     // Once restored, the copy goes, so it cannot be sent twice.
     window.sessionStorage.removeItem(key(id));
     kept.draft = saved?.draft ?? "";
+    kept.providerId = saved?.providerId;
+    kept.cwd = saved?.cwd;
     kept.queue.items = saved?.items ?? [];
     leaveChat(kept);
   } catch {
@@ -36,9 +41,11 @@ export function leaveChat({ queue }: Kept) {
 }
 
 window.addEventListener("pagehide", () => {
-  for (const [id, { draft, queue }] of chats) {
+  for (const [id, { draft, providerId, cwd, queue }] of chats) {
     try {
-      if (draft || queue.items.length) window.sessionStorage.setItem(key(id), JSON.stringify({ draft, items: queue.items }));
+      if (draft || queue.items.length || providerId || cwd) {
+        window.sessionStorage.setItem(key(id), JSON.stringify({ draft, providerId, cwd, items: queue.items }));
+      }
     } catch {
       // Ignore storage access errors.
     }
