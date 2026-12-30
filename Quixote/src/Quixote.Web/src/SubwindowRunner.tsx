@@ -38,7 +38,7 @@ export function SubwindowRunner({ window: win, live, theme = "light", onClose, s
   const sectionRef = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!showRequest) return;
-    // Also brings a popped-out window to the front, and shows which pane it is in Split View.
+    // Also brings a popped-out window to the front, and shows which pane it is when panes are side by side.
     sectionRef.current?.ownerDocument.defaultView?.focus();
     sectionRef.current?.focus();
   }, [showRequest]);

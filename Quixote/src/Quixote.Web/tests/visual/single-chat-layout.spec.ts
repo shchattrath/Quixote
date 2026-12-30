@@ -45,7 +45,7 @@ async function proof(page: Page, name: string) {
   }
 }
 
-test("a single chat has no rail, tabs or split controls", async ({ page }) => {
+test("a single chat has no rail or tabs", async ({ page }) => {
   await openChat(page);
   await expect(page.getByTestId("workspace-sidebar")).toHaveCount(0);
   await expect(page.getByRole("tab")).toHaveCount(0);
@@ -60,13 +60,17 @@ test("tabs appear with another window and plain chat returns after the last one 
   await openWindow("a");
   await openWindow("b");
   await expect(page.getByRole("tab")).toHaveCount(3);
-  await expect(page.getByTestId("toggle-split-view")).toBeVisible();
   await expect(page.getByTestId("workspace-sidebar")).toHaveCount(0);
   await proof(page, "with-windows");
 
   await page.getByRole("button", { name: "Close Report b" }).first().click();
   await expect(page.getByRole("tab", { name: "Report a" })).toBeFocused();
-  await page.getByTestId("toggle-split-view").click();
+  await page.getByRole("tab", { name: "Report a" }).hover();
+  await page.mouse.down();
+  await page.mouse.move(900, 400, { steps: 5 });
+  await page.mouse.move(page.viewportSize()!.width - 20, 400, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.locator(".flexlayout__splitter")).toHaveCount(1);
   await page.getByRole("button", { name: "Close Report a" }).first().click();
   await expect(page.getByRole("tab")).toHaveCount(0);
   await expect(page.locator(".flexlayout__splitter")).toHaveCount(0);

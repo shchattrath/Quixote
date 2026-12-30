@@ -27,6 +27,14 @@ async function openApp(page: Page) {
   return { open, saves };
 }
 
+async function dragTab(page: Page, name: string, x: number, y: number) {
+  await page.getByRole("tab", { name }).hover();
+  await page.mouse.down();
+  await page.mouse.move(x - 180, y, { steps: 5 });
+  await page.mouse.move(x, y, { steps: 5 });
+  await page.mouse.up();
+}
+
 test("split, drag, maximize and close keep the chat usable", async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 800 });
   const { open } = await openApp(page);
@@ -36,7 +44,8 @@ test("split, drag, maximize and close keep the chat usable", async ({ page }) =>
   await page.getByRole("tab", { name: "Chat" }).click();
   await expect(page.getByTestId("chat-input")).toHaveValue("half written");
 
-  await page.getByTestId("toggle-split-view").click();
+  await dragTab(page, "Report b", 1180, 400);
+  await expect(page.locator(".flexlayout__splitter")).toHaveCount(1);
   await expect(page.getByTestId("chat-input")).toBeVisible();
   await expect(page.getByTestId("subwindow-runner-b")).toBeVisible();
   expect((await page.getByTestId("chat-input").boundingBox())!.width).toBeGreaterThan(200);
@@ -47,6 +56,7 @@ test("split, drag, maximize and close keep the chat usable", async ({ page }) =>
   await expect(page.getByTestId("subwindow-runner-b")).toBeVisible();
 
   await page.getByRole("button", { name: "Close Report b" }).click();
+  await page.getByRole("tab", { name: "Report a" }).click(); // Only the selected tab offers Close.
   await page.getByRole("button", { name: "Close Report a" }).click();
   await expect(page.getByRole("tab")).toHaveCount(0);
   await expect(page.getByTestId("chat-input")).toBeVisible();
@@ -74,15 +84,11 @@ test("three panes in a small window all stay on screen, with the send button ins
   await page.setViewportSize({ width: 1200, height: 800 });
   const { open } = await openApp(page);
   await open("a");
-  await open("b");
-  await page.getByTestId("toggle-split-view").click();
-  // Drag the second tab of the right-hand group to that group's far edge, making a third column.
-  const tab = page.getByRole("tab", { name: "Report a" });
-  await tab.hover();
-  await page.mouse.down();
-  await page.mouse.move(1000, 400, { steps: 5 });
-  await page.mouse.move(1180, 400, { steps: 5 });
-  await page.mouse.up();
+  await dragTab(page, "Report a", 1180, 400);
+  await expect(page.locator(".flexlayout__splitter")).toHaveCount(1);
+  await open("b"); // A new window joins the other side.
+  // Drag one tab of the right-hand group to that group's far edge, making a third column.
+  await dragTab(page, "Report a", 1180, 400);
   await expect(page.locator(".flexlayout__splitter")).toHaveCount(2);
   await page.setViewportSize({ width: 700, height: 600 });
   const spill = () => page.locator(".dock-pane .subwindow-toolbar").evaluateAll((bars) =>
@@ -103,15 +109,20 @@ test("a tab replaces the chat, and returning to the chat keeps it", async ({ pag
   await expect(page.getByTestId("message-list")).toBeVisible();
 });
 
-test("turning Split View off keeps the window you were using on screen", async ({ page }) => {
-  const { open } = await openApp(page);
-  await open("a");
-  const toggle = page.getByTestId("toggle-split-view");
-  await toggle.click();
-  await page.getByRole("tab", { name: "Report a" }).click();
-  await toggle.click();
-  await expect(page.getByRole("tab", { name: "Report a" })).toHaveAttribute("aria-selected", "true");
-});
+for (const [where, y] of [["onto the chat", 400], ["onto the chat's tab bar", 0]] as const) {
+  test(`dragging a tab back ${where} rejoins one group and keeps it on screen`, async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 800 });
+    const { open } = await openApp(page);
+    await open("a");
+    await dragTab(page, "Report a", 1180, 400);
+    await expect(page.locator(".flexlayout__splitter")).toHaveCount(1);
+    const bar = (await page.getByRole("tab", { name: "Chat" }).boundingBox())!;
+    await dragTab(page, "Report a", y ? 300 : bar.x + bar.width + 40, y || bar.y + bar.height / 2);
+    await expect(page.locator(".flexlayout__splitter")).toHaveCount(0);
+    await expect(page.getByRole("tab", { name: "Report a" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByTestId("subwindow-runner-a")).toBeVisible();
+  });
+}
 
 test("a popped-out window answers agent tool calls and keeps its internet setting", async ({ page }) => {
   const { open } = await openApp(page);
