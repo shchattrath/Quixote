@@ -10,6 +10,8 @@ import type {
   SessionSnapshot,
   StartSessionRequest,
   StateEvent,
+  ThreadList,
+  ThreadSummary,
   ToolUpdateEvent,
   TurnCompletedEvent,
   WindowAgentView,
@@ -17,8 +19,20 @@ import type {
   WindowCreatedEvent,
 } from "./types";
 
+/** The chat this page shows. */
+export let threadId = new URLSearchParams(window.location.search).get("thread");
+/** Ties a page opened without a chat to one, so it never follows the host's default to another. */
+export function pinThread(id: string) {
+  threadId = id;
+  const url = new URL(window.location.href);
+  url.searchParams.set("thread", id);
+  window.history.replaceState(null, "", url);
+}
+const inThread = (path: string) =>
+  threadId && /^\/api\/(session|events)/.test(path) ? `${path}?thread=${encodeURIComponent(threadId)}` : path;
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const response = await fetch(path, {
+  const response = await fetch(inThread(path), {
     method,
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -78,6 +92,10 @@ export interface SessionEventHandlers {
 const enc = encodeURIComponent;
 
 export const api = {
+  threads: () => call<ThreadList>("GET", "/api/threads"),
+  newThread: () => call<ThreadSummary>("POST", "/api/threads"),
+  renameThread: (id: string, title: string) => call<ThreadSummary>("PATCH", `/api/threads/${enc(id)}`, { title }),
+  deleteThread: (id: string) => call<{ deletedId: string; defaultThreadId: string }>("DELETE", `/api/threads/${enc(id)}`),
   health: () => call<HealthResponse>("GET", "/api/health"),
   session: () => call<SessionSnapshot>("GET", "/api/session"),
   start: (request: StartSessionRequest) =>
@@ -97,7 +115,7 @@ export const api = {
       { optionId },
     ),
   subscribeEvents: (handlers: SessionEventHandlers): (() => void) => {
-    const source = new EventSource("/api/events");
+    const source = new EventSource(inThread("/api/events"));
     source.onopen = () => {
       window.dispatchEvent(new CustomEvent("quixote:reconnected"));
       handlers.onOpen();

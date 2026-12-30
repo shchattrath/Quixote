@@ -148,3 +148,18 @@ export interface WindowAgentView {
   endedTurns?: number;
   lastStopReason?: string | null;
 }
+
+export interface ThreadSummary {
+  id: string;
+  title: string;
+  preview: string;
+  updatedAt: string;
+  messageCount: number;
+  status: "working" | "waiting" | "idle";
+}
+
+export interface ThreadList {
+  threads: ThreadSummary[];
+  defaultThreadId: string;
+  maxRunning?: number;
+}

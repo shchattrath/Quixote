@@ -2702,3 +2702,17 @@ select.input { width: auto; cursor: pointer; }
   /* Leaves room for the settings button in the bottom-left corner. */
   .agent-panel .composer { padding-left: 56px; }
 }
+
+.chat-list { width: 208px; flex: none; display: flex; flex-direction: column; overflow-y: auto; border-right: 1px solid currentColor; font-size: 13px; }
+.chat-list ul { list-style: none; margin: 0; padding: 0; }
+.chat-list li { display: flex; align-items: stretch; }
+.chat-list li.is-current { box-shadow: inset 3px 0 0 currentColor; font-weight: 600; }
+.chat-list button, .chat-list input { font: inherit; color: inherit; background: none; border: 0; padding: 6px 8px; cursor: pointer; }
+.chat-list button:hover { text-decoration: underline; }
+.chat-list-new { text-align: left; border-bottom: 1px solid currentColor !important; }
+.chat-list-open, .chat-list input { flex: 1; min-width: 0; text-align: left; }
+.chat-list-open { display: flex; align-items: baseline; gap: 6px; }
+.chat-list-open span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-list-open small { flex: none; opacity: 0.7; }
+@media (max-width: 600px) { .chat-list { display: none; } }
+.chat-list-limit { margin: 0; padding: 6px 8px; border-bottom: 1px solid currentColor; }

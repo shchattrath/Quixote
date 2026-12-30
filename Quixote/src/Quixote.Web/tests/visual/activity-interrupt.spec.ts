@@ -296,7 +296,8 @@ test("Composer stays enabled and queues follow-ups while Working or Stalled", as
   await expect(sendBtn).toHaveAttribute("data-mode", "send");
   await expect(sendBtn).toBeEnabled();
   await sendBtn.click();
-  await expect(page.getByTestId("queued-item")).toContainText("Interrupt while stalled");
+  // The message queued before the reload is kept, paused.
+  await expect(page.getByTestId("queued-item")).toHaveText([/Interrupt while working/, /Interrupt while stalled/]);
   expect(sentPrompts).toEqual([]);
 
   // Configured providers allow offline drafting. An empty draft cannot send.
