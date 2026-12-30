@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { dragOut } from "./drag-out";
 import fs from "node:fs";
 import { mockHost } from "../simulation/mock-host";
 
@@ -80,6 +81,6 @@ test("what you typed follows the window into a popped-out window", async ({ page
   await page.context().route("**/api/windows/**", (route) => route.fulfill({ contentType: "text/html", body: `${bridge}${form}` }));
   await page.getByTestId("window-open-as-tab").click();
   await tab.locator("#note").fill("taking this with me");
-  const [popout] = await Promise.all([page.waitForEvent("popup"), page.locator('[title*="popout" i], [aria-label*="popout" i]').first().click()]);
+  const [popout] = await Promise.all([page.waitForEvent("popup"), dragOut(page, "Form")]);
   await expect(popout.frameLocator("iframe").locator("#note")).toHaveValue("taking this with me");
 });

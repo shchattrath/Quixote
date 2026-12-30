@@ -6,12 +6,13 @@ import { TabAgentStatus } from "./WindowAgentPanel";
 import { CHAT_WINDOW_ID, type WorkspaceWindow } from "./workspaceState";
 import "flexlayout-react/style/light.css";
 import "./dock.css";
+import { useDragOut } from "./useDragOut";
 
 const JSON_MODEL: IJsonModel = {
   global: {
     tabEnableRename: false,
     tabEnablePopout: true,
-    tabEnablePopoutIcon: true,
+    tabEnablePopoutIcon: false,
     tabSetMinWidth: 320,
     tabSetMinHeight: 200,
   },
@@ -117,12 +118,15 @@ export function DockWorkspace({ windows, activeWindowId, onSelectWindow, onClose
     model.doAction(Actions.updateModelAttributes({ tabSetMinWidth: min }));
   }, [model, width, groups]);
 
+  const { onRenderDragRect, onDragStartCapture, onDragEndCapture } = useDragOut(model);
+
   return (
-    <div ref={host} className={`dock-host${windows.length === 1 ? " is-single" : ""}`} data-testid="dock-host">
+    <div ref={host} className={`dock-host${windows.length === 1 ? " is-single" : ""}`} data-testid="dock-host" onDragStartCapture={onDragStartCapture} onDragEndCapture={onDragEndCapture}>
       <Layout
         model={model}
         popoutURL="popout.html"
         realtimeResize
+        onRenderDragRect={onRenderDragRect}
         onPopoutOpen={(_, popout, doc) => connectPopout(popout, doc)}
         factory={(node: TabNode) => {
           // Chat stays mounted while hidden, so half-typed text and the reading position are still there.
@@ -135,7 +139,7 @@ export function DockWorkspace({ windows, activeWindowId, onSelectWindow, onClose
           values.leading = kind === "chat" ? <MessageSquare size={13} /> : kind === "app" ? <AppWindow size={13} /> : <Globe size={13} />;
           values.content = (
             <>
-              <span data-testid={`workspace-tab-${node.getId()}`} title={node.getName()}>{node.getName()}</span>
+              <span data-testid={`workspace-tab-${node.getId()}`} title={node.isAllowedInWindow() ? `${node.getName()} (drag outside Quixote to open in its own window)` : node.getName()}>{node.getName()}</span>
               {kind !== "chat" && <TabAgentStatus windowId={node.getId()} />}
             </>
           );

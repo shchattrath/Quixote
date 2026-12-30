@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { mockHost } from "../simulation/mock-host";
+import { dragOut } from "./drag-out";
 
 // Stands in for the host: opens windows by event, and serves a frame that saves through the real bridge.
 async function openApp(page: Page) {
@@ -65,7 +66,7 @@ test("split, drag, maximize and close keep the chat usable", async ({ page }) =>
 test("a popped-out window can save, follows the theme, and comes back when closed", async ({ page }) => {
   const { open, saves } = await openApp(page);
   await open("a");
-  const [popout] = await Promise.all([page.waitForEvent("popup"), page.locator('[title*="popout" i], [aria-label*="popout" i]').first().click()]);
+  const [popout] = await Promise.all([page.waitForEvent("popup"), dragOut(page, "Report a")]);
   const frame = popout.frameLocator("iframe");
   await frame.getByRole("button", { name: "Save" }).click();
   await expect(frame.locator("#out")).toHaveText("saved");
@@ -78,6 +79,8 @@ test("a popped-out window can save, follows the theme, and comes back when close
   await expect(page.getByRole("tab", { name: "Report a" })).toBeVisible();
   await expect(page.locator(".flexlayout__float_window")).toHaveCount(0);
   await expect(page.frameLocator('[data-testid="subwindow-iframe-a"]').getByRole("button", { name: "Save" })).toBeVisible();
+  // A returned tab can be dragged out again.
+  await Promise.all([page.waitForEvent("popup"), dragOut(page, "Report a")]);
 });
 
 test("three panes in a small window all stay on screen, with the send button inside the message box", async ({ page }) => {
@@ -140,7 +143,7 @@ test("a popped-out window answers agent tool calls and keeps its internet settin
   await page.getByTestId("subwindow-internet-toggle").click();
   await expect(page.getByTestId("subwindow-internet-toggle")).toHaveText(/HTTPS On/);
 
-  const [popout] = await Promise.all([page.waitForEvent("popup"), page.locator('[title*="popout" i], [aria-label*="popout" i]').first().click()]);
+  const [popout] = await Promise.all([page.waitForEvent("popup"), dragOut(page, "Report a")]);
   await expect(popout.getByTestId("subwindow-internet-toggle")).toHaveText(/HTTPS On/);
   await expect(popout.frameLocator("iframe").getByText("ready")).toBeVisible();
   await page.evaluate(() =>
@@ -152,7 +155,7 @@ test("a popped-out tab dragged back still takes clicks", async ({ page }) => {
   const { open } = await openApp(page);
   await open("a");
   await open("b");
-  const [popout] = await Promise.all([page.waitForEvent("popup"), page.locator('[title*="popout" i], [aria-label*="popout" i]').last().click()]);
+  const [popout] = await Promise.all([page.waitForEvent("popup"), dragOut(page, "Report b")]);
   await popout.locator(".flexlayout__tab_button").first().waitFor();
   // Playwright cannot drag between windows; both share one script realm, so hand the drag over by events.
   await popout.evaluate(() => {
@@ -198,4 +201,40 @@ test("switching light and dark does not reload a tab", async ({ page }) => {
   await page.getByTestId("theme-toggle").click();
   await expect(page.locator("html")).not.toHaveAttribute("data-theme", theme!);
   expect(await frame.getAttribute("src")).toBe(before);
+});
+
+test("only a release outside the app opens a tab in its own window, and Chat never leaves", async ({ page }) => {
+  const { open } = await openApp(page);
+  await open("a");
+  let popups = 0;
+  page.on("popup", () => popups++);
+  await expect(page.locator('[title*="popout" i], [aria-label*="popout" i]')).toHaveCount(0);
+  await dragOut(page, "Report a", { screenX: 200, screenY: 200 });
+  await dragOut(page, "Chat");
+  await expect(page.getByRole("tab")).toHaveCount(2);
+  // A tab drag whose dragend never arrived must not be popped out by the next, unrelated drag.
+  await page.getByRole("tab", { name: "Chat" }).click();
+  const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
+  await page.getByRole("tab", { name: "Report a" }).dispatchEvent("dragstart", { dataTransfer });
+  const input = page.getByTestId("chat-input");
+  await input.dispatchEvent("dragstart", { dataTransfer });
+  await input.dispatchEvent("dragend", { dataTransfer, screenX: -200, screenY: -200 });
+  await expect(page.getByRole("tab")).toHaveCount(2);
+  expect(popups).toBe(0);
+  await page.evaluate(() => {
+    const open = window.open.bind(window);
+    window.open = (url, target, features) => ((document.body.dataset.features = features), open(url, target, features));
+  });
+  await Promise.all([page.waitForEvent("popup"), dragOut(page, "Report a", { screenX: 3000, screenY: 300 })]);
+  await expect(page.getByRole("tab", { name: "Report a" })).toHaveCount(0);
+  // The new window opens where the tab was let go.
+  await expect(page.locator("body")).toHaveAttribute("data-features", /^left=2960,top=280,/);
+});
+
+test("dragging a tab puts no plain text on the drag, so the desktop gets no stray file", async ({ page }) => {
+  const { open } = await openApp(page);
+  await open("a");
+  const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
+  await page.getByRole("tab", { name: "Report a" }).dispatchEvent("dragstart", { dataTransfer });
+  expect(await dataTransfer.evaluate((data) => [...data.types])).toEqual(["application/x-quixote-tab"]);
 });
