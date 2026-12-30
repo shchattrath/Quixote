@@ -131,6 +131,16 @@ test("the chat list collapses, stays collapsed, and lies over a narrow chat", as
   await expect(toggle).toBeFocused();
 });
 
+test("a reload brings tabs back without covering the chat you were reading", async ({ page }) => {
+  await openChats(page);
+  const win = { id: "w1", title: "Notes", type: "html", status: "open", version: 1, payload: { html: "<p>n</p>" }, updatedAt: "2026-12-29T10:00:00Z" };
+  await page.route("**/api/windows?*", (route) => route.fulfill({ json: [win] }));
+  await page.evaluate(() => sessionStorage.setItem("quixote-tabs", JSON.stringify({ ids: ["w1"], active: "chat" })));
+  await page.reload();
+  await expect(page.getByTestId("workspace-tab-w1").first()).toBeVisible();
+  await expect(page.getByTestId("chat-input")).toBeVisible();
+});
+
 test("deleting the open chat keeps its unsent text out of the next one", async ({ page }) => {
   await openChats(page);
   const input = page.getByTestId("chat-input");

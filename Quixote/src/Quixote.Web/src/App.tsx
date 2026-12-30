@@ -782,7 +782,7 @@ export default function App() {
         const saved = JSON.parse(window.sessionStorage.getItem(TABS_STORAGE_KEY) ?? "null");
         for (const id of (saved?.ids ?? []) as string[]) {
           const win = list.find((w) => w.id === id);
-          if (win && win.status !== "closed") handleOpenChatWindowAsTab(win);
+          if (win && win.status !== "closed") handleOpenChatWindowAsTab(win, false);
         }
         // Chat is where a page starts anyway; choosing it again would cover a window opened meanwhile.
         if (saved?.ids.includes(saved.active))
@@ -851,7 +851,7 @@ export default function App() {
     setWorkspace((current) => closeWorkspaceWindow(current, id));
   };
 
-  function handleOpenChatWindowAsTab(win: ChatWindow) {
+  function handleOpenChatWindowAsTab(win: ChatWindow, activate = true) {
     const htmlContent =
       typeof win.payload?.html === "string"
         ? win.payload.html
@@ -872,7 +872,7 @@ export default function App() {
               : undefined,
           updatedAt: win.updatedAt,
         },
-        { activate: true },
+        { activate },
       ),
     );
   }
