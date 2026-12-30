@@ -441,8 +441,8 @@ function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onWindowTab
 
   const bannerText =
     error ||
-    // The request itself is in the conversation, and the status above already says so.
-    (session.state === "WaitingPermission" && session.pendingPermissions.length > 0 ? "" : session.reason) ||
+    // Starting, and a request waiting for you, are shown in the conversation itself.
+    (session.state === "Starting" || (session.state === "WaitingPermission" && session.pendingPermissions.length > 0) ? "" : session.reason) ||
     (sseDisconnected ? "Live event stream disconnected. Reconnecting…" : "");
 
   return (

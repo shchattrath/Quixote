@@ -15,7 +15,7 @@ export async function openReference(page: Page, app: Page, dark: boolean) {
   await page.setViewportSize({ width: Math.ceil(x + width), height: Math.ceil(y + height) });
   await page.route("**/reference.html", (route) => route.fulfill({ contentType: "text/html", body: reference }));
   await page.goto("/reference.html");
-  await page.addStyleTag({ content: `body{padding:${y}px 0 0 ${x}px}#app{height:${height}px!important}.ctl{display:none!important}` });
+  await page.addStyleTag({ content: `body{padding:${y}px 0 0 ${x}px}#app{height:${height}px!important}.ctl{display:none!important}main{padding-inline:clamp(12px,calc((100% - 700px) / 4),80px)!important}` }); // last rule: the wider margins the user picked over the demo's
   if (dark) await page.evaluate(() => document.getElementById("app")!.classList.add("dark"));
   await page.evaluate(() => document.fonts.ready);
 }

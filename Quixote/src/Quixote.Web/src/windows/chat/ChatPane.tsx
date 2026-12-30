@@ -93,7 +93,7 @@ export function ChatPane({
           atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
         }}
       >
-        {loaded && messages.length === 0 && !working && <div className="cw-hello">What can I help with?</div>}
+        {loaded && messages.length === 0 && !working && state !== "Starting" && <div className="cw-hello">What can I help with?</div>}
         {items.map((item, index) => {
           if (item.kind !== "activity")
             return (
@@ -121,9 +121,19 @@ export function ChatPane({
           );
         })}
         {pendingPermissions.map((permission) => (
-          <Ask key={permission.requestId} permission={permission} disabled={busy} onPick={(optionId) => onPermission(permission.requestId, optionId)} />
+          <Ask key={permission.requestId} permission={permission} disabled={busy} onPick={(optionId) => {
+            inputRef.current?.focus({ preventScroll: true }); // the buttons are about to disappear
+            onPermission(permission.requestId, optionId);
+          }} />
         ))}
-        {thinking && <Dots />}
+        {state === "Starting" ? (
+          <div className="cw-starting">
+            <Dots />
+            <span>{session.reason || "Starting…"}</span>
+          </div>
+        ) : (
+          thinking && <Dots />
+        )}
       </div>
 
       <FollowUpQueue

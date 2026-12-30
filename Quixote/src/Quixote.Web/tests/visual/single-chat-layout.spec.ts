@@ -52,7 +52,7 @@ test("a single chat has no rail or tabs", async ({ page }) => {
   await expect(page.getByTestId("provider-select")).toHaveValue("copilot");
   const pane = await page.locator(".workspace-chat-pane").boundingBox();
   expect(pane!.x).toBe(0); // the chat list is inside the Chat tab
-  expect((await page.getByTestId("message-list").boundingBox())!.x).toBe(59);
+  expect((await page.getByTestId("message-list").boundingBox())!.x).toBe(127); // 47px chat list, 80px margin
   await proof(page, "single-chat");
 });
 

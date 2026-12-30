@@ -4,6 +4,7 @@ import { api } from "../../api";
 import { keptChat } from "../../keptChat";
 import type { ThreadList, ThreadSummary } from "../../types";
 import { Peek } from "./Peek";
+import { plain } from "./plain";
 
 const OPEN_KEY = "quixote-chat-list";
 const STEP = 44; // a row and its gap
@@ -42,6 +43,7 @@ export function ChatShell({ chat, onOpen, slotRef }: { chat: string; onOpen: (id
   const seen = useRef(new Map<string, string>()); // per chat, the last answer that was on screen
   const asked = useRef(new Set<string>()); // requests that opened a preview once
   const later = useRef(new Set<string>()); // requests put off by closing their preview
+  const keyOf = (t: ThreadSummary) => `${t.id}:${t.pending!.requestId}`; // request ids repeat across chats
   const wantsInput = useRef(false);
   const timer = useRef(0);
   const current = useRef(chat);
@@ -113,8 +115,8 @@ export function ChatShell({ chat, onOpen, slotRef }: { chat: string; onOpen: (id
   // ---- The preview
   const putOff = () => {
     const { peek, threads } = latest.current;
-    const pending = threads.find((t) => t.id === peek?.id)?.pending;
-    if (pending) later.current.add(pending.requestId);
+    const chat = threads.find((t) => t.id === peek?.id);
+    if (chat?.pending) later.current.add(keyOf(chat));
   };
   const dismiss = () => {
     if (!latest.current.peek) return;
@@ -126,21 +128,23 @@ export function ChatShell({ chat, onOpen, slotRef }: { chat: string; onOpen: (id
     const after = latest.current.peek?.id;
     dismiss();
     const waiting = latest.current.threads.find(
-      (t) => t.pending && !later.current.has(t.pending.requestId) && t.id !== current.current && t.id !== after,
+      (t) => t.pending && !later.current.has(keyOf(t)) && t.id !== current.current && t.id !== after,
     );
     if (waiting) setPeek({ id: waiting.id, from: "agent" });
   };
   const toggle = (id: string, from: "mouse" | "keys") => {
     setMenu(null);
-    if (latest.current.peek?.id === id) return dismiss();
+    const now = latest.current.peek;
+    // Asked for by keyboard while it opened on its own: move into it rather than closing it.
+    if (now?.id === id) return from === "keys" && now.from !== "keys" ? setPeek({ id, from }) : dismiss();
     putOff();
     setPeek({ id, from });
   };
 
   // A new request opens its preview once, and never takes the place of one being read.
   useEffect(() => {
-    const fresh = threads.filter((t) => t.pending && !asked.current.has(t.pending.requestId));
-    fresh.forEach((t) => asked.current.add(t.pending!.requestId));
+    const fresh = threads.filter((t) => t.pending && !asked.current.has(keyOf(t)));
+    fresh.forEach((t) => asked.current.add(keyOf(t)));
     const first = fresh.find((t) => t.id !== chat);
     if (first && !peek) setPeek({ id: first.id, from: "agent" });
   }, [list]);
@@ -261,6 +265,7 @@ export function ChatShell({ chat, onOpen, slotRef }: { chat: string; onOpen: (id
       setLeaving((now) => now.filter((x) => x !== id));
       if (latest.current.peek?.id === id) setPeek(null);
       if (current.current === id && rest.length) open(rest[0].id);
+      rowButton(rest[0]?.id ?? "")?.focus({ preventScroll: true });
       api.deleteThread(id).then((result) => {
         if (current.current === id) open(result.defaultThreadId); // it was the last one
       }).catch((error) => {
@@ -280,6 +285,27 @@ export function ChatShell({ chat, onOpen, slotRef }: { chat: string; onOpen: (id
     setMenu(null);
   };
 
+  // Listened on the element itself: the conversation is portalled in, so React's events would miss it.
+  const inside = useRef((_: Event) => {});
+  inside.current = (e) => {
+    if (e.type === "pointerdown") {
+      if (!(e.target as Element).closest(".cw-menu, .cw-more")) setMenu(null);
+    } else if ((e as KeyboardEvent).key === "Escape" && !renaming) {
+      if (menu) closeMenu();
+      else dismiss();
+    }
+  };
+  useEffect(() => {
+    const el = root.current!;
+    const listen = (e: Event) => inside.current(e);
+    el.addEventListener("pointerdown", listen);
+    el.addEventListener("keydown", listen);
+    return () => {
+      el.removeEventListener("pointerdown", listen);
+      el.removeEventListener("keydown", listen);
+    };
+  }, []);
+
   const at = threads.findIndex((t) => t.id === chat);
   const full = Boolean(list?.maxRunning) && threads.filter((t) => t.status !== "idle").length >= list!.maxRunning!;
   return (
@@ -287,12 +313,6 @@ export function ChatShell({ chat, onOpen, slotRef }: { chat: string; onOpen: (id
       ref={root}
       className={`cw${expanded ? " is-open" : ""}`}
       data-testid="chat-window"
-      onPointerDown={(e) => !(e.target as Element).closest(".cw-menu, .cw-more") && setMenu(null)}
-      onKeyDown={(e) => {
-        if (e.key !== "Escape" || renaming) return;
-        if (menu) closeMenu();
-        else dismiss();
-      }}
     >
       <nav className="cw-nav" aria-label="Chats" data-testid="chat-list">
         <button
@@ -318,7 +338,7 @@ export function ChatShell({ chat, onOpen, slotRef }: { chat: string; onOpen: (id
             const mark = t.pending || t.status === "waiting" ? "wait"
               : t.status === "working" ? "busy"
               : said(t) && said(t) !== seen.current.get(t.id) ? "fresh" : "";
-            const line = mark === "wait" ? "Permission check" : mark === "busy" ? "Working…" : t.tail?.[t.tail.length - 1]?.text || "No messages yet";
+            const line = mark === "wait" ? "Permission check" : mark === "busy" ? "Working…" : plain(t.tail?.[t.tail.length - 1]?.text || "No messages yet");
             const status = mark === "fresh" ? "New reply" : mark ? line : "";
             const classes = [t.id === chat && "is-on", mark && `is-${mark}`, t.id === created && "is-in", leaving.includes(t.id) && "is-out"];
             return (

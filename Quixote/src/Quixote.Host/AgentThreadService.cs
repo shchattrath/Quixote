@@ -176,7 +176,6 @@ public sealed class AgentThreadService : IAsyncDisposable
     }
   }
 
-  /// <summary>What to write to disk so this chat survives a restart.</summary>
   /// <summary>What this chat is asking the user to allow, if anything.</summary>
   public PermissionRequest? PendingPermission
   {
@@ -186,6 +185,7 @@ public sealed class AgentThreadService : IAsyncDisposable
     }
   }
 
+  /// <summary>What to write to disk so this chat survives a restart.</summary>
   public SavedChat Save(string? title, DateTimeOffset createdAt)
   {
     lock (_gate)

@@ -3,6 +3,7 @@ import { chatApi } from "../../api";
 import { keptChat } from "../../keptChat";
 import type { ThreadSummary } from "../../types";
 import { Ask, Dots } from "./Ask";
+import { plain } from "./plain";
 
 interface PeekProps {
   chat: ThreadSummary;
@@ -42,7 +43,10 @@ export function Peek({ chat, boxRef, focus, onOpen, onDismiss, onAnswered }: Pee
     setNote("");
     chatApi(chat.id)
       .respondPermission(pending!.requestId, optionId)
-      .then(onAnswered)
+      .then(() => {
+        input.current?.focus({ preventScroll: true }); // the buttons are about to disappear
+        onAnswered();
+      })
       .catch((error) => setNote(error instanceof Error ? error.message : String(error)))
       .finally(() => setAnswering(false));
   };
@@ -76,7 +80,7 @@ export function Peek({ chat, boxRef, focus, onOpen, onDismiss, onAnswered }: Pee
         </div>
         <div className="cw-log" ref={log}>
           {tail.map((line) => (
-            <div key={line.id} className={line.role === "user" ? "is-me" : undefined}>{line.text}</div>
+            <div key={line.id} className={line.role === "user" ? "is-me" : undefined}>{plain(line.text)}</div>
           ))}
           {status === "working" && <Dots />}
         </div>

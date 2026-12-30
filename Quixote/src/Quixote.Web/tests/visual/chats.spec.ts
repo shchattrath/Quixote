@@ -186,3 +186,39 @@ test("a window's own chat is offered only once it has the page to itself", async
   await page.getByTestId("window-open-as-tab").click();
   await expect(button).toBeVisible();
 });
+
+test("a starting assistant is announced in the conversation, not in a bar", async ({ page }) => {
+  const host = await openChats(page);
+  await host.emit("state", { threadId: "sales", state: "Starting", reason: "Starting Claude..." });
+  await expect(page.getByTestId("message-list")).toContainText("Starting Claude...");
+  await expect(page.getByTestId("status-banner")).toHaveCount(0);
+});
+
+test("two chats asking with the same request id each open their preview", async ({ page }) => {
+  const host = await openChats(page);
+  host.get("build").pending = PERMISSION;
+  await host.push();
+  await expect(page.getByTestId("chat-peek")).toHaveAccessibleName("Preview of Fix the build");
+  await page.getByRole("button", { name: "Dismiss preview" }).click();
+  host.get("trip").pending = PERMISSION;
+  await host.push();
+  await expect(page.getByTestId("chat-peek")).toHaveAccessibleName("Preview of Trip ideas");
+});
+
+test("Escape in the message box closes the row menu, and deleting keeps keyboard focus", async ({ page }) => {
+  await openChats(page);
+  await row(page, "build").click({ button: "right" });
+  await page.getByTestId("chat-input").focus();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("group", { name: "Chat options" })).toHaveCount(0);
+  await options(page, "build", "Delete");
+  await expect(row(page, "build")).toHaveCount(0);
+  await expect(go(page, "sales")).toBeFocused();
+});
+
+test("the chat list line reads as plain text, without Markdown marks", async ({ page }) => {
+  const host = await openChats(page);
+  host.get("build").log = [[0, "There are **5 items** in `my_dir`, see [notes](https://example.com)."]];
+  await host.push();
+  await expect(row(page, "build")).toContainText("There are 5 items in my_dir, see notes.");
+});

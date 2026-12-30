@@ -91,11 +91,11 @@ test("sending from bottom scrolls new prompt into view; scrolled-up stays put", 
 test("the conversation and message box share both edges at any width", async ({ page }) => {
   await mountSession(page);
 
-  for (const width of [1101, 700]) {
+  for (const [width, side] of [[1101, 80], [700, 12]]) {
     await page.setViewportSize({ width, height: 720 });
     const box = async (id: string) => (await page.getByTestId(id).boundingBox())!;
     // The layout resizes its panes just after the window does; the shut chat list takes 47px.
-    await expect.poll(async () => (await box("message-list")).width).toBe(width - 47 - 24);
+    await expect.poll(async () => (await box("message-list")).width).toBe(width - 47 - 2 * side);
     expect((await box("chat-composer")).x).toBe((await box("message-list")).x);
     expect((await box("chat-composer")).width).toBe((await box("message-list")).width);
   }
