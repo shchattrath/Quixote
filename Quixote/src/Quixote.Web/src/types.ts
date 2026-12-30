@@ -70,6 +70,7 @@ export interface ModelOption {
 }
 
 export interface SessionSnapshot {
+  threadId?: string;
   allowAll?: boolean;
   state: ConnectionState;
   reason: string | null;
@@ -147,4 +148,19 @@ export interface WindowAgentView {
   /** Turns that have finished, and how the last one ended. */
   endedTurns?: number;
   lastStopReason?: string | null;
+}
+
+export interface ThreadSummary {
+  id: string;
+  title: string;
+  preview: string;
+  updatedAt: string;
+  messageCount: number;
+  status: "working" | "waiting" | "idle";
+}
+
+export interface ThreadList {
+  threads: ThreadSummary[];
+  defaultThreadId: string;
+  maxRunning?: number;
 }

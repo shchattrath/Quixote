@@ -120,7 +120,7 @@ for (const [where, y] of [["onto the chat", 400], ["onto the chat's tab bar", 0]
     await dragTab(page, "Report a", 1180, 400);
     await expect(page.locator(".flexlayout__splitter")).toHaveCount(1);
     const bar = (await page.getByRole("tab", { name: "Chat" }).boundingBox())!;
-    await dragTab(page, "Report a", y ? 300 : bar.x + bar.width + 40, y || bar.y + bar.height / 2);
+    await dragTab(page, "Report a", y ? 456 : bar.x + bar.width + 40, y || bar.y + bar.height / 2);
     await expect(page.locator(".flexlayout__splitter")).toHaveCount(0);
     await expect(page.getByRole("tab", { name: "Report a" })).toHaveAttribute("aria-selected", "true");
     await expect(page.getByTestId("subwindow-runner-a")).toBeVisible();

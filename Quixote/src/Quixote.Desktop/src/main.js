@@ -125,6 +125,18 @@ function buildApplicationMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+// Chats popped into their own window act for the user like the main window, while they show the app itself.
+const chatWindows = new Set();
+
+function isChatUrl(url, origin) {
+  try {
+    const parsed = new URL(url);
+    return parsed.origin === origin && parsed.pathname === "/" && parsed.searchParams.has("solo");
+  } catch {
+    return false;
+  }
+}
+
 function configureSecurityPolicies() {
   session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
     callback(false);
@@ -135,7 +147,8 @@ function configureSecurityPolicies() {
       allowedOrigin &&
       mainWindow &&
       !mainWindow.isDestroyed() &&
-      details.webContentsId === mainWindow.webContents.id &&
+      (details.webContentsId === mainWindow.webContents.id ||
+        (chatWindows.has(details.webContentsId) && isChatUrl(details.frame?.url, allowedOrigin))) &&
       details.frame?.parent === null &&
       ["POST", "PATCH", "DELETE"].includes(details.method)
     ) {
@@ -191,7 +204,7 @@ function webPreferences() {
 
 function guardContents(contents, allowPopout) {
   contents.setWindowOpenHandler(({ url }) => {
-    if (allowPopout && isPopoutUrl(url, allowedOrigin)) {
+    if (allowPopout && (isPopoutUrl(url, allowedOrigin) || isChatUrl(url, allowedOrigin))) {
       return {
         action: "allow",
         overrideBrowserWindowOptions: {
@@ -247,8 +260,13 @@ function createMainWindow() {
   guardContents(win.webContents, true);
 
   // Pop-outs: same locked-down settings as the main window, same link rules, no pop-outs of their own.
-  win.webContents.on("did-create-window", (child) => {
+  win.webContents.on("did-create-window", (child, { url }) => {
     guardContents(child.webContents, false);
+    if (isChatUrl(url, allowedOrigin)) {
+      const id = child.webContents.id;
+      chatWindows.add(id);
+      child.once("closed", () => chatWindows.delete(id));
+    }
     const destroy = () => {
       if (!child.isDestroyed()) child.destroy();
     };

@@ -1,8 +1,10 @@
+import { ChatList } from "./ChatList";
+import { keepUnsent, readUnsent } from "./keptChat";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Square } from "lucide-react";
 import { ActivityStack, ThinkingIndicator } from "./ActivityStack";
 import { forgetWindowQueues } from "./WindowAgentPanel";
-import { api } from "./api";
+import { api, threadId } from "./api";
 import { FollowUpQueue } from "./FollowUpQueue";
 import { isTurnActive, useFollowUpQueue } from "./useFollowUpQueue";
 import { ComposerSendButton, MessageItem, PermissionCard } from "./ChatParts";
@@ -78,6 +80,9 @@ function stateTone(state: ConnectionState): "ok" | "warn" | "danger" | "idle" {
   return "idle";
 }
 
+// A chat popped into its own window shows only itself.
+const solo = new URLSearchParams(window.location.search).has("solo");
+
 export default function App() {
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [session, setSession] = useState<SessionSnapshot>(EMPTY_SESSION);
@@ -91,7 +96,8 @@ export default function App() {
   const [providerId, setProviderId] = useState("");
   const [cwd, setCwd] = useState("");
   const [defaultCwd, setDefaultCwd] = useState("");
-  const [draft, setDraft] = useState("");
+  const [unsent] = useState(readUnsent);
+  const [draft, setDraft] = useState(unsent.draft);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [modelBusy, setModelBusy] = useState(false);
@@ -180,7 +186,7 @@ export default function App() {
     const ids = workspace.windows.filter((w) => !w.isPinned).map((w) => w.id);
     try {
       window.sessionStorage.setItem(
-        TABS_STORAGE_KEY,
+        `${TABS_STORAGE_KEY}:${threadId ?? ""}`,
         JSON.stringify({ sessionId: session.sessionId, ids, active: workspace.activeWindowId }),
       );
     } catch {
@@ -432,7 +438,12 @@ export default function App() {
   };
 
   const readSession = useCallback(() => refreshSession("turn"), [refreshSession]);
-  const queue = useFollowUpQueue({ session, disconnected: sseDisconnected, starting, readSession, send: sendPrompt });
+  const queue = useFollowUpQueue({ session, disconnected: sseDisconnected, starting, readSession, send: sendPrompt, saved: unsent.queue });
+  useEffect(() => {
+    const keep = () => keepUnsent(draft, unsent.queue);
+    window.addEventListener("pagehide", keep);
+    return () => window.removeEventListener("pagehide", keep);
+  }, [draft, unsent]);
   turnCompletedRef.current = queue.turnCompleted;
 
   const canCancel = isTurnActive(session.state);
@@ -534,7 +545,7 @@ export default function App() {
     tabsRestoredRef.current = true;
     setTabsRestored(true);
     try {
-      const saved = JSON.parse(window.sessionStorage.getItem(TABS_STORAGE_KEY) ?? "null");
+      const saved = JSON.parse(window.sessionStorage.getItem(`${TABS_STORAGE_KEY}:${threadId ?? ""}`) ?? "null");
       if (!saved || saved.sessionId !== snapshot.sessionId) return;
       for (const id of saved.ids as string[]) {
         const win = snapshot.windows?.[id];
@@ -802,6 +813,7 @@ export default function App() {
       )}
 
       <div className="workspace-body" data-testid="workspace-body">
+        {!solo && <ChatList />}
         <DockWorkspace
           windows={workspace.windows}
           activeWindowId={workspace.activeWindowId}
