@@ -27,3 +27,13 @@ test("the chat list stays smooth while an answer streams", async ({ page }) => {
   expect(p95).toBeLessThanOrEqual(20);
   expect(frames[frames.length - 1]).toBeLessThanOrEqual(50);
 });
+
+test("the conversation scrolls without a scroll bar over the text", async ({ page }) => {
+  const host = await chatsHost(page);
+  host.chats[0].log = Array.from({ length: 60 }, (_, i): [number, string] => [i % 2, "A line of conversation. ".repeat(3)]);
+  await page.goto("/");
+  const thread = page.locator(".cw-thread");
+  await expect(thread).toContainText("A line of conversation");
+  await expect(thread).toHaveCSS("scrollbar-width", "none");
+  expect(await thread.evaluate((el) => el.scrollHeight > el.clientHeight && el.scrollTop > 0)).toBe(true);
+});
