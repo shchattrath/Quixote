@@ -26,6 +26,7 @@ public sealed class WindowTemplateTests
   [InlineData("ask the user to approve a release", "reply-slip")]
   [InlineData("compare prices in a table", "ledger")]
   [InlineData("show deployment progress steps", "trail")]
+  [InlineData("packing checklist for a beach trip", "checklist")]
   [InlineData("summary report of the results", "quiet-paper")]
   public void Search_FindsTheMatchingTemplateFirst(string words, string expected) =>
     Assert.Equal(expected, Templates.Search(words)[0].Name);
