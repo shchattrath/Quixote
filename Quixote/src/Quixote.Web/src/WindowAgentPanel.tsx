@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityStack, ThinkingIndicator } from "./ActivityStack";
 import { api } from "./api";
 import { FollowUpQueue } from "./FollowUpQueue";
-import { useFollowUpQueue, type QueuedFollowUp } from "./useFollowUpQueue";
+import { newQueueStore, useFollowUpQueue, type QueueStore } from "./useFollowUpQueue";
 import { ComposerSendButton, MessageItem, PermissionCard } from "./ChatParts";
 import { groupTranscriptItems } from "./sessionState";
 import type { SessionSnapshot, WindowAgentView } from "./types";
@@ -76,7 +76,12 @@ function agentActivity(agent: WindowAgentView) {
 }
 
 // Queued follow-ups outlive the view: a window moves between the chat, a tab and its own pane.
-const savedQueues = new Map<string, { items: QueuedFollowUp[]; paused: string | null; ended?: number }>();
+const savedQueues = new Map<string, QueueStore & { ended?: number }>();
+/** A new session or a closed window must not hand old follow-ups to a new agent with the same id. */
+export function forgetWindowQueues(windowId?: string) {
+  if (windowId) savedQueues.delete(windowId);
+  else savedQueues.clear();
+}
 
 // The follow-up queue is the main chat's; to it, a window's agent is a session that is busy or ready.
 function asSession(windowId: string, agent: WindowAgentView): SessionSnapshot {
@@ -87,7 +92,7 @@ function asSession(windowId: string, agent: WindowAgentView): SessionSnapshot {
 function useWindowQueue(windowId: string, agent: WindowAgentView | null) {
   const [problem, setProblem] = useState("");
   let saved = savedQueues.get(windowId);
-  if (!saved) savedQueues.set(windowId, (saved = { items: [], paused: null }));
+  if (!saved) savedQueues.set(windowId, (saved = newQueueStore()));
   const send = (text: string, onFail: () => void, interrupt: boolean) => {
     setProblem("");
     api.messageWindowAgent(windowId, text, interrupt).catch((error) => {
@@ -124,27 +129,58 @@ export function WindowAgentButton({ agent, open, onToggle }: { agent: WindowAgen
   );
 }
 
+const BUBBLE_WIDTH = 320;
+
 /** Shown only while the agent is stuck on a request that allow-all could not answer. */
 export function WindowApproval({ windowId, agent }: { windowId: string; agent: WindowAgentView }) {
-  const [open, setOpen] = useState(false);
+  const waiting = agent.pendingPermissions.length > 0;
+  return (
+    <>
+      <span className="sr-only" role="status">{waiting ? "Needs approval" : ""}</span>
+      {waiting && <ApprovalWarning windowId={windowId} agent={agent} />}
+    </>
+  );
+}
+
+// Mounted only while something waits, so the next request never opens the bubble by itself.
+function ApprovalWarning({ windowId, agent }: { windowId: string; agent: WindowAgentView }) {
+  // Fixed, from the button's position: an inline window card clips anything that overflows it.
+  const [at, setAt] = useState<{ top: number; right: number } | null>(null);
   const [problem, setProblem] = useState("");
   const toggle = useRef<HTMLButtonElement>(null);
-  if (agent.pendingPermissions.length === 0) return null;
+  const open = at !== null;
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: Event) => {
+      if (!(event.target instanceof Element && event.target.closest(".window-approval-bubble"))) setAt(null);
+    };
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [open]);
+  const show = () => {
+    const box = toggle.current!.getBoundingClientRect();
+    const width = Math.min(BUBBLE_WIDTH, window.innerWidth - 16);
+    setAt({ top: box.bottom + 6, right: Math.max(8, Math.min(window.innerWidth - box.right, window.innerWidth - width - 8)) });
+  };
   return (
     <span
       className="window-approval"
       onKeyDown={(e) => {
         if (e.key !== "Escape" || !open) return;
         e.stopPropagation();
-        setOpen(false);
+        setAt(null);
         toggle.current?.focus();
       }}
     >
-      <button ref={toggle} type="button" className="btn compact-btn window-approval-toggle" data-testid="window-approval-toggle" aria-label="Needs approval" title="Needs approval" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+      <button ref={toggle} type="button" className="btn compact-btn window-approval-toggle" data-testid="window-approval-toggle" aria-label="Needs approval" title="Needs approval" aria-expanded={open} onClick={() => (open ? setAt(null) : show())}>
         <TriangleAlert size={14} />
       </button>
-      {open && (
-        <div className="window-approval-bubble" data-testid="window-approval-bubble" role="group" aria-label="Needs approval">
+      {at && (
+        <div className="window-approval-bubble" style={at} data-testid="window-approval-bubble" role="group" aria-label="Needs approval">
           <b>Needs approval</b>
           {problem && <div className="banner error small" role="alert">{problem}</div>}
           {agent.pendingPermissions.map((request) => (
@@ -153,6 +189,8 @@ export function WindowApproval({ windowId, agent }: { windowId: string; agent: W
               permission={request}
               onPick={(optionId) => {
                 setProblem("");
+                // The warning goes away with the last request; keep keyboard focus beside it.
+                toggle.current?.closest("div")?.querySelector<HTMLElement>('[data-testid="window-agent-button"]')?.focus();
                 api.answerWindowAgent(windowId, request.requestId, optionId).catch((error) => setProblem(error instanceof Error ? error.message : String(error)));
               }}
             />
@@ -229,17 +267,6 @@ export function WindowAgentPanel({ windowId, title, agent, queue, onHide }: { wi
     const text = sent.current;
     if (agent.error && text && !agent.messages.some((m) => m.role === "user" && m.text === text)) setDraft((current) => current || text);
   }, [agent]);
-
-  const attempt = async (action: () => Promise<unknown>) => {
-    setProblem("");
-    try {
-      await action();
-      return true;
-    } catch (error) {
-      setProblem(error instanceof Error ? error.message : String(error));
-      return false;
-    }
-  };
 
   const send = () => {
     const text = draft.trim();

@@ -236,7 +236,7 @@ export function HtmlWindowRenderer({
       )}
       {showButton && agent && (
         <div className="html-window-agent-bar">
-          <WindowApproval windowId={win.id} agent={agent} />
+          {agent.hasAgent && <WindowApproval windowId={win.id} agent={agent} />}
           <WindowAgentButton agent={agent} open={open} onToggle={() => setOpen((o) => !o)} />
         </div>
       )}

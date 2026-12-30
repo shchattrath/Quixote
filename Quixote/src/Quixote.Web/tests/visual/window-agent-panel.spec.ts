@@ -111,3 +111,21 @@ test("a busy window agent queues follow-ups like the main chat, and can be inter
   await button.click();
   await expect(queued).toHaveCount(0);
 });
+
+test("the approval bubble stays reachable on a short inline window card", async ({ page }) => {
+  const win = { id: "w3", type: "html", title: "Tiny", status: "ready", version: 1, updatedAt: "2026-12-27T10:00:00Z", frameToken: "t", payload: { html: "<p></p>", height: 120 } };
+  await mockHost(page, "Ready");
+  await page.route("**/api/session", (route) => route.fulfill({ json: {
+    state: "Ready", reason: null, providerId: "copilot", cwd: ".", sessionId: "s", pendingPermissions: [], windows: { w3: win },
+    messages: [{ id: "c1", role: "window", text: "Tiny", windowId: "w3", timestamp: "2026-12-27T10:00:00Z" }],
+  } }));
+  await page.route("**/api/windows/w3/frame**", (route) => route.fulfill({ contentType: "text/html", body: "<p>tiny</p>" }));
+  await page.route("**/api/windows/w3/agent", (route) => route.fulfill({ json: {
+    ...base, messages: [], pendingPermissions: [{ requestId: "p1", title: "Run a command", detail: "ls", options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }] }],
+  } }));
+  await page.goto("/");
+  await page.getByTestId("window-approval-toggle").click();
+  // trial: fails if the button is clipped away or covered
+  await page.getByTestId("window-approval-bubble").getByRole("button", { name: "Allow" }).click({ trial: true });
+  await page.screenshot({ path: "test-results/agent-approval-inline.png", animations: "disabled" });
+});

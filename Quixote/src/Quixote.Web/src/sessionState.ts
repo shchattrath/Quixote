@@ -2,7 +2,6 @@ import type {
   ChatWindow,
   ChunkEvent,
   ModelChangedEvent,
-  PermissionOption,
   PermissionRequest,
   PermissionResolvedEvent,
   SessionMessage,
