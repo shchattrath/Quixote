@@ -97,6 +97,11 @@ public sealed class ChatsTests : IDisposable
     var snapshot = await client.GetFromJsonAsync<SessionSnapshot>("/api/session");
     Assert.Empty(snapshot!.Messages);
     Assert.True(snapshot.Windows!.ContainsKey("map"));
+
+    // Clearing a chat must not take a window it never showed.
+    await Post(client, "/api/session/start", new { providerId = "claude", cwd = _data, reset = true });
+    snapshot = await client.GetFromJsonAsync<SessionSnapshot>("/api/session");
+    Assert.True(snapshot!.Windows!.ContainsKey("map"));
   }
 
   private Task<QuixoteHostSession> StartAsync() => QuixoteHostSession.StartAsync(new QuixoteHostOptions

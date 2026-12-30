@@ -82,6 +82,7 @@ export interface SessionEventHandlers {
   onTurnCompleted: (data: TurnCompletedEvent) => void;
   onWindowCreated: (data: WindowCreatedEvent) => void;
   onWindowPatched: (data: ChatWindow) => void;
+  onWindowBumped: (data: WindowCreatedEvent) => void;
   onWindowClosed: (data: WindowClosedEvent) => void;
   onModelChanged?: (data: ModelChangedEvent) => void;
   onWindowCheck?: () => void;
@@ -138,6 +139,7 @@ export const api = {
     listen<TurnCompletedEvent>("turn_completed", handlers.onTurnCompleted);
     listen<WindowCreatedEvent>("window_created", handlers.onWindowCreated);
     listen<ChatWindow>("window_patched", handlers.onWindowPatched);
+    listen<WindowCreatedEvent>("window_bumped", handlers.onWindowBumped);
     listen<WindowClosedEvent>("window_closed", handlers.onWindowClosed);
     if (handlers.onModelChanged) {
       listen<ModelChangedEvent>("model_changed", handlers.onModelChanged);

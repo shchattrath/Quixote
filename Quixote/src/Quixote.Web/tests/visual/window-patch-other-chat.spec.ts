@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { applyWindowPatched } from "../../src/sessionState";
+import { applyWindowBumped, applyWindowPatched } from "../../src/sessionState";
 import type { ChatWindow, SessionSnapshot } from "../../src/types";
 
 test("a patched window from another chat does not join this one", () => {
@@ -8,4 +8,11 @@ test("a patched window from another chat does not join this one", () => {
   const next = applyWindowPatched(empty, win);
   expect(next.messages).toHaveLength(0);
   expect(next.windows?.map).toEqual(win);
+});
+
+test("a bumped window joins this chat at the end", () => {
+  const empty = { messages: [], windows: {} } as unknown as SessionSnapshot;
+  const window = { id: "map", version: 2, title: "Map" } as ChatWindow;
+  const message = { id: "a", role: "window" as const, text: "Map", timestamp: "", windowId: "map" };
+  expect(applyWindowBumped(empty, { window, message }).messages).toEqual([message]);
 });

@@ -128,6 +128,12 @@ export function applyWindowPatched(current: SessionSnapshot, win: ChatWindow): S
   return { ...current, windows: { ...(current.windows ?? {}), [win.id]: win } };
 }
 
+// The agent brought the window forward: its anchor moves to the end of this chat.
+export function applyWindowBumped(current: SessionSnapshot, data: WindowCreatedEvent): SessionSnapshot {
+  const others = current.messages.filter((item) => item.windowId !== data.window.id);
+  return applyWindowCreated({ ...current, messages: others }, data);
+}
+
 export function applyWindowClosed(
   current: SessionSnapshot,
   data: WindowClosedEvent,

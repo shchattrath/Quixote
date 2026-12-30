@@ -222,7 +222,7 @@ public sealed class AgentThreadService : IAsyncDisposable
       // With one chat that is every window; other chats keep theirs. Asked before taking our lock,
       // because asking another chat takes its lock.
       string[] windowsToClose = !reset ? [] : [.. _windows.List(includeClosed: true).Select(w => w.Id)
-        .Where(id => _shared.Chats.Keys.All(chat => chat == this || !chat.Shows(id)))];
+        .Where(id => Shows(id) && _shared.Chats.Keys.All(chat => chat == this || !chat.Shows(id)))];
       string? previousProviderId;
       lock (_gate)
       {
