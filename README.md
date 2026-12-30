@@ -1,6 +1,6 @@
 How people will interact with computers in the future is hard to predict, but I find it fascinating to think about.
 
-I recently rewatched Dune: Part Two ahead of Dune 3's release. The near-total absence of computer interfaces on Arrakis got me wondering how we'll interact with technology decades from now. This repo isn't an attempt to answer that long-term question. It's my attempt to redesign how I interact with computers today. Mostly, it's a place for me to build my ideal agent harness, one that has everything.
+I recently rewatched Dune: Part Two ahead of Dune 3's release. The near-total absence of computer interfaces on Arrakis got me wondering how we'll interact with technology decades from now. While this repo isn't an attempt to answer that long-term question. It's a byproduct of the motivation _Dune_ gave me to explore and redesign how I interact with computers today.
 
 One day, while hopping between CLI sessions, I realized it'd be nice to have my own Claude Code–style UX that I could use and extend myself. I work with dozens of agents day to day, and staring at all their messages gets exhausting. At some point I started wondering: if I have 90% faith in what my agents generate, do I even need to read every thought?
 
