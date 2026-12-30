@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 
 const PROOF_DIR = process.env.QUIXOTE_PROOF_DIR || "";
 
-test("renders slash-command replies as quiet inline system notes and shows the allow all label", async ({
+test("renders slash-command replies as quiet inline system notes", async ({
   page,
 }) => {
   const prompts: string[] = [];
@@ -115,7 +115,7 @@ test("renders slash-command replies as quiet inline system notes and shows the a
   await expect(normalReply).toBeVisible();
   await expect(normalReply).toHaveClass(/bubble agent/);
 
-  await expect(page.getByTestId("allow-all-label")).toHaveText("ALLOW ALL");
+  await expect(page.getByTestId("allow-all-label")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Allow all/ })).toHaveCount(0);
 
   if (PROOF_DIR) {
