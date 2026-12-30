@@ -116,6 +116,14 @@ export function useWindowBridgeRelay({ iframeRef, windowId, frameToken }: Bridge
             return;
           }
           if (msg.op === "send") {
+            // Agents run everything without asking, so a window may only message one right after a click or key press.
+            // The window itself must be in focus, in whichever document holds it (a popped-out window has its own).
+            const frame = iframeRef.current;
+            if (!frame || frame.ownerDocument.activeElement !== frame ||
+                frame.ownerDocument.defaultView?.navigator.userActivation?.isActive === false) {
+              reply(rid, false, undefined, { code: "NEEDS_CLICK", message: "A window can only send right after the user clicks or presses a key in it." });
+              return;
+            }
             await forwardRpc(rid, `/api/windows/${encId}/send`, {
               method: "POST",
               body: JSON.stringify({

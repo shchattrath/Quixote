@@ -28,7 +28,8 @@ public sealed record SessionSnapshot(
   IReadOnlyList<PermissionRequest> PendingPermissions,
   IReadOnlyDictionary<string, ChatWindow> Windows,
   IReadOnlyList<ModelOption> AvailableModels,
-  string? CurrentModelId);
+  string? CurrentModelId,
+  bool AllowAll = false);
 
 public sealed record SseEvent(string Type, string JsonData);
 
@@ -64,9 +65,11 @@ public sealed class AgentThreadService : IAsyncDisposable
   private bool _switching;
   private bool _framingSent;
   private bool _allowAllForSession;
+  private readonly bool _allowAll;
 
-  public AgentThreadService(IProviderRuntime runtime, string? sessionFraming = null, WindowStateFile? windowFile = null)
+  public AgentThreadService(IProviderRuntime runtime, string? sessionFraming = null, WindowStateFile? windowFile = null, bool allowAll = false)
   {
+    _allowAll = allowAll;
     _windowFile = windowFile;
     _windows = new ChatWindowStore(windowFile);
     // The chat shows a window through its anchor message, so restored windows need one each.
@@ -106,7 +109,8 @@ public sealed class AgentThreadService : IAsyncDisposable
         [.. _pendingPermissions.Values],
         _windows.Snapshot(),
         _runtime.AvailableModels,
-        _runtime.CurrentModelId);
+        _runtime.CurrentModelId,
+        _allowAll);
     }
   }
 
@@ -883,9 +887,10 @@ public sealed class AgentThreadService : IAsyncDisposable
     lock (_gate)
     {
       if (_switching) return;
-      if (_allowAllForSession)
+      if (_allowAll || _allowAllForSession)
       {
-        autoOptionId = TryPickAllowOnceOptionId(request.Options);
+        autoOptionId = TryPickAllowOnceOptionId(request.Options)
+          ?? request.Options.FirstOrDefault(o => string.Equals(o.Kind, "allow_always", StringComparison.OrdinalIgnoreCase))?.OptionId;
       }
 
       if (autoOptionId is null)

@@ -87,7 +87,6 @@ export interface StartSessionRequest {
   cwd: string;
   model?: string;
   reasoningEffort?: string;
-  allowAllActions?: boolean;
 }
 
 export interface PromptResponse {

@@ -82,6 +82,7 @@ public sealed class WindowAgentPanelTests
     await using var host = await QuixoteHostSession.StartAsync(new QuixoteHostOptions
     {
       RequireWebUi = false,
+      AllowAll = false,
       RuntimeFactory = () =>
       {
         var runtime = new HeldRuntime();
@@ -122,6 +123,44 @@ public sealed class WindowAgentPanelTests
     Assert.True((await Post("stop", "{}", asUser: true)).IsSuccessStatusCode);
     await UntilAsync(client, v => !v.GetProperty("working").GetBoolean() && v.GetProperty("queued").GetInt32() == 0);
     Assert.Single(agent.Prompts);
+  }
+
+  [Fact]
+  public async Task EverySessionStartsAllowAll_SoNoPermissionIsLeftWaiting()
+  {
+    var runtimes = new List<HeldRuntime>();
+    await using var host = await QuixoteHostSession.StartAsync(new QuixoteHostOptions
+    {
+      RequireWebUi = false,
+      RuntimeFactory = () =>
+      {
+        var runtime = new HeldRuntime();
+        runtimes.Add(runtime);
+        return runtime;
+      }
+    });
+    using var client = new HttpClient { BaseAddress = new Uri(host.WebUiUrl) };
+    client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", host.SessionToken);
+    using var create = new HttpRequestMessage(HttpMethod.Post, "/api/windows") { Content = new StringContent("<p>x</p>", Encoding.UTF8, "text/html") };
+    create.Headers.Add("X-Quixote-Id", "w_agent");
+    (await client.SendAsync(create)).EnsureSuccessStatusCode();
+
+    using var foreign = new HttpRequestMessage(HttpMethod.Post, "/api/session/prompt") { Content = new StringContent("""{"text":"hi"}""") };
+    foreign.Headers.Add("Sec-Fetch-Site", "cross-site");
+    Assert.Equal(HttpStatusCode.Forbidden, (await client.SendAsync(foreign)).StatusCode);
+
+    var session = await client.GetStringAsync("/api/session");
+    Assert.Contains("\"allowAll\":true", session);
+
+    using var send = new HttpRequestMessage(HttpMethod.Post, "/api/windows/w_agent/agent/message") { Content = new StringContent("""{"text":"go"}""", Encoding.UTF8, "application/json") };
+    send.Headers.Add("Origin", host.WebUiUrl.TrimEnd('/'));
+    send.Headers.Add("X-Quixote-Ui-Token", host.UiApprovalToken);
+    using var user = new HttpClient { BaseAddress = client.BaseAddress };
+    (await user.SendAsync(send)).EnsureSuccessStatusCode();
+
+    var view = await UntilAsync(client, v => v.GetProperty("messages").ToString().Contains("checking the files") && runtimes[^1].Answered is not null);
+    Assert.Equal("allow", runtimes[^1].Answered);
+    Assert.Equal(0, view.GetProperty("pendingPermissions").GetArrayLength());
   }
 
   [Fact]
