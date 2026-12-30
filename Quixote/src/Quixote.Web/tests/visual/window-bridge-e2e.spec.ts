@@ -91,7 +91,9 @@ test("sandboxed SubwindowRunner iframe bridges getState, commitState, registerTo
               nextState: { strokes: 2 },
               expectedRevision
             }));
-            await window.quixote.send("guess", { hint: "cat" }, "Guess my drawing");
+            const button = document.body.appendChild(document.createElement("button"));
+            button.textContent = "guess";
+            button.onclick = () => window.quixote.send("guess", { hint: "cat" }, "Guess my drawing");
             document.getElementById("status").textContent = "ready:" + reg.registrationGeneration + ":" + st.revision;
           })();
         </script>
@@ -165,7 +167,8 @@ test("sandboxed SubwindowRunner iframe bridges getState, commitState, registerTo
 
   expect(calls.some((c) => c.url.endsWith("/tools") && c.token === "tok_e2e_123")).toBe(true);
   expect(calls.some((c) => c.url.endsWith("/state") && c.method === "PUT" && c.token === "tok_e2e_123")).toBe(true);
-  expect(calls.some((c) => c.url.endsWith("/send") && c.token === "tok_e2e_123")).toBe(true);
+  await frame.getByRole("button", { name: "guess" }).click();
+  await expect.poll(() => calls.some((c) => c.url.endsWith("/send") && c.token === "tok_e2e_123")).toBe(true);
 
   // Links: only web addresses, and only after the user agrees.
   await page.evaluate(() => { (window as any).opened = []; window.open = (url) => ((window as any).opened.push(String(url)), null); });

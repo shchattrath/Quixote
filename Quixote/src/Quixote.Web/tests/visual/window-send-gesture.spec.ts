@@ -95,7 +95,7 @@ test("a window can message an agent only right after a click in it", async ({ pa
             const button = document.body.appendChild(document.createElement("button"));
             button.textContent = "send";
             button.onclick = say;
-            await say().catch(() => {});
+            setInterval(() => say().catch(() => {}), 300);
             document.getElementById("status").textContent = "ready:" + reg.registrationGeneration + ":" + st.revision;
           })();
         </script>
@@ -169,6 +169,11 @@ test("a window can message an agent only right after a click in it", async ({ pa
   expect(calls.some((c) => c.url.endsWith("/state"))).toBe(true);
   expect(sends()).toBe(0);
 
+  // A click elsewhere in the app opens nothing for the window.
+  await page.getByRole("banner").getByText("Quixote").click();
+  await page.waitForTimeout(1000);
+  expect(sends()).toBe(0);
+
   await page.frameLocator('[data-testid="subwindow-iframe-draw-guess"]').getByRole("button", { name: "send" }).click();
-  await expect.poll(sends).toBe(1);
+  await expect.poll(sends).toBeGreaterThan(0);
 });
