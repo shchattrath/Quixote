@@ -53,7 +53,7 @@ test("chats are listed, switched, created, renamed and deleted", async ({ page }
   await page.getByTestId("new-chat").click();
   await expect(page).toHaveURL(/thread=t3/);
 
-  await list.getByRole("button", { name: "New chat", exact: true }).dblclick();
+  await page.getByTestId("chat-row-t3").getByRole("button", { name: "New chat", exact: true }).dblclick();
   await list.getByLabel("Chat name").fill("Ideas");
   await list.getByLabel("Chat name").press("Enter");
   await expect(list.getByRole("button", { name: "Ideas", exact: true })).toBeVisible();
@@ -122,8 +122,10 @@ test("the chat list collapses, stays collapsed, and lies over a narrow chat", as
   await toggle.click();
   await expect(list.getByTestId("new-chat")).toBeVisible();
   await page.screenshot({ path: "test-results/chat-list-narrow.png", animations: "disabled" });
+  await page.keyboard.press("Tab");
   await page.keyboard.press("Escape");
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(toggle).toBeFocused();
   await toggle.click();
   await list.getByRole("button", { name: /^Fix the build/ }).first().click();
   await expect(page).toHaveURL(/thread=t2/);
@@ -150,4 +152,22 @@ test("deleting the open chat keeps its unsent text out of the next one", async (
   await page.getByRole("button", { name: "Delete Sales report" }).click();
   await expect(page).toHaveURL(/thread=t2/);
   await expect(input).toHaveValue("");
+});
+
+test("delete shows on hover or keyboard focus, and always on touch", async ({ page, browser }) => {
+  await openChats(page);
+  const remove = page.getByRole("button", { name: "Delete Fix the build" });
+  await expect(remove).toHaveCSS("opacity", "0");
+  await page.getByTestId("chat-row-t2").hover();
+  await expect(remove).toHaveCSS("opacity", "1");
+  await page.mouse.move(600, 300);
+  await remove.focus();
+  await expect(remove).toHaveCSS("outline-offset", "-2px");
+  await expect(remove).toHaveCSS("opacity", "1");
+
+  const touch = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 900, height: 700 }, baseURL: new URL(page.url()).origin });
+  const phone = await touch.newPage();
+  await openChats(phone);
+  await expect(phone.getByRole("button", { name: "Delete Fix the build" })).toHaveCSS("opacity", "1");
+  await touch.close();
 });

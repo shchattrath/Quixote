@@ -103,7 +103,7 @@ test("stress 1: Native Markdown edge cases, XSS, wide tables, partial fences, ra
 
   // Rapid theme toggling 10 times
   for (let i = 0; i < 10; i++) {
-    await page.locator(".icon-btn").click();
+    await page.getByTestId("settings-button").click();
   }
 
   expect(pageErrors).toEqual([]);

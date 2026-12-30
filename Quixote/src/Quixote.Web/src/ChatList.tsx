@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen, SquarePen, X } from "lucide-react";
 import { api, threadId } from "./api";
 import type { ThreadList } from "./types";
 
@@ -93,7 +93,7 @@ export function ChatList({ onOpen }: { onOpen: (id: string) => void }) {
       <button
         ref={toggle}
         type="button"
-        className="chat-list-toggle"
+        className="icon-btn chat-list-toggle"
         data-testid="chat-list-toggle"
         aria-label={expanded ? "Hide chats" : "Show chats"}
         title={expanded ? "Hide chats" : "Show chats"}
@@ -104,8 +104,9 @@ export function ChatList({ onOpen }: { onOpen: (id: string) => void }) {
       </button>
       {expanded && (
       <>
-      <button type="button" className="chat-list-new" data-testid="new-chat" onClick={() => act(api.newThread().then((t) => open(t.id)))}>
-        + New chat
+      <button type="button" className="btn small compact-btn chat-list-new" data-testid="new-chat" onClick={() => act(api.newThread().then((t) => open(t.id)))}>
+        <SquarePen size={14} aria-hidden />
+        New chat
       </button>
       {problem && <div className="banner error small" role="alert">{problem}</div>}
       {list?.maxRunning && list.threads.filter((t) => t.status !== "idle").length >= list.maxRunning && (
@@ -142,8 +143,8 @@ export function ChatList({ onOpen }: { onOpen: (id: string) => void }) {
                 {chat.status !== "idle" && <small>{chat.status}</small>}
               </button>
             )}
-            <button type="button" aria-label={`Delete ${chat.title}`} title="Delete" onClick={() => window.confirm(`Delete "${chat.title}"?`) && act(api.deleteThread(chat.id).then((r) => chat.id === current && open(r.defaultThreadId)))}>
-              ×
+            <button type="button" className="icon-btn chat-list-delete" aria-label={`Delete ${chat.title}`} title="Delete" onClick={() => window.confirm(`Delete "${chat.title}"?`) && act(api.deleteThread(chat.id).then((r) => chat.id === current && open(r.defaultThreadId)))}>
+              <X size={14} aria-hidden />
             </button>
           </li>
         ))}
