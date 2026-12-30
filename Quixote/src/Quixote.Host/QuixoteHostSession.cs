@@ -40,6 +40,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
   private readonly AgentThreadService _thread;
   private readonly WindowAgentPool _windowAgents;
   private WindowCheck? _windowCheck;
+  private bool _allowAll;
   private readonly string? _wwwRoot;
   private readonly string? _scriptsDirectory;
   private readonly byte[] _sessionTokenBytes;
@@ -141,14 +142,16 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     var thread = new AgentThreadService(
       runtimeFactory(),
       options.SessionFraming,
-      options.PersistWindows ? new WindowStateFile(options.QuixoteDataDirectory) : null);
+      options.PersistWindows ? new WindowStateFile(options.QuixoteDataDirectory) : null,
+      options.AllowAll);
     WindowCheck? check = null;
     var windowAgents = new WindowAgentPool(
       runtimeFactory,
       onChanged: windowId => thread.Notify("window_agent", new { windowId }),
       runTurn: (windowId, agent, text, turnCt) => check is null
         ? agent.SendPromptAsync([new PromptBlock("text", text)], turnCt)
-        : check.RunWindowAsync(windowId, agent, text, turnCt));
+        : check.RunWindowAsync(windowId, agent, text, turnCt),
+      allowAll: options.AllowAll);
     if (options.VerifyWindows)
     {
       check = new WindowCheck(
@@ -163,7 +166,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     var uiApprovalToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
     var scriptsDir = ResolveScriptsDirectory();
 
-    return Task.FromResult(new QuixoteHostSession(listener, baseUrl.TrimEnd('/'), thread, windowAgents, wwwRoot, scriptsDir, token, uiApprovalToken) { _windowCheck = check });
+    return Task.FromResult(new QuixoteHostSession(listener, baseUrl.TrimEnd('/'), thread, windowAgents, wwwRoot, scriptsDir, token, uiApprovalToken) { _windowCheck = check, _allowAll = options.AllowAll });
   }
 
   public async Task<QuixoteTeardownResult> StopAsync()
@@ -274,6 +277,14 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         return;
       }
 
+      // Agents run everything without asking, so another website must not be able to drive them.
+      // Browsers say where a request came from; qx and other local programs send no such header.
+      if (req.HttpMethod != "GET" && req.Headers["Sec-Fetch-Site"] is { } site && site is not ("same-origin" or "none"))
+      {
+        await WriteJsonAsync(res, 403, new { error = "Requests from other sites are not allowed." }).ConfigureAwait(false);
+        return;
+      }
+
       // Under the desktop app only the user drives the session, or an agent could approve itself.
       if (_desktopAttached && req.HttpMethod == "POST" &&
           path.StartsWith("/api/session/", StringComparison.Ordinal) && !HasValidUiApprovalToken(req))
@@ -307,7 +318,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
               body.ProviderId,
               body.Model,
               body.ReasoningEffort,
-              body.AllowAllActions,
+              _allowAll,
               Environment: env,
               PrependPathDirectory: _scriptsDirectory),
             reset: body.Reset,
@@ -365,7 +376,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
               providerId,
               body.Model,
               body.ReasoningEffort,
-              body.AllowAllActions,
+              _allowAll,
               Environment: env,
               PrependPathDirectory: _scriptsDirectory),
             ct: _stop.Token).ConfigureAwait(false);
@@ -874,7 +885,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       providerId,
       mainSnap.CurrentModelId,
       ReasoningEffort: null,
-      AllowAllActions: false,
+      AllowAllActions: _allowAll,
       Environment: env,
       PrependPathDirectory: _scriptsDirectory);
     var windowFraming =
@@ -1511,7 +1522,6 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     string Cwd,
     string? Model = null,
     string? ReasoningEffort = null,
-    bool AllowAllActions = false,
     IReadOnlyList<McpServerConfig>? McpServers = null,
     bool Reset = false);
 
@@ -1521,8 +1531,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     string? ProviderId = null,
     string? Cwd = null,
     string? Model = null,
-    string? ReasoningEffort = null,
-    bool AllowAllActions = false);
+    string? ReasoningEffort = null);
 
   private sealed record ConfigOptionRequest(string Key, string Value);
   private sealed record SetModelRequest(string ModelId);

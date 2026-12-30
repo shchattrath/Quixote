@@ -43,12 +43,14 @@ internal sealed class WindowAgentPool : IAsyncDisposable
   private readonly Action<string>? _onChanged;
 
   private readonly TurnRunner _runTurn;
+  private readonly bool _allowAll;
 
   /// <summary>Runs one turn of a window's agent; the host wraps it to check what the turn built.</summary>
   public delegate Task<TurnResult> TurnRunner(string windowId, AgentThreadService thread, string promptText, CancellationToken ct);
 
-  public WindowAgentPool(Func<IProviderRuntime> runtimeFactory, int maxConcurrentAgents = 4, Action<string>? onChanged = null, TurnRunner? runTurn = null)
+  public WindowAgentPool(Func<IProviderRuntime> runtimeFactory, int maxConcurrentAgents = 4, Action<string>? onChanged = null, TurnRunner? runTurn = null, bool allowAll = false)
   {
+    _allowAll = allowAll;
     _runTurn = runTurn ?? ((_, thread, text, ct) => thread.SendPromptAsync([new PromptBlock("text", text)], ct));
     _onChanged = onChanged;
     _runtimeFactory = runtimeFactory ?? throw new ArgumentNullException(nameof(runtimeFactory));
@@ -305,7 +307,7 @@ internal sealed class WindowAgentPool : IAsyncDisposable
 
       var created = new WindowAgentEntry
       {
-        Thread = new AgentThreadService(_runtimeFactory(), windowFraming),
+        Thread = new AgentThreadService(_runtimeFactory(), windowFraming, allowAll: _allowAll),
         LastUsedAt = DateTimeOffset.UtcNow
       };
       _entries[windowId] = created;
