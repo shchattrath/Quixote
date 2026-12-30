@@ -14,6 +14,7 @@ const {
   isPopoutUrl,
   resolveRuntimePaths,
   validateReadyMessage,
+  ensureWorkspace,
 } = require("../src/runner.js");
 
 test("validateReadyMessage accepts valid loopback HTTP ready payloads and rejects malformed output", () => {
@@ -133,4 +134,46 @@ test("only the app's own popout.html may open as a second window", () => {
     assert.equal(isPopoutUrl(url, origin), false, url);
   }
   assert.equal(isPopoutUrl(`${origin}/popout.html`, null), false);
+});
+
+test("RunnerSupervisor starts the backend in the folder it is given", { skip: process.platform === "win32" }, async () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "quixote-cwd-")));
+  const script = path.join(dir, "runner.sh");
+  fs.writeFileSync(script, '#!/bin/sh\npwd -P > "$0.cwd"\necho \'{"type":"ready","url":"http://127.0.0.1:5000/"}\'\nread _\n', { mode: 0o755 });
+  const supervisor = new RunnerSupervisor({ runnerPath: script, wwwRootPath: dir, cwd: dir, shutdownTimeoutMs: 1_000 });
+  try {
+    await supervisor.start();
+    assert.equal(fs.readFileSync(`${script}.cwd`, "utf8").trim(), dir);
+  } finally {
+    await supervisor.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the packaged app's agent folder is its own, inside home, and can be reused", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "quixote-home-"));
+  try {
+    const dir = ensureWorkspace(home);
+    assert.equal(dir, path.join(home, "Quixote Workspace"));
+    assert.equal(ensureWorkspace(home), dir);
+    assert.ok(fs.statSync(dir).isDirectory());
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("writing to a runner that already died does not raise an uncaught EPIPE", { skip: process.platform === "win32" }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "quixote-epipe-"));
+  const runnerPath = path.join(dir, "runner");
+  fs.writeFileSync(runnerPath, '#!/bin/sh\necho \'{"type":"ready","url":"http://127.0.0.1:5555/"}\'\nexec cat >/dev/null\n', { mode: 0o755 });
+  for (const write of [(s) => s.stop(), (s) => s.sendUiToken("token")]) {
+    const supervisor = new RunnerSupervisor({ runnerPath, wwwRootPath: dir, env: process.env });
+    await supervisor.start();
+    supervisor.child.kill("SIGKILL");
+    // Block so Node has not yet seen the exit when the write happens.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+    await write(supervisor);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
 });

@@ -90,6 +90,14 @@ function buildRuntimeEnvironment(baseEnv = process.env, platform = process.platf
   return env;
 }
 
+// The agent's default folder in the packaged app. Finder would otherwise start it in "/".
+// Not under Documents or Desktop, which macOS guards with a permission prompt.
+function ensureWorkspace(homeDir = os.homedir()) {
+  const dir = path.join(homeDir, "Quixote Workspace");
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
 function resolveRuntimePaths({
   isPackaged,
   resourcesPath,
@@ -129,6 +137,7 @@ class RunnerSupervisor {
     this.runnerPath = options.runnerPath;
     this.wwwRootPath = options.wwwRootPath;
     this.env = options.env || buildRuntimeEnvironment();
+    this.cwd = options.cwd;
     this.extraArgs = options.extraArgs || [];
     this.startTimeoutMs = options.startTimeoutMs || DEFAULT_START_TIMEOUT_MS;
     this.shutdownTimeoutMs = options.shutdownTimeoutMs || DEFAULT_SHUTDOWN_TIMEOUT_MS;
@@ -163,9 +172,12 @@ class RunnerSupervisor {
     const child = spawn(this.runnerPath, args, {
       stdio: ["pipe", "pipe", "pipe"],
       env: this.env,
+      cwd: this.cwd,
       windowsHide: true,
     });
     this.child = child;
+    // A runner that dies first makes writes fail with an asynchronous EPIPE; the exit handler reports the death.
+    child.stdin.on("error", () => {});
 
     return new Promise((resolve, reject) => {
       let settled = false;
@@ -372,6 +384,7 @@ module.exports = {
   RunnerSupervisor,
   buildCspForRequest,
   buildRuntimeEnvironment,
+  ensureWorkspace,
   isAllowedExternalUrl,
   isPopoutUrl,
   resolveRuntimePaths,

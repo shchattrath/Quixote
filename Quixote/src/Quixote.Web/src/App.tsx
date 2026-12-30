@@ -83,6 +83,7 @@ export default function App() {
   const [session, setSession] = useState<SessionSnapshot>(EMPTY_SESSION);
   const [providerId, setProviderId] = useState("");
   const [cwd, setCwd] = useState("");
+  const [defaultCwd, setDefaultCwd] = useState("");
   const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -152,6 +153,7 @@ export default function App() {
     try {
       const [health, snapshot] = await Promise.all([api.health(), refreshSession("connect")]);
       setProviders(health.providers);
+      setDefaultCwd(health.defaultCwd ?? "");
       setProviderId((current) => current || snapshot.providerId || health.providers[0]?.id || "");
       setCwd((current) => current || snapshot.cwd || "");
       setError("");
@@ -747,8 +749,8 @@ export default function App() {
             className="input compact-input cwd-input"
             aria-label="Working directory"
             data-testid="cwd-input"
-            title={cwd || "Working directory (.)"}
-            placeholder="Working directory (.)"
+            title={cwd && cwd !== "." ? cwd : `Working directory: ${defaultCwd || "."}`}
+            placeholder={defaultCwd.split(/[\\/]/).filter(Boolean).pop() ?? "Working directory (.)"}
             value={cwd}
             disabled={isRunning || busy}
             onChange={(event) => setCwd(event.target.value)}
