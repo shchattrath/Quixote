@@ -82,13 +82,19 @@ Test types, commands and how to write tests: [testing guidelines](development-to
 
 ## Reviewing your code before putting up a PR & reviewing plans before beginning a PR.
 
-Review the plan before coding and the change before opening a PR. Check for more specific reviewer guidance in the affected directories first. Otherwise use three reviewers at each stage. Two always cover [leanness](development-tools/reviewer-personalities/leanness-reviewer-agent.md) and [user experience](development-tools/reviewer-personalities/ux-reviewer-agent.md). Assign the third by scope:
+Review the plan before coding and the change before opening a PR. Check for more specific reviewer guidance in the affected directories first. Otherwise use three reviewers at each stage:
 
-- **UI** (Quixote.Web, visual UI in Quixote.Desktop, and Quixote.Host/templates): use [style](development-tools/reviewer-personalities/style-reviewer-agent.md).
-- **Backend, docs or tooling** (including Host services, Runner, Engine and Desktop process code): use [architecture](development-tools/reviewer-personalities/architecture-reviewer-agent.md).
-- **Mixed**: the third reviewer uses style for the UI portion and architecture for the remaining scope.
+- [Correctness / adversarial](development-tools/reviewer-personalities/correctness-reviewer-agent.md) — traces callers, invariants, state transitions, concurrency, failure/recovery, and permission boundaries to find concrete counterexamples.
+- [Verification / QA](development-tools/reviewer-personalities/verification-reviewer-agent.md) — independently derives tests from the task/spec, runs them against real changed components, and challenges whether existing tests prove the claims.
+- [Design / architecture](development-tools/reviewer-personalities/design-reviewer-agent.md) — covers leanness, ownership, reuse, UX, style, and visual consistency according to scope.
 
-Address feedback and resubmit to reviewers who raised it. After two feedback rounds, prepare the PR and record outstanding follow-ups on the scrum board.
+**Mandatory review contract:**
+- **Pre-coding invariants:** Before coding, list the invariants that must remain true and the cases that must fail safely.
+- **Fresh context:** Give the Correctness and Verification reviewers fresh context with only the exact task/spec and the diff, not the implementer's explanation.
+- **Failure-mode coverage:** For every changed behavior, examine normal, boundary, rejected, interrupted, concurrent, and recovery cases wherever applicable.
+- **Structured verdicts:** Every reviewer must return `PASS`, `FAIL`, or `INSUFFICIENT EVIDENCE` with file/line references and the test or observation supporting the verdict.
+- **Hard blocking:** Fix P0/P1 findings and rerun affected tests on the final commit. Two rounds is a limit on review cycles, not a reason to pass; unresolved blockers keep the PR blocked.
+- **Evidence matrix:** Link each acceptance criterion to an actual test result. A build, screenshot, or successful HTTP response alone is not proof.
 
 ## Scrum Board (Notion Operations Hubs)
 

@@ -1,1 +1,0 @@
-Use the Ponytail Audit skill to find the smallest change that fully meets the request. Look for existing code that already does the job, unnecessary abstractions and unrequested extras. Explain what can be removed while preserving the behavior callers rely on.

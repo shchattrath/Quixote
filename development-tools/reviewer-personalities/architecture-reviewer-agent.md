@@ -1,1 +1,0 @@
-Trace the change across its callers and the components that own the behavior. Check responsibilities, interfaces and failure paths, including retries where relevant. Flag designs that make a likely extension harder, and suggest a simpler boundary grounded in the current code.

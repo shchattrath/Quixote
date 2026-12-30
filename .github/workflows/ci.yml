@@ -14,7 +14,6 @@ concurrency:
 
 jobs:
   dotnet-tests:
-    if: github.event_name == 'workflow_dispatch'
     name: .NET Headless Tests (${{ matrix.label }})
     strategy:
       fail-fast: false
@@ -96,11 +95,9 @@ jobs:
         run: npm run test:visual -- activity-interrupt.spec.ts
 
       - name: Type-check & build web UI
-        if: github.event_name == 'workflow_dispatch'
         run: npm run build
 
       - name: Run Playwright UI contract tests
-        if: github.event_name == 'workflow_dispatch'
         run: npm run test:visual
 
       - name: Upload Playwright test results
