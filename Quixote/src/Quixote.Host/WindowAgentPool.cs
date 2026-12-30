@@ -39,11 +39,11 @@ internal sealed class WindowAgentPool : IAsyncDisposable
     public CancellationTokenSource Stop { get; set; } = new();
   }
 
-  private sealed class Turn(CancellationToken stop)
+  private sealed class Turn
   {
     public TaskCompletionSource Ready { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    /// <summary>Cancelled by Stop, or by a message that interrupts this turn.</summary>
-    public CancellationTokenSource Cancel { get; } = CancellationTokenSource.CreateLinkedTokenSource(stop);
+    /// <summary>Cancel it once it has been sent, so its message is kept in the chat.</summary>
+    public volatile bool Interrupted;
   }
 
   private readonly Func<IProviderRuntime> _runtimeFactory;
@@ -84,32 +84,26 @@ internal sealed class WindowAgentPool : IAsyncDisposable
   {
     WindowAgentEntry entry;
     WindowAgentEntry? evicted;
-    Turn turn;
-    Turn? interrupted = null;
+    var turn = new Turn();
+    CancellationToken stop;
     lock (_poolGate)
     {
       (entry, evicted) = GetOrCreateEntry(windowId, windowFraming);
       queued = entry.Pending > 0;
-      turn = new Turn(entry.Stop.Token);
-      if (!queued)
-      {
-        entry.Turns.AddFirst(turn);
-        turn.Ready.SetResult();
-      }
-      else if (interrupt)
+      stop = entry.Stop.Token;
+      if (queued && interrupt)
       {
         // Next in line, ahead of what was already waiting.
-        interrupted = entry.Turns.First!.Value;
+        entry.Turns.First!.Value.Interrupted = true;
         entry.Turns.AddAfter(entry.Turns.First, turn);
       }
       else
       {
         entry.Turns.AddLast(turn);
       }
-    }
 
-    // Its own loop cancels the provider, as it does for Stop.
-    interrupted?.Cancel.Cancel();
+      if (!queued) turn.Ready.SetResult();
+    }
 
     if (evicted is not null)
     {
@@ -117,7 +111,7 @@ internal sealed class WindowAgentPool : IAsyncDisposable
     }
 
     _onChanged?.Invoke(windowId);
-    return Task.Run(() => RunTurnAsync(windowId, entry, turn, promptText, cwd, startOptions, ct), CancellationToken.None);
+    return Task.Run(() => RunTurnAsync(windowId, entry, turn, promptText, cwd, startOptions, stop, ct), CancellationToken.None);
   }
 
   private async Task<TurnResult> RunTurnAsync(
@@ -127,9 +121,9 @@ internal sealed class WindowAgentPool : IAsyncDisposable
     string promptText,
     string cwd,
     RuntimeStartOptions startOptions,
+    CancellationToken stop,
     CancellationToken ct)
   {
-    var stop = turn.Cancel.Token;
     using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, stop);
     var reason = "error";
     try
@@ -168,7 +162,7 @@ internal sealed class WindowAgentPool : IAsyncDisposable
         var nextCancel = DateTimeOffset.MinValue;
         while (await Task.WhenAny(send, Task.Delay(200, CancellationToken.None)).ConfigureAwait(false) != send)
         {
-          if (stop.IsCancellationRequested && DateTimeOffset.UtcNow >= nextCancel)
+          if ((stop.IsCancellationRequested || turn.Interrupted) && DateTimeOffset.UtcNow >= nextCancel)
           {
             nextCancel = DateTimeOffset.UtcNow.AddSeconds(3);
             await entry.Thread.CancelTurnAsync(ct).ConfigureAwait(false);
@@ -176,8 +170,9 @@ internal sealed class WindowAgentPool : IAsyncDisposable
         }
 
         var result = await send.ConfigureAwait(false);
-        entry.Error = stop.IsCancellationRequested ? null : result.Error;
-        reason = result.Error is null ? result.StopReason : "error";
+        var cut = stop.IsCancellationRequested || turn.Interrupted;
+        entry.Error = cut ? null : result.Error;
+        reason = cut ? "cancelled" : result.Error is null ? result.StopReason : "error";
         return result;
       }
       catch (Exception error) when (error is not OperationCanceledException)

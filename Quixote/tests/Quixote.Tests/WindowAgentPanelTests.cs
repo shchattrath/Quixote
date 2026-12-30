@@ -19,6 +19,7 @@ public sealed class WindowAgentPanelTests
     /// <summary>True to hold each turn separately, ended by Finish or Cancel.</summary>
     public bool Releases;
     public void Finish() => _turn.TrySetResult("end_turn");
+    public TaskCompletionSource? Starting;
     public RuntimeConnectionState State { get; private set; } = RuntimeConnectionState.Offline;
     public string? ProviderId => "claude";
     public string? Cwd => ".";
@@ -36,10 +37,11 @@ public sealed class WindowAgentPanelTests
     public event Action<TurnResult>? OnTurnCompleted;
 #pragma warning restore CS0067
 
-    public Task<string> StartAsync(string cwd, IReadOnlyList<McpServerConfig>? mcpServers, RuntimeStartOptions options, CancellationToken ct = default)
+    public async Task<string> StartAsync(string cwd, IReadOnlyList<McpServerConfig>? mcpServers, RuntimeStartOptions options, CancellationToken ct = default)
     {
+      if (Starting is not null) await Starting.Task.WaitAsync(ct);
       State = RuntimeConnectionState.Ready;
-      return Task.FromResult("held");
+      return "held";
     }
 
     public async Task<TurnResult> SendPromptAsync(IReadOnlyList<PromptBlock> blocks, CancellationToken ct = default)
@@ -194,6 +196,24 @@ public sealed class WindowAgentPanelTests
     await waiting;
     Assert.Equal(("end_turn", 3), (pool.View("a").LastStopReason, pool.View("a").EndedTurns));
     Assert.True(first.IsCompleted);
+  }
+
+  [Fact]
+  public async Task InterruptingAnAgentThatIsStillStarting_KeepsTheFirstMessage()
+  {
+    var runtime = new HeldRuntime { Releases = true, Starting = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+    await using var pool = new WindowAgentPool(() => runtime, allowAll: true);
+    Task<TurnResult> Send(string text, bool interrupt = false) =>
+      pool.SendActionAsync("a", text, ".", new RuntimeStartOptions("claude"), null, CancellationToken.None, out _, interrupt);
+
+    var first = Send("first");
+    var urgent = Send("urgent", interrupt: true);
+    runtime.Starting.SetResult();
+
+    await UntilPromptsAsync(runtime, 2);
+    Assert.Equal(["first", "urgent"], runtime.Prompts);
+    runtime.Finish();
+    await Task.WhenAll(first, urgent);
   }
 
   private static async Task UntilPromptsAsync(HeldRuntime runtime, int count)
