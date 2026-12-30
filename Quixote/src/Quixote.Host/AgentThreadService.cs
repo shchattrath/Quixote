@@ -115,7 +115,8 @@ public sealed class AgentThreadService : IAsyncDisposable
     if (saved is not null)
     {
       // Anchors of windows that are gone would show nothing.
-      _messages.AddRange(saved.Messages.Where(m => m.WindowId is null || _windows.Get(m.WindowId) is not null));
+      // Never drop window anchors on startup; if a window failed to load, the UI renders an error card instead.
+      _messages.AddRange(saved.Messages);
       _activeProviderId = saved.ProviderId;
       _resumeSessionId = saved.SessionId;
       _contextSent = saved.SessionId is not null;
@@ -600,6 +601,23 @@ public sealed class AgentThreadService : IAsyncDisposable
     return PublishUpsertedWindow(result, bump);
   }
 
+  public ChatWindow PublishWindowFolder(
+    string folderPath,
+    string? id = null,
+    string? title = null,
+    string? placement = null,
+    int? height = null,
+    bool bump = false,
+    IReadOnlyList<string>? libs = null,
+    Func<IReadOnlyList<string>, IReadOnlyList<string>>? resolveLibs = null)
+  {
+    var result = _windows.PublishFolder(folderPath, id, title, placement, height, libs, resolveLibs);
+    return PublishUpsertedWindow(result, bump);
+  }
+
+  public void ExportWindowFolder(string id, string destinationDir) =>
+    _windows.ExportFolder(id, destinationDir);
+
   private ChatWindow PublishUpsertedWindow(CreateWindowResult result, bool bump)
   {
     if (result.Created)
@@ -708,10 +726,34 @@ public sealed class AgentThreadService : IAsyncDisposable
     throw new ArgumentException($"Window field '{propertyName}' must be a boolean.");
   }
 
+  public bool RemoveWindowAnchors(string windowId)
+  {
+    var removed = false;
+    lock (_gate)
+    {
+      for (var i = _messages.Count - 1; i >= 0; i--)
+      {
+        if (string.Equals(_messages[i].WindowId, windowId, StringComparison.Ordinal))
+        {
+          RemoveMessageAtLocked(i);
+          removed = true;
+        }
+      }
+    }
+
+    if (removed)
+    {
+      Changed?.Invoke();
+    }
+
+    return removed;
+  }
+
   public ChatWindow CloseWindow(string id)
   {
     var closed = _windows.Close(id);
     _bridge.OnWindowClosed(closed.Id);
+    RemoveWindowAnchors(closed.Id);
     BroadcastToAllChats("window_closed", new { id = closed.Id });
     return closed;
   }

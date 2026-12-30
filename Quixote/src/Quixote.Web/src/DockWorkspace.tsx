@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Actions, DockLocation, Layout, Model, TabNode, TabSetNode, type IJsonModel } from "flexlayout-react";
 import { AppWindow, Globe, MessageSquare } from "lucide-react";
 import { TabAgentStatus } from "./WindowAgentPanel";
+import { resolveWindowDescriptor } from "./windowRegistry";
 import { CHAT_WINDOW_ID, type WorkspaceWindow } from "./workspaceState";
 import "flexlayout-react/style/light.css";
 import "./dock.css";
@@ -135,12 +136,14 @@ export function DockWorkspace({ windows, activeWindowId, onSelectWindow, onClose
           return win ? <div className="dock-pane">{renderWindow(win)}</div> : null;
         }}
         onRenderTab={(node, values) => {
-          const kind = windows.find((w) => w.id === node.getId())?.kind;
-          values.leading = kind === "chat" ? <MessageSquare size={13} /> : kind === "app" ? <AppWindow size={13} /> : <Globe size={13} />;
+          const win = windows.find((w) => w.id === node.getId());
+          const kind = win?.kind;
+          const descriptor = resolveWindowDescriptor(kind ?? "html");
+          values.leading = descriptor.privileged ? <MessageSquare size={13} /> : kind === "app" ? <AppWindow size={13} /> : <Globe size={13} />;
           values.content = (
             <>
               <span data-testid={`workspace-tab-${node.getId()}`} title={node.isAllowedInWindow() ? `${node.getName()} (drag outside Quixote to open in its own window)` : node.getName()}>{node.getName()}</span>
-              {kind !== "chat" && <TabAgentStatus windowId={node.getId()} />}
+              {!descriptor.privileged && <TabAgentStatus windowId={node.getId()} />}
             </>
           );
         }}
@@ -150,7 +153,8 @@ export function DockWorkspace({ windows, activeWindowId, onSelectWindow, onClose
             onSelectWindow(action.data.tabNode);
           }
           if (action.type === Actions.DELETE_TAB) {
-            if (windows.find((w) => w.id === action.data.node)?.isPinned) return undefined;
+            const target = windows.find((w) => w.id === action.data.node);
+            if (target?.isPinned || resolveWindowDescriptor(target?.kind ?? "html").pinned) return undefined;
             onCloseWindow(action.data.node);
           }
           // Closing a popped-out window puts its tabs back beside the chat, not into a floating panel.

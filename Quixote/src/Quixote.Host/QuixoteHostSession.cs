@@ -886,6 +886,85 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     if (path.StartsWith(prefix, StringComparison.Ordinal))
     {
       var segments = path[prefix.Length..].Split('/', StringSplitOptions.RemoveEmptyEntries);
+      if (segments.Length == 2 &&
+          string.Equals(segments[1], "publish", StringComparison.Ordinal) &&
+          req.HttpMethod == "POST")
+      {
+        var id = Uri.UnescapeDataString(segments[0]);
+        var body = await ReadJsonObjectAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
+        var dir = body["dir"] is JsonValue dirVal && dirVal.TryGetValue<string>(out var d) ? d : null;
+        if (string.IsNullOrWhiteSpace(dir))
+        {
+          await WriteJsonAsync(res, 400, new { error = "Field 'dir' is required." }).ConfigureAwait(false);
+          return;
+        }
+
+        var title = body["title"] is JsonValue tVal && tVal.TryGetValue<string>(out var t) ? t : null;
+        var placement = body["placement"] is JsonValue pVal && pVal.TryGetValue<string>(out var p) ? p : null;
+        int? height = body["height"] is JsonValue hVal && hVal.TryGetValue<int>(out var h) ? h : null;
+        var bump = body["bump"] is JsonValue bVal && bVal.TryGetValue<bool>(out var b) && b;
+
+        IReadOnlyList<string>? resolvedLibs = null;
+        if (body.TryGetPropertyValue("libs", out var libsNode) && libsNode is JsonArray libsArray)
+        {
+          var requestedLibs = new List<string>(libsArray.Count);
+          foreach (var item in libsArray)
+          {
+            if (item is not JsonValue val || !val.TryGetValue<string>(out var s))
+            {
+              throw new ArgumentException("Field 'libs' must contain only strings.");
+            }
+            requestedLibs.Add(s);
+          }
+          resolvedLibs = Shelf.Value.Resolve(requestedLibs);
+        }
+
+        try
+        {
+          var window = ChatFor(id, req).PublishWindowFolder(dir, id, title, placement, height, bump, resolvedLibs, Shelf.Value.Resolve);
+          await WriteJsonAsync(res, 200, window).ConfigureAwait(false);
+        }
+        catch (ArgumentException ex)
+        {
+          await WriteJsonAsync(res, 400, new { error = ex.Message }).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException ex)
+        {
+          await WriteJsonAsync(res, 409, new { error = ex.Message }).ConfigureAwait(false);
+        }
+        return;
+      }
+
+      if (segments.Length == 2 &&
+          string.Equals(segments[1], "export", StringComparison.Ordinal) &&
+          req.HttpMethod == "POST")
+      {
+        var id = Uri.UnescapeDataString(segments[0]);
+        var body = await ReadJsonObjectAsync(req, MaxWindowBodyBytes).ConfigureAwait(false);
+        var dir = body["dir"] is JsonValue dirVal && dirVal.TryGetValue<string>(out var d) ? d : null;
+
+        if (string.IsNullOrWhiteSpace(dir))
+        {
+          await WriteJsonAsync(res, 400, new { error = "Export 'dir' is required." }).ConfigureAwait(false);
+          return;
+        }
+
+        try
+        {
+          ChatFor(id, req).ExportWindowFolder(id, dir);
+          await WriteJsonAsync(res, 200, new { ok = true, id, dir }).ConfigureAwait(false);
+        }
+        catch (ArgumentException ex)
+        {
+          await WriteJsonAsync(res, 400, new { error = ex.Message }).ConfigureAwait(false);
+        }
+        catch (KeyNotFoundException ex)
+        {
+          await WriteJsonAsync(res, 404, new { error = ex.Message }).ConfigureAwait(false);
+        }
+        return;
+      }
+
       if (segments.Length == 1)
       {
         var id = Uri.UnescapeDataString(segments[0]);
@@ -915,6 +994,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         if (req.HttpMethod == "DELETE")
         {
           var closed = _thread.CloseWindow(id);
+          _chats.RemoveWindowAnchors(closed.Id);
           _ = _windowAgents.CloseWindowAsync(id);
           await WriteJsonAsync(res, 200, closed).ConfigureAwait(false);
           return;

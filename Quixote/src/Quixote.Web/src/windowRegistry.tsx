@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ComponentType } from "react";
 import DOMPurify from "dompurify";
 import { CodeBlock } from "./CodeBlock";
 import { HtmlWindowRenderer } from "./HtmlWindowRenderer";
+import { PlainChatFallback, PrivilegedChatWindow, type PrivilegedChatWindowProps } from "./windows/chat";
 import type { ChatWindow } from "./types";
 
 export type UiTheme = "light" | "dark";
@@ -10,6 +11,39 @@ export interface WindowRuntimeError {
   message: string;
   stack?: string;
 }
+
+export interface WindowFallbackProps {
+  windowId?: string;
+  title?: string;
+  error?: string | null;
+  onRetry?: () => void;
+}
+
+/**
+ * Compiled-only window capability descriptor.
+ * Trust and host capabilities come strictly from this registry, never from agent manifests.
+ */
+export type WindowDescriptor =
+  | {
+      type: string;
+      privileged: true;
+      chrome: "none";
+      pinned: true;
+      fullSize: true;
+      hostsWindows: true;
+      render: ComponentType<PrivilegedChatWindowProps>;
+      fallback: ComponentType<WindowFallbackProps>;
+    }
+  | {
+      type: string;
+      privileged: false;
+      chrome: "standard";
+      pinned: false;
+      fullSize: false;
+      hostsWindows: false;
+      render: ComponentType<WindowRendererProps>;
+      fallback: ComponentType<WindowFallbackProps>;
+    };
 
 export interface WindowRendererProps<TPayload = Record<string, unknown>> {
   window: ChatWindow & { payload: TPayload };
@@ -183,14 +217,78 @@ export function JsonFallbackRenderer({ window: win }: WindowRendererProps) {
   );
 }
 
-export const WINDOW_RENDERERS: Record<string, ComponentType<WindowRendererProps>> = {
-  mermaid: MermaidRenderer,
-  code_preview: CodePreviewRenderer,
-  html: HtmlWindowRenderer,
+function StandardWindowFallback({ title, error }: WindowFallbackProps) {
+  return (
+    <div className="window-error-body" role="alert">
+      <div className="window-error-msg">
+        {title ? `${title}: ` : ""}
+        {error || "This window encountered an error."}
+      </div>
+    </div>
+  );
+}
+
+export const WINDOW_DESCRIPTORS: Record<string, WindowDescriptor> = {
+  chat: {
+    type: "chat",
+    privileged: true,
+    chrome: "none",
+    pinned: true,
+    fullSize: true,
+    hostsWindows: true,
+    render: PrivilegedChatWindow,
+    fallback: PlainChatFallback,
+  },
+  mermaid: {
+    type: "mermaid",
+    privileged: false,
+    chrome: "standard",
+    pinned: false,
+    fullSize: false,
+    hostsWindows: false,
+    render: MermaidRenderer,
+    fallback: StandardWindowFallback,
+  },
+  code_preview: {
+    type: "code_preview",
+    privileged: false,
+    chrome: "standard",
+    pinned: false,
+    fullSize: false,
+    hostsWindows: false,
+    render: CodePreviewRenderer,
+    fallback: StandardWindowFallback,
+  },
+  html: {
+    type: "html",
+    privileged: false,
+    chrome: "standard",
+    pinned: false,
+    fullSize: false,
+    hostsWindows: false,
+    render: HtmlWindowRenderer,
+    fallback: StandardWindowFallback,
+  },
 };
 
+export function resolveWindowDescriptor(type: string): WindowDescriptor {
+  return (
+    WINDOW_DESCRIPTORS[type] ?? {
+      type,
+      privileged: false,
+      chrome: "standard",
+      pinned: false,
+      fullSize: false,
+      hostsWindows: false,
+      render: JsonFallbackRenderer,
+      fallback: StandardWindowFallback,
+    }
+  );
+}
+
 export function resolveWindowRenderer(type: string): ComponentType<WindowRendererProps> {
-  return WINDOW_RENDERERS[type] ?? JsonFallbackRenderer;
+  const desc = WINDOW_DESCRIPTORS[type];
+  return desc && !desc.privileged ? desc.render : JsonFallbackRenderer;
 }
 
 export function getWindowSource(win: ChatWindow): { code: string; language: string } | null {

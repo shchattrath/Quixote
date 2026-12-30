@@ -74,7 +74,22 @@ export function MessageItem({
 
   if (message.role === "window") {
     const win = message.windowId ? windows?.[message.windowId] : undefined;
-    if (!win) return null;
+    if (!win || win.loadError) {
+      const errorText = win?.loadError ?? "This window's files are missing or could not be loaded.";
+      return (
+        <article
+          className="window-card window-card-error"
+          data-testid={`window-load-error-${win?.id ?? message.windowId ?? message.id}`}
+          role="alert"
+        >
+          <div className="window-error-body">
+            <div className="window-error-msg">
+              <strong>{win?.title || message.text || message.windowId || "Window"}</strong>: {errorText}
+            </div>
+          </div>
+        </article>
+      );
+    }
     return <ChatWindowCard window={win} theme={theme} onOpenAsTab={onOpenAsTab} inTab={tabIds?.includes(win.id)} onShowTab={onShowTab} />;
   }
 

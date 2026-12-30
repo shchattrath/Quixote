@@ -12,6 +12,7 @@ import { ComposerSendButton, MessageItem, PermissionCard } from "./ChatParts";
 import { SettingsMenu } from "./SettingsMenu";
 import { SubwindowRunner } from "./SubwindowRunner";
 import { DockWorkspace } from "./DockWorkspace";
+import { PrivilegedChatWindow } from "./windows/chat";
 import {
   closeWorkspaceWindow,
   createInitialWorkspaceState,
@@ -880,20 +881,22 @@ export default function App() {
   return (
     <div className="overlay-shell">
       {slot && (
-        <ChatSession
-          key={chat}
-          chat={chat}
-          slot={slot}
-          windows={windows}
-          onWindows={addWindows}
-          onWindowGone={windowGone}
-          onWindowTab={openWindowTab}
-          onOpenAsTab={handleOpenChatWindowAsTab}
-          tabIds={workspace.windows.map((w) => w.id)}
-          onShowTab={handleShowTab}
-          theme={theme}
-          onToggleTheme={toggleTheme}
-        />
+        <PrivilegedChatWindow threadId={chat}>
+          <ChatSession
+            key={chat}
+            chat={chat}
+            slot={slot}
+            windows={windows}
+            onWindows={addWindows}
+            onWindowGone={windowGone}
+            onWindowTab={openWindowTab}
+            onOpenAsTab={handleOpenChatWindowAsTab}
+            tabIds={workspace.windows.map((w) => w.id)}
+            onShowTab={handleShowTab}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+          />
+        </PrivilegedChatWindow>
       )}
 
       <div className="workspace-body" data-testid="workspace-body">
@@ -903,10 +906,10 @@ export default function App() {
           onSelectWindow={handleSelectWorkspaceWindow}
           onCloseWindow={handleCloseWorkspaceWindow}
           chat={
-            <>
+            <PrivilegedChatWindow threadId={chat}>
               <ChatList onOpen={openChat} />
               <div className="chat-main" ref={setSlot} />
-            </>
+            </PrivilegedChatWindow>
           }
           renderWindow={(win) => <SubwindowRunner window={win} live={windows[win.id]} theme={theme} onClose={handleCloseWorkspaceWindow} showRequest={showRequest.id === win.id ? showRequest.n : 0} />}
         />

@@ -1,7 +1,7 @@
 @echo off
 setlocal enabledelayedexpansion
 if not "%~1"=="win" (
-  echo Usage: qx win ^<html^|data^|create^|patch^|close^|list^|get^> 1>&2
+  echo Usage: qx win ^<html^|publish^|export^|data^|create^|patch^|close^|list^|get^> 1>&2
   exit /b 2
 )
 shift
@@ -22,6 +22,8 @@ if "%SUB%"=="close" (
   exit /b !errorlevel!
 )
 if "%SUB%"=="html" goto sub_html
+if "%SUB%"=="publish" goto sub_publish
+if "%SUB%"=="export" goto sub_export
 if "%SUB%"=="data" goto sub_data
 if "%SUB%"=="create" (
   if "%~2"=="--json" (
@@ -87,4 +89,50 @@ if "!WIN_JSON!"=="" (
   exit /b 2
 )
 echo {"payload":{"data":!WIN_JSON!}}| curl --fail-with-body -sS -X PATCH -H "Authorization: Bearer %QUIXOTE_SESSION_TOKEN%" -H "X-Quixote-Thread: %QUIXOTE_THREAD_ID%" -H "Content-Type: application/json" -H "X-Quixote-Bump: !WIN_BUMP!" --data-binary @- "%BASE%/!WIN_ID!"
+exit /b !errorlevel!
+
+:sub_publish
+shift
+set "WIN_ID=%~1"
+shift
+set "WIN_DIR="
+set "WIN_TITLE="
+set "WIN_HEIGHT="
+set "WIN_PLACEMENT="
+set "WIN_BUMP="
+:publish_loop
+if "%~1"=="" goto publish_run
+if "%~1"=="--dir" (set "WIN_DIR=%~f2" & shift & shift & goto publish_loop)
+if "%~1"=="--title" (set "WIN_TITLE=%~2" & shift & shift & goto publish_loop)
+if "%~1"=="--height" (set "WIN_HEIGHT=%~2" & shift & shift & goto publish_loop)
+if "%~1"=="--placement" (set "WIN_PLACEMENT=%~2" & shift & shift & goto publish_loop)
+if "%~1"=="--bump" (set "WIN_BUMP=true" & shift & goto publish_loop)
+echo Unknown option for publish: %~1 1>&2
+exit /b 2
+:publish_run
+if "!WIN_DIR!"=="" (echo --dir is required 1>&2 & exit /b 2)
+set "ESC_DIR=!WIN_DIR:\=\\!"
+set "PAYLOAD={\"dir\":\"!ESC_DIR!\""
+if not "!WIN_TITLE!"=="" set "PAYLOAD=!PAYLOAD!,\"title\":\"!WIN_TITLE!\""
+if not "!WIN_HEIGHT!"=="" set "PAYLOAD=!PAYLOAD!,\"height\":!WIN_HEIGHT!"
+if not "!WIN_PLACEMENT!"=="" set "PAYLOAD=!PAYLOAD!,\"placement\":\"!WIN_PLACEMENT!\""
+if not "!WIN_BUMP!"=="" set "PAYLOAD=!PAYLOAD!,\"bump\":true"
+set "PAYLOAD=!PAYLOAD!}"
+echo !PAYLOAD!| curl --fail-with-body -sS -X POST -H "Authorization: Bearer %QUIXOTE_SESSION_TOKEN%" -H "X-Quixote-Thread: %QUIXOTE_THREAD_ID%" -H "Content-Type: application/json" --data-binary @- "%BASE%/!WIN_ID!/publish"
+exit /b !errorlevel!
+
+:sub_export
+shift
+set "WIN_ID=%~1"
+shift
+set "WIN_DIR="
+:export_loop
+if "%~1"=="" goto export_run
+if "%~1"=="--dir" (set "WIN_DIR=%~f2" & shift & shift & goto export_loop)
+echo Unknown option for export: %~1 1>&2
+exit /b 2
+:export_run
+if "!WIN_DIR!"=="" (echo --dir is required 1>&2 & exit /b 2)
+set "ESC_DIR=!WIN_DIR:\=\\!"
+echo {"dir":"!ESC_DIR!"}| curl --fail-with-body -sS -X POST -H "Authorization: Bearer %QUIXOTE_SESSION_TOKEN%" -H "X-Quixote-Thread: %QUIXOTE_THREAD_ID%" -H "Content-Type: application/json" --data-binary @- "%BASE%/!WIN_ID!/export"
 exit /b !errorlevel!

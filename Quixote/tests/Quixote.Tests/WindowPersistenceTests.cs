@@ -47,7 +47,8 @@ public sealed class WindowPersistenceTests : IDisposable
         new StringContent("""{"state":{"pick":"b"},"expectedRevision":0}""", Encoding.UTF8, "application/json"))).EnsureSuccessStatusCode();
       (await client.DeleteAsync("/api/windows/gone")).EnsureSuccessStatusCode();
 
-      var file = await File.ReadAllTextAsync(Saved);
+      var recordPath = Path.Combine(_dir, "windows", WindowStateFile.EncodeId("keep"), "record.json");
+      var file = await File.ReadAllTextAsync(recordPath);
       Assert.DoesNotContain(oldFrameToken, file);
       Assert.DoesNotContain(oldSessionToken, file);
     }

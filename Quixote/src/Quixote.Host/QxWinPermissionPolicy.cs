@@ -71,12 +71,17 @@ public static partial class QxWinPermissionPolicy
       words[i - 1] is "--id" or "--title" or "--height" or "--placement" or "--status" or "--lib" &&
       word.AsSpan().IndexOfAny('\r', '\n') >= 0).Any();
 
-  // qx reads the word after --file, so every such word must be a file the agent may show.
+  // qx reads the word after --file or --dir, so every such path must stay inside allowed roots.
   private static bool FilesAreAllowed(List<string> words, string? workspace)
   {
     for (var i = 2; i < words.Count; i++)
     {
-      if (words[i] == "--file" && (i + 1 >= words.Count || !IsAllowedFile(words[i + 1], workspace)))
+      if (words[i] == "--file" && (i + 1 >= words.Count || !IsAllowedPath(words[i + 1], workspace, requireExistingFile: true)))
+      {
+        return false;
+      }
+
+      if (words[i] == "--dir" && (i + 1 >= words.Count || !IsAllowedPath(words[i + 1], workspace, requireExistingFile: false)))
       {
         return false;
       }
@@ -85,7 +90,7 @@ public static partial class QxWinPermissionPolicy
     return true;
   }
 
-  private static bool IsAllowedFile(string path, string? workspace)
+  private static bool IsAllowedPath(string path, string? workspace, bool requireExistingFile)
   {
     if (!Path.IsPathRooted(path) && workspace is null)
     {
@@ -96,7 +101,7 @@ public static partial class QxWinPermissionPolicy
     {
       // Not Path.GetFullPath: it removes ".." before symlinks are followed, unlike the shell's tools.
       var real = RealPath(Path.IsPathRooted(path) ? path : workspace + Path.DirectorySeparatorChar + path);
-      if (real is null || !File.Exists(real))
+      if (real is null || (requireExistingFile && !File.Exists(real)))
       {
         return false;
       }
@@ -155,7 +160,7 @@ public static partial class QxWinPermissionPolicy
   // qx puts these arguments into a URL (and a tool name into JSON), where ../, {..} or a quote
   // would reach another host route, so only plain names are approved.
   private static readonly string[] SubcommandsWithName =
-    ["get", "state", "tools", "call", "close", "data", "template", "patch"];
+    ["get", "state", "tools", "call", "close", "data", "template", "patch", "publish", "export"];
 
   // Anything else, such as g\et or get,x, is a word a shell would read differently.
   private static readonly string[] Subcommands =

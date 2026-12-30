@@ -24,8 +24,11 @@ export function SubwindowRunner({ window: win, live, theme = "light", onClose, s
   const [internetBusy, setInternetBusy] = useState(false);
   const [internetDecision, setInternetDecision] = useState<{ seq: number; approved: boolean } | null>(null);
   const content = typeof live?.payload?.html === "string" ? live.payload.html : win.content;
+  const renderIdentity = live?.contentHash
+    ? `${live.contentHash}|${(live.libs ?? []).join(",")}`
+    : `${content}|${(live?.libs ?? []).join(",")}`;
   const deniedContentRef = useRef<string | null>(null);
-  const prevContentRef = useRef<string>(content);
+  const prevContentRef = useRef<string>(renderIdentity);
   // The theme is only for the first paint; a later switch is sent as a message, so typed text survives it.
   const themeRef = useRef(theme);
   themeRef.current = theme;
@@ -44,14 +47,14 @@ export function SubwindowRunner({ window: win, live, theme = "light", onClose, s
   }, [showRequest]);
 
   useEffect(() => {
-    if (prevContentRef.current !== content) {
-      prevContentRef.current = content;
+    if (prevContentRef.current !== renderIdentity) {
+      prevContentRef.current = renderIdentity;
       setReloadKey((k) => k + 1); // a served page only changes when it is fetched again
       deniedContentRef.current = null;
       setInternetApproved(false);
       setInternetPrompt(null);
     }
-  }, [content]);
+  }, [renderIdentity]);
 
   const handleRequestInternet = useCallback((reason: string) => {
     if (internetApproved) {
