@@ -34,6 +34,8 @@ internal sealed class WindowScreenshotter : IAsyncDisposable
   private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(10);
   private static readonly TimeSpan Settle = TimeSpan.FromMilliseconds(900);
 
+  private static readonly HttpClient Frames = new(new SocketsHttpHandler { UseProxy = false }) { Timeout = CallTimeout };
+
   private readonly Process _process;
   private readonly string _profile;
   private readonly ClientWebSocket _socket = new();
@@ -88,8 +90,10 @@ internal sealed class WindowScreenshotter : IAsyncDisposable
     {
       "--headless=new", "--remote-debugging-port=0", $"--user-data-dir={profile}", "--no-first-run",
       "--no-default-browser-check", "--disable-extensions",
-      // Nothing the page does may leave this computer. Loopback is filtered per request below.
-      "--proxy-server=http://127.0.0.1:9", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--hide-scrollbars", "--mute-audio", "about:blank",
+      // The browser reaches nothing, not even this computer: all of it goes to a proxy nobody listens on,
+      // and no name resolves. The frame itself is fetched here and handed to the page.
+      "--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=<-loopback>", "--host-resolver-rules=MAP * ~NOTFOUND",
+      "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--hide-scrollbars", "--mute-audio", "about:blank",
     })
     {
       start.ArgumentList.Add(arg);
@@ -115,6 +119,7 @@ internal sealed class WindowScreenshotter : IAsyncDisposable
       _ = process.StandardError.ReadToEndAsync(CancellationToken.None);
       await shots._socket.ConnectAsync(new Uri(line[marker.Length..].Trim()), timeout.Token).ConfigureAwait(false);
       _ = shots.ReadAsync();
+      await shots.CallAsync("Browser.setDownloadBehavior", new JsonObject { ["behavior"] = "deny" }, null, ct).ConfigureAwait(false);
       return shots;
     }
     catch
@@ -217,8 +222,6 @@ internal sealed class WindowScreenshotter : IAsyncDisposable
       var store={{{saved.ToJsonString()}}};
       var check=window.__qxCheck={height:0,problems:[],saved:null};
       var problem=function(t){t=String(t).slice(0,200);if(check.problems.indexOf(t)<0)check.problems.push(t)};
-      // WebRTC ignores both the request filter and the proxy for this computer's own ports.
-      ["RTCPeerConnection","webkitRTCPeerConnection"].forEach(function(n){Object.defineProperty(window,n,{value:undefined,configurable:false})});
       window.alert=function(){};window.confirm=function(){return false};window.prompt=function(){return null};
       document.addEventListener("securitypolicyviolation",function(e){problem("Blocked by the window sandbox: "+e.violatedDirective+" "+e.blockedURI)});
       window.addEventListener("message",function(e){
@@ -322,13 +325,35 @@ internal sealed class WindowScreenshotter : IAsyncDisposable
   {
     var allowed = _allowed.TryGetValue(session, out var url) && paused["request"]!["url"]!.GetValue<string>() == url &&
       paused["request"]!["method"]!.GetValue<string>() == "GET";
-    var args = new JsonObject { ["requestId"] = paused["requestId"]!.GetValue<string>() };
-    if (!allowed)
+    _ = ReplyAsync(session, paused["requestId"]!.GetValue<string>(), allowed ? url : null);
+  }
+
+  private async Task ReplyAsync(string session, string requestId, string? frameUrl)
+  {
+    var args = new JsonObject { ["requestId"] = requestId };
+    var method = "Fetch.failRequest";
+    try
+    {
+      if (frameUrl is not null)
+      {
+        using var response = await Frames.GetAsync(frameUrl).ConfigureAwait(false);
+        args["responseCode"] = (int)response.StatusCode;
+        args["responseHeaders"] = new JsonArray([.. response.Headers.Concat(response.Content.Headers)
+          .SelectMany(h => h.Value.Select(v => (JsonNode)new JsonObject { ["name"] = h.Key, ["value"] = v }))]);
+        args["body"] = Convert.ToBase64String(await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false));
+        method = "Fetch.fulfillRequest";
+      }
+    }
+    catch (Exception error) when (error is HttpRequestException or TaskCanceledException)
+    {
+    }
+
+    if (method == "Fetch.failRequest")
     {
       args["errorReason"] = "BlockedByClient";
     }
 
-    _ = CallAsync(allowed ? "Fetch.continueRequest" : "Fetch.failRequest", args, session, CancellationToken.None);
+    await CallAsync(method, args, session, CancellationToken.None).ConfigureAwait(false);
   }
 
   public async ValueTask DisposeAsync()

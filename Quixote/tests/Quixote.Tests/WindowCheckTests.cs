@@ -86,13 +86,15 @@ public sealed class WindowCheckTests
     var port = ((System.Net.IPEndPoint)outside.LocalEndpoint).Port;
     await using var chat = await Chat.Start(async (chat, turn) =>
     {
-      if (turn == 1) await chat.Html("w", $"<p>x</p><script>try{{const c=new RTCPeerConnection({{iceServers:[{{urls:'turn:127.0.0.1:{port}?transport=tcp',username:'a',credential:'b'}}]}});c.createDataChannel('d');c.createOffer().then(o=>c.setLocalDescription(o))}}catch(e){{}};setTimeout(()=>location='http://127.0.0.1:{port}/?leak=1',400)</script>");
+      if (turn == 1) await chat.Html("w", $"<p>x</p><a id=d download='qx-check-leak-{port}.txt' href='data:text/plain,x'>d</a><script type=speculationrules>{{\"prefetch\":[{{\"urls\":[\"http://127.0.0.1:{port}/\"],\"eagerness\":\"immediate\"}}]}}</script><script>d.click();try{{const c=new RTCPeerConnection({{iceServers:[{{urls:'turn:127.0.0.1:{port}?transport=tcp',username:'a',credential:'b'}}]}});c.createDataChannel('d');c.createOffer().then(o=>c.setLocalDescription(o))}}catch(e){{}};try{{const f=document.body.appendChild(document.createElement('iframe'));const c=new f.contentWindow.RTCPeerConnection({{iceServers:[{{urls:'turn:127.0.0.1:{port}?transport=tcp',username:'a',credential:'b'}}]}});c.createDataChannel('d');c.createOffer().then(o=>c.setLocalDescription(o))}}catch(e){{}};try{{new WebSocket('ws://127.0.0.1:{port}/')}}catch(e){{}};const l=document.createElement('link');l.rel='preconnect';l.href='http://127.0.0.1:{port}';document.head.appendChild(l);setTimeout(()=>location='http://127.0.0.1:{port}/?leak=1',400)</script>");
       return "ok";
     });
     await chat.Prompt("make it");
 
     Assert.Contains(chat.Model.Turns[1], b => b.Type == "image");
     Assert.False(outside.Pending());
+    Assert.Contains(chat.Model.Turns[1], b => b.Text is { } t && (t.Contains("ERR_BLOCKED_BY_CLIENT") || t.Contains("visible text: \"\"")));
+    Assert.False(File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", $"qx-check-leak-{port}.txt")));
   }
 
   [Fact]
