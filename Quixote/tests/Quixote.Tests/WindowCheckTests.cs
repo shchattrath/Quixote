@@ -130,6 +130,12 @@ public sealed class WindowCheckTests
     Assert.All(chat.Model.Turns.Skip(images ? 2 : 1), _ => Assert.Fail("unexpected call"));
   }
 
+  [Fact]
+  public void ProofCodesUseNoLookAlikeCharacters()
+  {
+    for (var i = 0; i < 500; i++) Assert.Matches("^[3479ACEFHKMNPRTWXY]{4}$", WindowScreenshotter.NewCode());
+  }
+
   private static bool HasBrowser => WindowScreenshotter.FindBrowser() is not null;
 
   private sealed class Chat : IAsyncDisposable
