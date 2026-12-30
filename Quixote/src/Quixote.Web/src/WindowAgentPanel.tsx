@@ -151,20 +151,25 @@ function ApprovalWarning({ windowId, agent }: { windowId: string; agent: WindowA
   const open = at !== null;
   useEffect(() => {
     if (!open) return;
-    const close = (event: Event) => {
-      if (!(event.target instanceof Element && event.target.closest(".window-approval-bubble"))) setAt(null);
+    // A popped-out window has its own view, with its own size and events.
+    const view = toggle.current!.ownerDocument.defaultView!;
+    // Only a scroll that moves the button; a chat streaming elsewhere must not close the bubble.
+    const onScroll = (event: Event) => {
+      if (event.target instanceof view.Node && event.target.contains(toggle.current)) setAt(null);
     };
-    window.addEventListener("scroll", close, true);
-    window.addEventListener("resize", close);
+    const onResize = () => setAt(null);
+    view.addEventListener("scroll", onScroll, true);
+    view.addEventListener("resize", onResize);
     return () => {
-      window.removeEventListener("scroll", close, true);
-      window.removeEventListener("resize", close);
+      view.removeEventListener("scroll", onScroll, true);
+      view.removeEventListener("resize", onResize);
     };
   }, [open]);
   const show = () => {
     const box = toggle.current!.getBoundingClientRect();
-    const width = Math.min(BUBBLE_WIDTH, window.innerWidth - 16);
-    setAt({ top: box.bottom + 6, right: Math.max(8, Math.min(window.innerWidth - box.right, window.innerWidth - width - 8)) });
+    const viewWidth = toggle.current!.ownerDocument.defaultView!.innerWidth;
+    const width = Math.min(BUBBLE_WIDTH, viewWidth - 16);
+    setAt({ top: box.bottom + 6, right: Math.max(8, Math.min(viewWidth - box.right, viewWidth - width - 8)) });
   };
   return (
     <span

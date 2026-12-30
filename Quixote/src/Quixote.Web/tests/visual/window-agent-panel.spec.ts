@@ -125,6 +125,9 @@ test("the approval bubble stays reachable on a short inline window card", async 
   } }));
   await page.goto("/");
   await page.getByTestId("window-approval-toggle").click();
+  // Something else scrolling, such as a streaming chat, leaves the bubble open.
+  await page.evaluate(() => document.body.appendChild(document.createElement("div")).dispatchEvent(new Event("scroll")));
+  await expect(page.getByTestId("window-approval-bubble")).toBeVisible();
   // trial: fails if the button is clipped away or covered
   await page.getByTestId("window-approval-bubble").getByRole("button", { name: "Allow" }).click({ trial: true });
   await page.screenshot({ path: "test-results/agent-approval-inline.png", animations: "disabled" });
