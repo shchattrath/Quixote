@@ -1,7 +1,7 @@
 import { keepStreamOpen } from "./open-stream";
 import { expect, test } from "@playwright/test";
 
-test("starts a session, sends a prompt, and allows cancel while prompt is in flight", async ({ page }) => {
+test("sends a prompt and allows cancel while prompt is in flight", async ({ page }) => {
   await keepStreamOpen(page);
 
   await page.route("**/api/events", async (route) => {

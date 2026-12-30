@@ -23,7 +23,7 @@ test("has no Start button; sign-in required recovers through Retry", async ({ pa
 
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
-  await expect(page.getByTestId("session-start")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Start", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Retry" }).click();
   await expect.poll(() => started).toBe(true);
 });

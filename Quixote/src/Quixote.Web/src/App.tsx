@@ -786,7 +786,10 @@ export default function App() {
               </button>
             )}
             {!isRunning && (
-              <button type="button" className="btn" disabled={busy} onClick={handleStart}>
+              <button type="button" className="btn" disabled={busy} onClick={() => {
+                inputRef.current?.focus(); // Retry disappears once running; keep keyboard focus
+                handleStart();
+              }}>
                 Retry
               </button>
             )}
