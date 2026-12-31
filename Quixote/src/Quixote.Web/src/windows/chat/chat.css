@@ -58,6 +58,9 @@
 .cw-thread > * { flex-shrink: 0; }
 .cw .cw-thread .bubble { display: block; box-sizing: border-box; width: auto; max-width: 88%; margin: 0; padding: 0; border: 0; border-radius: 0; font-size: 15.5px; line-height: 1.55; color: inherit; background: none; }
 .cw .cw-thread .bubble.agent { align-self: flex-start; }
+.cw .cw-thread .bubble.agent.is-streaming .bubble-markdown > *,
+.cw .cw-thread .bubble.agent.is-streaming .bubble-markdown li { animation: cw-stream-fade 0.24s ease-out; }
+@keyframes cw-stream-fade { from { opacity: 0; filter: blur(1.5px); } to { opacity: 1; filter: blur(0); } }
 .cw .cw-thread .bubble.user, .cw-peek .is-me { align-self: flex-end; padding: 6px 11px; border-radius: 14px 14px 4px 14px; background: var(--sel); }
 .cw .cw-thread :is(.bubble-markdown, .bubble-text) { font: inherit; line-height: inherit; color: inherit; }
 /* Roomier than the demo, as the user picked: the same clear space above and below your message. */

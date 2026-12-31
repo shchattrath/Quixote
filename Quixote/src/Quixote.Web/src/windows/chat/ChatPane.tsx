@@ -143,6 +143,7 @@ export function ChatPane({
                 onOpenAsTab={onOpenAsTab}
                 tabIds={item.message.windowId ? tabIds : undefined}
                 onShowTab={onShowTab}
+                streaming={working && index === items.length - 1 && item.message.role === "assistant"}
               />
               </Fragment>
             );
