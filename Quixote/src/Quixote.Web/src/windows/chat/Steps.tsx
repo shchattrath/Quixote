@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { deriveTone, findLatestThought, formatActivityLabel } from "../../ActivityStack";
 import { MarkdownContent } from "../../MarkdownContent";
 import type { SessionMessage } from "../../types";
@@ -9,57 +9,76 @@ const seconds = (from: number, to: number) => (Number.isFinite(to - from) ? `${M
 // A step that arrives while the agent works slides in the way a new chat does in the side bar, and its square pops.
 const arrive = (row: HTMLLIElement) => {
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  // No end frame: the row slides to whatever height it has, "Show all" included once it appears.
-  row.animate([{ height: "0px", paddingBlock: "0px", opacity: 0, transform: "translateX(-26px)", offset: 0 }],
+  row.animate({ height: ["0px", `${row.offsetHeight}px`], paddingBlock: ["0px", "7px"], opacity: [0, 1], transform: ["translateX(-26px)", "none"] },
     { duration: 400, easing: "cubic-bezier(.22, 1, .36, 1)" });
   row.querySelector("i")!.animate({ transform: ["scale(2.6)", "none"], opacity: [0, 1] }, { duration: 300, delay: 150, fill: "backwards" });
 };
 
+const slide = (el: HTMLElement, from: number) => {
+  el.getAnimations().forEach((running) => running.cancel()); // or the target measured is the slide itself
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  el.animate({ height: [`${from}px`, `${el.offsetHeight}px`], maxHeight: ["none", "none"] }, { duration: 350, easing: "ease" });
+};
+
 /** Reasoning as formatted text: the latest four lines, or all of it once asked. */
-function Thought({ text }: { text: string }) {
+const Thought = memo(function Thought({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   const [long, setLong] = useState(false);
-  const body = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const root = useRef<HTMLDivElement>(null);
   const clip = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
   const from = useRef<number | undefined>(undefined);
   const toggle = () => {
     from.current = clip.current!.offsetHeight;
     setOpen(!open);
   };
-  // Slide from the height it had to the height it now has.
   useLayoutEffect(() => {
-    const el = clip.current!;
-    el.getAnimations().forEach((running) => running.cancel()); // a second click mid-slide would measure the slide
-    if (from.current === undefined || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    el.animate({ height: [`${from.current}px`, `${el.offsetHeight}px`], maxHeight: ["none", "none"] }, { duration: 350, easing: "ease" });
+    if (from.current !== undefined) slide(clip.current!, from.current);
   }, [open]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = body.current!;
-    const sizes = new ResizeObserver(() => setLong(el.offsetHeight > 77)); // four 19px lines
+    let height = el.offsetHeight;
+    const measure = () => {
+      const isLong = el.offsetHeight > 77; // four 19px lines
+      // Set on the button at once, so a row that is just arriving measures itself with it.
+      if (!isLong && document.activeElement === more.current) root.current!.focus();
+      more.current!.hidden = !isLong;
+      setLong(isLong);
+      if (!isLong) setOpen(false);
+      // Text that grew or rewrapped mid-slide gets a new end to slide to.
+      const view = clip.current!;
+      if (el.offsetHeight !== height && view.getAnimations().length) slide(view, view.offsetHeight);
+      height = el.offsetHeight;
+    };
+    measure();
+    const sizes = new ResizeObserver(measure);
     sizes.observe(el);
     return () => sizes.disconnect();
   }, []);
   return (
     <div
+      ref={root}
+      tabIndex={-1}
       className={`cw-thought${long ? " is-long" : ""}${open ? " is-open" : ""}`}
       onClick={(event) => {
         // A link, a button or a selection is not a request to open the text.
         if (long && !(event.target as Element).closest("a, button") && !String(window.getSelection())) toggle();
       }}
     >
-      <div className="cw-thought-clip" ref={clip}>
+      {/* Cut-off text is inert: nothing you cannot see can be tabbed to or pressed. */}
+      <div className="cw-thought-clip" id={id} ref={clip} {...{ inert: long && !open ? "" : undefined }}>
         <div ref={body}>
-          <MarkdownContent text={text} />
+          <MarkdownContent text={text} textOnly />
         </div>
       </div>
-      {long && (
-        <button type="button" aria-expanded={open} onClick={toggle}>
-          {open ? "Show less" : "Show all"}
-        </button>
-      )}
+      <button type="button" ref={more} hidden={!long} aria-expanded={open} aria-controls={id} onClick={toggle}>
+        {open ? "Show less" : "Show all"}
+      </button>
     </div>
   );
-}
+});
 
 /** What the agent did for one reply: open while its turn runs, then folded to one line that reopens. */
 export function Steps({ id, items, live, endedAt, waiting }: {
@@ -78,6 +97,8 @@ export function Steps({ id, items, live, endedAt, waiting }: {
   const wasLive = useRef(live);
   const panel = useId();
   const open = picked ?? live;
+  const seen = useRef(open); // old cards format their reasoning when first opened, not on load
+  seen.current ||= open;
   const fresh = useRef(false);
   const mounted = useRef(false);
   fresh.current = live && (mounted.current || items.length === 1); // a card reopened mid-turn shows its steps as they were
@@ -136,7 +157,7 @@ export function Steps({ id, items, live, endedAt, waiting }: {
               >
                 <i aria-hidden />
                 <code>{tool ? (KINDS[item.toolKind ?? ""] ?? "tool") : item.role === "thought" ? "think" : "info"}</code>
-                {item.role === "thought" ? <Thought text={item.text.trim()} /> : (() => {
+                {item.role === "thought" ? (seen.current ? <Thought text={item.text.trim()} /> : <div />) : (() => {
                   const full = item.text.trim();
                   const summary = tool ? formatActivityLabel(item).summary : full.replace(/^Info:\s*/i, "");
                   return full.includes("\n") || full !== summary ? (

@@ -93,7 +93,7 @@
 .cw-steps { width: 100%; max-width: 620px; border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; background: var(--bg); animation: cw-fade .3s; }
 .cw .cw-steps-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 11px; background: var(--bar); font-size: 12px; text-align: left; }
 .cw-steps-head :is(b, span) { color: var(--mut); }
-.cw-steps.is-live .cw-steps-head span { color: var(--acc); }
+.cw-steps.is-live .cw-steps-head span { color: var(--acc-text); }
 .cw-steps .activity-stack-reasoning { max-height: none; overflow: visible; color: var(--mut); white-space: normal; }
 .cw-steps-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .35s ease, visibility .35s; }
 .cw-steps.is-shut .cw-steps-body { grid-template-rows: 0fr; visibility: hidden; }
@@ -127,7 +127,8 @@
 .cw-thought .code-block-pre { padding: 0 8px; font-size: 11.5px; line-height: 19px; white-space: pre-wrap; }
 /* Bold, headings and code stay as quiet as the rest. */
 .cw .cw-thought .bubble-markdown :is(h1, h2, h3, h4, h5, h6, strong, code, th, a, blockquote), .cw .cw-thought :is(.code-block, .code-block-scroll, .code-block-pre, .code-line, .code-block-pre span) { color: inherit !important; } /* !important: the highlighter colours inline */
-.cw .cw-thought > button { display: block; padding: 2px 0 0; font-size: 11.5px; color: var(--acc); }
+.cw .cw-thought > button { display: block; padding: 2px 0 0; font-size: 11.5px; color: var(--acc-text); }
+.cw .cw-thought > button[hidden] { display: none; }
 /* A step's full text slides open and shut. */
 .cw-step-detail { interpolate-size: allow-keywords; }
 .cw-step-detail::details-content { height: 0; overflow: clip; transition: height .35s ease, content-visibility .35s allow-discrete; }
