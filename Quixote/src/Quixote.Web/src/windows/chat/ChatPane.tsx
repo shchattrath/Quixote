@@ -80,14 +80,20 @@ export function ChatPane({
   useEffect(() => {
     const el = listRef.current;
     if (!el) return;
-    const obs = new MutationObserver(() => {
+    const pin = () => {
       if (atBottom.current) {
         el.scrollTop = el.scrollHeight;
         lastScrollTop.current = el.scrollTop;
       }
-    });
+    };
+    const obs = new MutationObserver(pin);
     obs.observe(el, { childList: true, subtree: true, characterData: true });
-    return () => obs.disconnect();
+    const ro = new ResizeObserver(pin);
+    ro.observe(el);
+    return () => {
+      obs.disconnect();
+      ro.disconnect();
+    };
   }, []);
 
   useEffect(() => {
