@@ -25,7 +25,7 @@ export type Zone =
   | { kind: "join"; pane: string; box: Box };
 
 export const EDGE = 12; // clear space around every card
-const NEAR = 42; // how close the pointer comes to an edge to count as "dock here"
+const NEAR = 42; // how close to an edge counts as "dock here"
 const SNAP = 44; // how close to its place in the chat counts as "back"
 export const DOCK_WIDTH = 0.42;
 export const DOCK_HEIGHT = 0.44;
@@ -51,12 +51,18 @@ export function keepInside(box: Box, width: number, height: number): Box {
 
 const holds = (b: Box, p: Point) => p.x >= b.left && p.x <= b.left + b.width && p.y >= b.top && p.y <= b.top + b.height;
 
-/** The side the pointer is at. The card's own edges do not count: a big card is always near some side. */
-function sideAt(p: Point, area: Box): Side | null {
-  if (p.x > area.left + area.width - NEAR) return "right";
-  if (p.x < area.left + NEAR) return "left";
-  if (p.y < area.top + NEAR) return "top";
-  if (p.y > area.top + area.height - NEAR) return "bottom";
+/** The side the card touches. The pointer must be on that half; a card nearly as big as the pane counts by pointer alone. */
+function touched(card: Box, p: Point, area: Box): Side | null {
+  const right = area.left + area.width;
+  const bottom = area.top + area.height;
+  const wide = card.width > area.width * 0.7;
+  const tall = card.height > area.height * 0.7;
+  const midX = area.left + area.width / 2;
+  const midY = area.top + area.height / 2;
+  if (p.x > midX && (wide ? p.x : card.left + card.width) > right - NEAR) return "right";
+  if (p.x < midX && (wide ? p.x : card.left) < area.left + NEAR) return "left";
+  if (p.y < midY && (tall ? p.y : card.top) < area.top + NEAR) return "top";
+  if (p.y > midY && (tall ? p.y : card.top + card.height) > bottom - NEAR) return "bottom";
   return null;
 }
 
@@ -82,7 +88,7 @@ export function findZone(card: Box, pointer: Point, size: { width: number; heigh
   if (!pane || others.length === 1) {
     const all = { left: 0, top: 0, ...size };
     if (pane && pane.tabs > 1 && p.y < TITLE) return { kind: "join", pane: pane.id, box: sideBox(all, "left", 1 - (EDGE * 2) / size.width, 1) };
-    const side = sideAt(p, all);
+    const side = touched(card, p, all);
     return side && { kind: "root", side, box: sideBox(all, side, DOCK_WIDTH, DOCK_HEIGHT) };
   }
 
@@ -91,7 +97,7 @@ export function findZone(card: Box, pointer: Point, size: { width: number; heigh
   if (p.y < box.top + TITLE && (pane.tabs > 1 || !pane.isChat))
     return { kind: "join", pane: pane.id, box: { left: box.left + EDGE, top: box.top + EDGE, width: box.width - EDGE * 2, height: box.height - EDGE * 2 } };
   if (pane.isChat) {
-    const side = sideAt(p, box);
+    const side = touched(card, p, box);
     return side && half(side);
   }
   // Over another window: its nearest edge, unless you are over the middle.

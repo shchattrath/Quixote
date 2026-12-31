@@ -71,6 +71,8 @@ public static partial class HtmlWindowFrameRenderer
       color: var(--ink);
       font-family: var(--sans);
     }
+    /* One long line must not widen the page and push the rest out of view. Any rule of the page wins. */
+    :where(body > *, body > :is(header, footer) > :is(div, form, p, section)) { min-width: 0; }
     </style>
     """;
 

@@ -172,17 +172,16 @@ const FILLS = `<style>html,body{height:100%;margin:0}body{min-height:420px}</sty
 
 test("a page as tall as its frame keeps its size through the chat, every side and back", async ({ page }) => {
   const { card, float, loads } = await open(page, "budget", "Budget", "My budget", "Here.", { html: FILLS, height: 560 });
-  await page.setViewportSize({ width: 1100, height: 900 });
+  await page.setViewportSize({ width: 1400, height: 1000 });
   const tall = async (where: typeof card) => Math.round((await box(where.locator("iframe"))).height);
   const back = () => page.getByRole("button", { name: "Return Budget to chat" }).click();
   await expect.poll(() => tall(card)).toBe(560);
-  // The middle of the app is not a side, however big the card is.
-  await pull(page, "budget", 700, 450);
+  await pull(page, "budget", 400, 200);
   await expect(float).toBeVisible();
   expect(await tall(float)).toBe(560);
   await back();
   // One side is taller than the window's own height, the other shorter.
-  for (const [x, y] of [[1095, 450], [550, 895]]) {
+  for (const [x, y] of [[1395, 500], [700, 995]]) {
     await expect(card.locator("iframe")).toBeVisible();
     await pull(page, "budget", x, y);
     await expect(float).toHaveCount(0);
@@ -193,7 +192,7 @@ test("a page as tall as its frame keeps its size through the chat, every side an
     await settled(page);
     expect(await tall(card)).toBe(560);
   }
-  await pull(page, "budget", 700, 450);
+  await pull(page, "budget", 400, 200);
   await expect(float).toBeVisible();
   expect(await tall(float)).toBe(560);
   expect(loads()).toBe(1);
@@ -207,4 +206,19 @@ test("a page that grew while docked comes back at its new height", async ({ page
   await page.getByRole("button", { name: "Return List to chat" }).click();
   await expect(card.locator("iframe")).toBeVisible();
   await expect.poll(async () => (await box(card.locator("iframe"))).height).toBe(300);
+});
+
+test("a long reply on one line does not push the page out of its window", async ({ page }) => {
+  await page.setViewportSize({ width: 700, height: 500 });
+  const html = `<style>html,body{height:100%}body{display:grid;grid-template-rows:minmax(0,1fr) auto}canvas{display:block;width:100%;height:100%}
+    footer{display:grid}form,#line{display:flex}input{flex:1}#text{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}</style>
+    <main><canvas></canvas></main><footer><form><input><button type="button">Send</button></form><div id="line"><span id="text"></span></div></footer>`;
+  await page.route("**/w", (r) => r.fulfill({ contentType: "text/html", body: renderWindow("model", html) }));
+  await page.goto("/w");
+  for (const text of ["Done.", "I made the lobby taller. ".repeat(40)]) {
+    await page.locator("#text").evaluate((el, t) => (el.textContent = t), text);
+    expect((await box(page.locator("canvas"))).width).toBe(700);
+    const send = await box(page.getByRole("button", { name: "Send" }));
+    expect(send.x + send.width).toBeLessThanOrEqual(700);
+  }
 });

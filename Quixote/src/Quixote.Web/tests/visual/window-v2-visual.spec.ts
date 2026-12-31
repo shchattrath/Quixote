@@ -121,7 +121,7 @@ test("1. inline live window -> pull out right -> split top/bottom -> return to c
   await page.mouse.move(handleBox.x + 5, handleBox.y + 5);
   await page.mouse.down();
   await page.mouse.move(handleBox.x + 40, handleBox.y + 10);
-  await page.mouse.move(1260, 400, { steps: 8 });
+  await page.mouse.move(1220, 400, { steps: 8 });
   await page.mouse.up();
 
   // Verify docked right (if drag-handle didn't dock it, fail visibly so we know!)
