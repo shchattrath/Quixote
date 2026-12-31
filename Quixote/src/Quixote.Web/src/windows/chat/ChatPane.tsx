@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { MessageItem } from "../../ChatParts";
 import { FollowUpQueue } from "../../FollowUpQueue";
 import { groupTranscriptItems } from "../../sessionState";
@@ -9,6 +9,27 @@ import { Steps } from "./Steps";
 
 // A long chat must not be drawn again for every word that streams in.
 const Message = memo(MessageItem);
+
+// Per-conversation last read message ID and saved scroll position (when scrolled up),
+// so switching chats or returning from a hidden tab restores reading position and New divider accurately.
+const lastReadMessageId = new Map<string, string>();
+const savedScrollTop = new Map<string, number>();
+
+const prefersReducedMotion = () =>
+  typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** Returns true if an ancestor between target and container can itself scroll upward. */
+function isNestedUpwardScroll(target: EventTarget | null, container: HTMLElement): boolean {
+  let node = target instanceof HTMLElement ? target : null;
+  while (node && node !== container) {
+    if (node.scrollHeight > node.clientHeight + 1 && node.scrollTop > 0) {
+      const oy = getComputedStyle(node).overflowY;
+      if (oy === "auto" || oy === "scroll") return true;
+    }
+    node = node.parentElement;
+  }
+  return false;
+}
 
 /** What the app hands the conversation. Only the built-in chat receives it. */
 export interface ChatPaneProps {
@@ -44,25 +65,158 @@ export function ChatPane({
   const listRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const readingAt = useRef(0);
-  const { messages, pendingPermissions, state } = session;
+  const lastScrollTop = useRef(0);
+  const scrollRaf = useRef<number | null>(null);
+  const [scrolledUp, setScrolledUp] = useState(false);
+  const [unreadMessageId, setUnreadMessageId] = useState<string | null>(null);
+  const { messages, pendingPermissions, state, sessionId } = session;
   const last = messages[messages.length - 1];
+  const prevLastIdRef = useRef<string | undefined>(last?.id);
 
+  const cancelSmoothScroll = () => {
+    if (scrollRaf.current !== null) {
+      cancelAnimationFrame(scrollRaf.current);
+      scrollRaf.current = null;
+    }
+  };
+
+  // Single cancellable stick-to-bottom scroll controller.
+  // Instant when opening/reduced-motion; smoothly eases toward bottom during live streaming/growth.
+  const scrollToBottom = (instant = false) => {
+    const el = listRef.current;
+    if (!el || !el.clientHeight) return;
+    const target = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (instant || prefersReducedMotion() || Math.abs(target - el.scrollTop) <= 1) {
+      cancelSmoothScroll();
+      el.scrollTop = target;
+      lastScrollTop.current = el.scrollTop;
+      return;
+    }
+    if (scrollRaf.current !== null) return; // loop already easing toward live scrollHeight
+    const step = () => {
+      scrollRaf.current = null;
+      const node = listRef.current;
+      if (!node || !atBottom.current || !node.clientHeight) return;
+      const goal = Math.max(0, node.scrollHeight - node.clientHeight);
+      const diff = goal - node.scrollTop;
+      if (diff <= 0.5 || prefersReducedMotion()) {
+        node.scrollTop = goal;
+        lastScrollTop.current = node.scrollTop;
+        return;
+      }
+      node.scrollTop += Math.max(1, diff * 0.25);
+      lastScrollTop.current = node.scrollTop;
+      scrollRaf.current = requestAnimationFrame(step);
+    };
+    scrollRaf.current = requestAnimationFrame(step);
+  };
+
+  const markRead = () => {
+    const el = listRef.current;
+    atBottom.current = true;
+    setScrolledUp(false);
+    setUnreadMessageId(null);
+    if (loaded && sessionId && el && el.clientHeight > 0 && last) {
+      lastReadMessageId.set(sessionId, last.id);
+      savedScrollTop.delete(sessionId);
+    }
+  };
+
+  const detachFromBottom = () => {
+    cancelSmoothScroll();
+    atBottom.current = false;
+    setScrolledUp(true);
+    const el = listRef.current;
+    if (el && el.clientHeight > 0) {
+      readingAt.current = el.scrollTop;
+      if (sessionId) savedScrollTop.set(sessionId, el.scrollTop);
+    }
+  };
+
+  // When switching into a conversation, restore saved reading position or place the New divider at the first unread message.
+  useEffect(() => {
+    cancelSmoothScroll();
+    prevLastIdRef.current = last?.id;
+    if (!loaded || !sessionId) return;
+    const el = listRef.current;
+    const prevReadId = lastReadMessageId.get(sessionId);
+    const savedTop = savedScrollTop.get(sessionId);
+    if (savedTop !== undefined && el && el.clientHeight > 0) {
+      atBottom.current = false;
+      readingAt.current = savedTop;
+      el.scrollTop = savedTop;
+      lastScrollTop.current = el.scrollTop;
+      setScrolledUp(true);
+    } else {
+      atBottom.current = true;
+      setScrolledUp(false);
+      scrollToBottom(true);
+    }
+    if (prevReadId !== undefined) {
+      const idx = messages.findIndex((m) => m.id === prevReadId);
+      if (idx >= 0 && idx + 1 < messages.length) {
+        setUnreadMessageId(messages[idx + 1].id);
+      } else {
+        setUnreadMessageId(null);
+      }
+    } else {
+      setUnreadMessageId(null);
+    }
+    if (el && el.clientHeight > 0 && atBottom.current && last) {
+      lastReadMessageId.set(sessionId, last.id);
+    }
+    return cancelSmoothScroll;
+  }, [sessionId, loaded]);
+
+  // Follow new content smoothly when pinned, or mark the first newly arrived message ID as unread when scrolled up.
   useEffect(() => {
     const el = listRef.current;
-    if (el && atBottom.current) el.scrollTop = el.scrollHeight;
-  }, [messages.length, last?.text.length, last?.windowId && windows[last.windowId]?.version, pendingPermissions.length, state]);
+    const lastId = last?.id;
+    const isNewMessage = lastId !== undefined && lastId !== prevLastIdRef.current;
+    prevLastIdRef.current = lastId;
 
-  // A new width wraps the text again, and a hidden tab loses its place.
+    if (el && el.clientHeight > 0 && atBottom.current) {
+      scrollToBottom(false);
+      if (loaded && sessionId && lastId) lastReadMessageId.set(sessionId, lastId);
+    } else if (!atBottom.current && isNewMessage && unreadMessageId === null && lastId) {
+      setUnreadMessageId(lastId);
+    }
+  }, [messages.length, last?.id, last?.text.length, last?.windowId && windows[last.windowId]?.version, pendingPermissions.length, state]);
+
+  // Single observer for content growth and hidden-tab geometry recovery.
   useEffect(() => {
-    const el = listRef.current!;
-    let hidden = false;
-    const observer = new ResizeObserver(() => {
-      if (el.clientHeight && atBottom.current) el.scrollTop = el.scrollHeight;
-      else if (hidden && el.clientHeight) el.scrollTop = readingAt.current;
-      hidden = !el.clientHeight;
+    const el = listRef.current;
+    if (!el) return;
+    let hidden = !el.clientHeight;
+    const onMutate = () => {
+      if (atBottom.current && el.clientHeight > 0) scrollToBottom(false);
+    };
+    const obs = new MutationObserver(onMutate);
+    obs.observe(el, { childList: true, subtree: true, characterData: true });
+    const ro = new ResizeObserver(() => {
+      if (!el.clientHeight) {
+        hidden = true;
+        cancelSmoothScroll();
+        return;
+      }
+      if (hidden) {
+        hidden = false;
+        if (atBottom.current) {
+          scrollToBottom(true);
+        } else {
+          el.scrollTop = readingAt.current;
+          lastScrollTop.current = el.scrollTop;
+        }
+      } else if (atBottom.current) {
+        scrollToBottom(false);
+      }
     });
-    observer.observe(el);
-    return () => observer.disconnect();
+    ro.observe(el);
+    return () => {
+      obs.disconnect();
+      ro.disconnect();
+      cancelSmoothScroll();
+    };
   }, []);
 
   useEffect(() => {
@@ -78,7 +232,7 @@ export function ChatPane({
 
   const items = useMemo(() => groupTranscriptItems(messages), [messages]);
   const working = state === "Working" || (state === "Starting" && messages.length > 0);
-  const thinking = working && items[items.length - 1]?.kind !== "activity";
+  const thinking = working && items[items.length - 1]?.kind !== "activity" && !(last?.role === "assistant" && last.text.length > 0);
   const stop = canCancel && !draft.trim();
   const unable = stop ? busy : willQueue ? !canCompose : busy || !canSend;
   const turnActive = state === "Working" || state === "WaitingPermission" || state === "Stalled";
@@ -88,42 +242,72 @@ export function ChatPane({
 
   return (
     <>
-      <div
-        className={`cw-thread${opening.current === messages.length ? " is-enter" : ""}`}
-        data-testid="message-list"
-        ref={listRef}
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          if (!el.clientHeight) return; // hidden behind a tab: its numbers mean nothing
-          readingAt.current = el.scrollTop;
-          atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-        }}
-      >
+      <div className="cw-thread-wrap">
+        <div
+          className={`cw-thread${opening.current === messages.length ? " is-enter" : ""}`}
+          data-testid="message-list"
+          ref={listRef}
+          onWheel={(e) => {
+            const el = e.currentTarget;
+            if (
+              e.deltaY < 0 &&
+              el.scrollHeight > el.clientHeight + 1 &&
+              !isNestedUpwardScroll(e.target, el)
+            ) {
+              detachFromBottom();
+            }
+          }}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            if (!el.clientHeight) return;
+            const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+            const movedUp = el.scrollTop < lastScrollTop.current - 1;
+            lastScrollTop.current = el.scrollTop;
+            if (movedUp) {
+              detachFromBottom();
+            } else if (dist <= 4) {
+              markRead();
+            } else if (!atBottom.current) {
+              readingAt.current = el.scrollTop;
+              if (sessionId) savedScrollTop.set(sessionId, el.scrollTop);
+            }
+          }}
+        >
         {loaded && messages.length === 0 && !working && state !== "Starting" && setup}
         {items.map((item, index) => {
+          const showNew = unreadMessageId !== null && (
+            item.kind !== "activity"
+              ? item.message.id === unreadMessageId
+              : item.items.some((m) => m.id === unreadMessageId)
+          );
           if (item.kind !== "activity")
             return (
-              <Message
-                key={item.message.id}
-                message={item.message}
-                windows={item.message.windowId ? windows : undefined}
+              <Fragment key={item.message.id}>
+                {showNew && <div className="cw-new-divider">New</div>}
+                <Message
+                  message={item.message}
+                  windows={item.message.windowId ? windows : undefined}
                 theme={theme}
                 isSystemNote={item.isSystemNote}
                 onOpenAsTab={onOpenAsTab}
                 tabIds={item.message.windowId ? tabIds : undefined}
                 onShowTab={onShowTab}
+                streaming={working && index === items.length - 1 && item.message.role === "assistant"}
               />
+              </Fragment>
             );
           const next = items[index + 1];
           return (
-            <Steps
-              key={`steps:${cards++}`}
-              id={item.id}
-              items={item.items}
-              live={turnActive && index === lastSteps && index > lastUser}
-              endedAt={next?.kind === "message" ? next.message.timestamp : undefined}
-              waiting={state === "WaitingPermission" && pendingPermissions.length > 0 && index === lastSteps && index > lastUser}
-            />
+            <Fragment key={`steps:${cards++}`}>
+              {showNew && <div className="cw-new-divider">New</div>}
+              <Steps
+                id={item.id}
+                items={item.items}
+                live={turnActive && index === lastSteps && index > lastUser}
+                endedAt={next?.kind === "message" ? next.message.timestamp : undefined}
+                waiting={state === "WaitingPermission" && pendingPermissions.length > 0 && index === lastSteps && index > lastUser}
+              />
+            </Fragment>
           );
         })}
         {pendingPermissions.map((permission) => (
@@ -139,6 +323,23 @@ export function ChatPane({
           </div>
         ) : (
           thinking && <Dots />
+        )}
+        </div>
+        {scrolledUp && (
+          <button
+            type="button"
+            className="cw-jump-bottom"
+            onClick={() => {
+              markRead();
+              cancelSmoothScroll();
+              listRef.current?.scrollTo({
+                top: listRef.current.scrollHeight,
+                behavior: prefersReducedMotion() ? "auto" : "smooth",
+              });
+            }}
+          >
+            {unreadMessageId !== null ? "↓ New messages" : "↓ Scroll to bottom"}
+          </button>
         )}
       </div>
 
