@@ -20,6 +20,7 @@ async function open(page: Page) {
     return r.fulfill({ contentType: "text/html", body: html });
   });
   await page.reload();
+  await page.waitForFunction(() => "stream" in window); // events sent before the app listens are lost
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   return { host, errors, loads: () => loads };
