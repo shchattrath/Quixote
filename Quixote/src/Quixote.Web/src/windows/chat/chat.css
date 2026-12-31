@@ -1,11 +1,11 @@
 /* The chat window. Sizes, colours and motion match the approved demo; tests/visual/chat-window compares the two pixel by pixel. */
 .cw {
-  --acc: #87523d; --bg: var(--canvas); --card: var(--surface-strong); --rule: #ddd6c8; --mut: #6f685d;
+  --acc: #87523d; --acc-text: #87523d; --bg: var(--canvas); --card: var(--surface-strong); --rule: #ddd6c8; --mut: #6f685d;
   --bar: color-mix(in srgb, var(--acc) 8%, var(--bg)); --sel: color-mix(in srgb, var(--acc) 17%, var(--bg));
   position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden;
   background: var(--bg); color: var(--ink); font: 400 13px var(--sans); -webkit-font-smoothing: auto;
 }
-:root[data-theme="dark"] .cw { --rule: #453b32; --mut: #a99c8d; }
+:root[data-theme="dark"] .cw { --acc-text: var(--terracotta, #d99272); --rule: #453b32; --mut: #a99c8d; }
 .cw button { background: none; border: 0; padding: 0; }
 .cw :focus-visible { outline-offset: -2px; } /* the scrolling lists clip an outside ring */
 
@@ -48,9 +48,17 @@
 .cw-slot { display: contents; }
 .cw-thread { position: relative; flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 8px; scrollbar-width: none; } /* no scroll bar over the text, the user asked; scrolling still works */
 .cw-thread::-webkit-scrollbar { display: none; }
+.cw-thread-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.cw .cw-jump-bottom { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); z-index: 5; padding: 5px 12px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.15); background: var(--acc, #87523d); color: #fff; font-size: 11.5px; font-weight: 500; cursor: pointer; white-space: nowrap; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28); }
+.cw .cw-jump-bottom:hover { filter: brightness(0.92); }
+.cw-new-divider { display: flex; align-items: center; gap: 8px; font-size: 10px; font-weight: 600; color: var(--acc-text, #87523d); margin: 4px 0; }
+.cw-new-divider::before, .cw-new-divider::after { content: ""; flex: 1; height: 1px; background: var(--rule, rgba(43, 39, 35, 0.16)); }
 .cw-thread > * { flex-shrink: 0; }
-.cw .cw-thread .bubble { display: block; box-sizing: border-box; width: auto; max-width: 88%; margin: 0; padding: 0; border: 0; border-radius: 0; font-size: 15.5px; line-height: 1.55; color: inherit; background: none; animation: cw-rise .3s; }
+.cw .cw-thread .bubble { display: block; box-sizing: border-box; width: auto; max-width: 88%; margin: 0; padding: 0; border: 0; border-radius: 0; font-size: 15.5px; line-height: 1.55; color: inherit; background: none; }
 .cw .cw-thread .bubble.agent { align-self: flex-start; }
+.cw .cw-thread .bubble.agent.is-streaming .bubble-markdown > *,
+.cw .cw-thread .bubble.agent.is-streaming .bubble-markdown li { animation: cw-stream-fade 0.24s ease-out; }
+@keyframes cw-stream-fade { from { opacity: 0; filter: blur(1.5px); } to { opacity: 1; filter: blur(0); } }
 .cw .cw-thread .bubble.user, .cw-peek .is-me { align-self: flex-end; padding: 6px 11px; border-radius: 14px 14px 4px 14px; background: var(--sel); }
 .cw .cw-thread :is(.bubble-markdown, .bubble-text) { font: inherit; line-height: inherit; color: inherit; }
 /* Roomier than the demo, as the user picked: the same clear space above and below your message. */
@@ -102,7 +110,7 @@
 .cw-dots i { display: inline-block; width: 4px; height: 4px; border-radius: 50%; background: var(--acc); opacity: .22; animation: cw-wave 1.4s ease-in-out infinite; }
 .cw-dots i:nth-child(2) { animation-delay: .22s; }
 .cw-dots i:nth-child(3) { animation-delay: .44s; }
-.cw .follow-up-queue { max-width: none; margin: 0; }
+.cw .follow-up-queue { max-width: none; margin: 0; flex: 0 0 auto; }
 .cw .follow-up-queue .btn { height: 26px; padding: 0 10px; border: 1px solid var(--rule); border-radius: 999px; background: var(--card); }
 
 /* Windows drawn inline: a quiet card. Its title line stays Quixote's own, so a page can never pass for the chat. */
@@ -191,4 +199,4 @@
 @keyframes cw-spin { to { transform: rotate(360deg); } }
 @keyframes cw-wave { 0%, 80%, 100% { opacity: .22; transform: scale(.92); } 35% { opacity: 1; transform: scale(1.05); } }
 
-.cw .cw-starting { display: flex; align-items: center; gap: 8px; color: var(--mut); font-size: 15.5px; }
+.cw .cw-starting { display: flex; align-items: center; gap: 8px; color: var(--mut); font-size: 15.5px; line-height: 1.55; }

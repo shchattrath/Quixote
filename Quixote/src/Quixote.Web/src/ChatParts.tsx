@@ -55,6 +55,7 @@ export function MessageItem({
   tabIds,
   shownIds,
   onShowTab,
+  streaming = false,
 }: {
   message: SessionMessage;
   windows?: Record<string, ChatWindow>;
@@ -65,8 +66,10 @@ export function MessageItem({
   tabIds?: string[];
   shownIds?: string[];
   onShowTab?: (id: string) => void;
+  streaming?: boolean;
 }) {
   const time = new Date(message.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const displayText = message.role === "assistant" && !isSystemNote ? message.text.replace(/^(SEEN:|WINDOW CHECK:).*$/gm, "") : "";
 
   if (message.role === "user") {
     return (
@@ -114,10 +117,10 @@ export function MessageItem({
   }
 
   return (
-    <article className="bubble agent" data-testid={`message:assistant:${message.id}`}>
+    <article className={`bubble agent${streaming ? " is-streaming" : ""}`} data-testid={`message:assistant:${message.id}`}>
       <div className="bubble-main">
         {/* The window check's proof lines are for Quixote, not the reader. */}
-        <MarkdownContent text={message.text.replace(/^(SEEN:|WINDOW CHECK:).*$/gm, "")} />
+        <MarkdownContent text={displayText} />
         <div className="bubble-time">{time}</div>
       </div>
     </article>

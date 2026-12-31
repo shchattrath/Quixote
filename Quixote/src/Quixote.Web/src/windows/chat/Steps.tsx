@@ -11,17 +11,6 @@ const arrive = (row: HTMLLIElement) => {
   row.animate({ height: ["0px", `${row.offsetHeight}px`], paddingBlock: ["0px", "7px"], opacity: [0, 1], transform: ["translateX(-26px)", "none"] },
     { duration: 400, easing: "cubic-bezier(.22, 1, .36, 1)" });
   row.querySelector("i")!.animate({ transform: ["scale(2.6)", "none"], opacity: [0, 1] }, { duration: 300, delay: 150, fill: "backwards" });
-  // The row grows after the chat has scrolled, so follow it if the reader was at the bottom.
-  const thread = row.closest(".cw-thread");
-  if (thread && thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80) {
-    const end = performance.now() + 450;
-    const follow = () => {
-      if (!row.isConnected || thread.scrollHeight - thread.scrollTop - thread.clientHeight >= 80) return;
-      thread.scrollTop = thread.scrollHeight;
-      if (performance.now() < end) requestAnimationFrame(follow);
-    };
-    follow();
-  }
 };
 
 /** What the agent did for one reply: open while its turn runs, then folded to one line that reopens. */
