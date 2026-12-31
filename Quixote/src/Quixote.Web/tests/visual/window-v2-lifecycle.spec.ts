@@ -98,6 +98,24 @@ test("the way back is still known after Quixote is reloaded in another chat", as
   await expect(card).toBeInViewport();
 });
 
+test("a window whose chat was deleted goes back to the chat that took it over", async ({ page }) => {
+  const { host, card, pane, errors } = await open(page);
+  await toEdge(page);
+  await expect(pane).toBeVisible();
+  await page.getByTestId("chat-row-trip").locator(".cw-go").click();
+  await expect(page.getByTestId("message-list")).toContainText("Kraków");
+  // As the host does it: the windows of a deleted chat move to the default one, which need not be the first in the list.
+  host.chats.shift();
+  host.defaultId = "meal";
+  host.get("meal").log.push([2, "w"]);
+  await host.push();
+  await back(page);
+  await expect(page).toHaveURL(/thread=meal/);
+  await expect(card).toBeInViewport();
+  await expect(pane).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("a page cannot fold away a request for approval, and the user still can", async ({ page }) => {
   const { say, setAgent, card } = await open(page);
   const region = page.getByTestId("window-fold-region:w");

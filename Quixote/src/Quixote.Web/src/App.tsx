@@ -753,10 +753,15 @@ export default function App() {
     setWorkspace((current) => closeWorkspaceWindow(current, id));
   };
 
-  const handleReturnWindowToChat = useCallback((id: string, byUser: boolean) => {
+  const handleReturnWindowToChat = useCallback(async (id: string, byUser: boolean) => {
     if (!byUser) return setWorkspace((current) => closeWorkspaceWindow(current, id));
+    let owner: string | undefined = owners.current[id];
+    if (owner !== undefined && owner !== shownChat.current) {
+      // The host moves the windows of a deleted chat to the default one.
+      const known = await pageApi.threads().catch(() => null);
+      if (known && !known.threads.some((t) => t.id === owner)) owners.current[id] = owner = known.defaultThreadId;
+    }
     returningId.current = id;
-    const owner = owners.current[id];
     if (owner !== undefined && owner !== shownChat.current) openChat(owner);
     setWorkspace((current) => ({ ...closeWorkspaceWindow(current, id), activeWindowId: CHAT_WINDOW_ID })); // another tab may cover the chat
   }, []);
