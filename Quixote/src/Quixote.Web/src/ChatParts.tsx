@@ -1,4 +1,5 @@
 // Pieces of a chat, shared by the main chat and each window's chat.
+import { useEffect, useRef, useState } from "react";
 import { ArrowUp, Square } from "lucide-react";
 import { ChatWindowCard } from "./ChatWindowCard";
 import { MarkdownContent } from "./MarkdownContent";
@@ -44,6 +45,38 @@ export function ComposerSendButton({
   );
 }
 
+function useSmoothedText(text: string, streaming: boolean): string {
+  const [shown, setShown] = useState(text.length);
+  const targetRef = useRef(text.length);
+  targetRef.current = text.length;
+
+  useEffect(() => {
+    if (!streaming) {
+      setShown(text.length);
+      return;
+    }
+    if (shown >= text.length) {
+      if (shown > text.length) setShown(text.length);
+      return;
+    }
+    let raf = 0;
+    const tick = () => {
+      setShown((cur) => {
+        const target = targetRef.current;
+        if (cur >= target) return target;
+        const step = Math.max(2, Math.ceil((target - cur) * 0.14));
+        const next = Math.min(target, cur + step);
+        if (next < target) raf = requestAnimationFrame(tick);
+        return next;
+      });
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [text.length, streaming]);
+
+  return streaming ? text.slice(0, shown) : text;
+}
+
 export function MessageItem({
   message,
   windows,
@@ -64,6 +97,8 @@ export function MessageItem({
   streaming?: boolean;
 }) {
   const time = new Date(message.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const cleanText = message.role === "assistant" && !isSystemNote ? message.text.replace(/^(SEEN:|WINDOW CHECK:).*$/gm, "") : "";
+  const displayText = useSmoothedText(cleanText, streaming && message.role === "assistant" && !isSystemNote);
 
   if (message.role === "user") {
     return (
@@ -114,7 +149,7 @@ export function MessageItem({
     <article className={`bubble agent${streaming ? " is-streaming" : ""}`} data-testid={`message:assistant:${message.id}`}>
       <div className="bubble-main">
         {/* The window check's proof lines are for Quixote, not the reader. */}
-        <MarkdownContent text={message.text.replace(/^(SEEN:|WINDOW CHECK:).*$/gm, "")} />
+        <MarkdownContent text={displayText} />
         <div className="bubble-time">{time}</div>
       </div>
     </article>

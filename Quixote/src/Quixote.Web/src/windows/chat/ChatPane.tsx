@@ -78,6 +78,19 @@ export function ChatPane({
   }, [messages.length, last?.text.length, last?.windowId && windows[last.windowId]?.version, pendingPermissions.length, state]);
 
   useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const obs = new MutationObserver(() => {
+      if (atBottom.current) {
+        el.scrollTop = el.scrollHeight;
+        lastScrollTop.current = el.scrollTop;
+      }
+    });
+    obs.observe(el, { childList: true, subtree: true, characterData: true });
+    return () => obs.disconnect();
+  }, []);
+
+  useEffect(() => {
     const el = inputRef.current;
     if (!el) return;
     el.style.height = "24px";
