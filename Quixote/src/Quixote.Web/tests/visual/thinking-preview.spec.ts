@@ -96,6 +96,20 @@ test("long reasoning is a formatted four-line preview that opens in full", async
   await expect(row.getByRole("button", { name: "Show all" })).toBeVisible();
   await expect.poll(async () => (await clip.boundingBox())!.height).toBeLessThanOrEqual(76);
 
+  // Reversing mid-slide goes back, it does not freeze where it was. (element.click: Playwright would wait for the slide.)
+  const heights = await row.evaluate(async (li) => {
+    const button = li.querySelector<HTMLButtonElement>(".cw-thought > button")!;
+    const view = li.querySelector<HTMLElement>(".cw-thought-clip")!;
+    const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+    button.click();
+    await wait(120);
+    const middle = view.offsetHeight;
+    button.click();
+    await wait(200);
+    return [middle, view.offsetHeight];
+  });
+  expect(heights[1]).toBeLessThan(heights[0]);
+
   await page.setViewportSize({ width: 420, height: 600 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
 });

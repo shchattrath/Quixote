@@ -118,13 +118,15 @@
 .cw-thought .bubble-markdown :is(p, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, .code-block, .md-table-wrap) { margin: 0; }
 .cw-thought.is-open .bubble-markdown > * + * { margin-top: 8px; }
 .cw-thought .bubble-markdown :is(ul, ol) { padding-left: 17px; }
+.cw-thought .bubble-markdown li { margin: 0; }
+.cw-thought .bubble-markdown :is(th, td) { padding-block: 0; }
 .cw-thought .bubble-markdown :is(h1, h2, h3, h4, h5, h6) { font-size: 1em; line-height: inherit; }
 .cw-thought .code-block-head { display: none; }
 .cw .cw-thought .code-block { border-radius: 6px; }
 .cw-thought .code-block-scroll { max-height: none; }
 .cw-thought .code-block-pre { padding: 0 8px; font-size: 11.5px; line-height: 19px; white-space: pre-wrap; }
 /* Bold, headings and code stay as quiet as the rest. */
-.cw .cw-thought .bubble-markdown :is(h1, h2, h3, h4, h5, h6, strong, code, th), .cw .cw-thought :is(.code-block, .code-block-scroll, .code-block-pre, .code-line, .code-block-pre span) { color: inherit !important; } /* !important: the highlighter colours inline */
+.cw .cw-thought .bubble-markdown :is(h1, h2, h3, h4, h5, h6, strong, code, th, a, blockquote), .cw .cw-thought :is(.code-block, .code-block-scroll, .code-block-pre, .code-line, .code-block-pre span) { color: inherit !important; } /* !important: the highlighter colours inline */
 .cw .cw-thought > button { display: block; padding: 2px 0 0; font-size: 11.5px; color: var(--acc); }
 /* A step's full text slides open and shut. */
 .cw-step-detail { interpolate-size: allow-keywords; }

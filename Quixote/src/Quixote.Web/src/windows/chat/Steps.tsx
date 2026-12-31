@@ -9,7 +9,8 @@ const seconds = (from: number, to: number) => (Number.isFinite(to - from) ? `${M
 // A step that arrives while the agent works slides in the way a new chat does in the side bar, and its square pops.
 const arrive = (row: HTMLLIElement) => {
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  row.animate({ height: ["0px", `${row.offsetHeight}px`], paddingBlock: ["0px", "7px"], opacity: [0, 1], transform: ["translateX(-26px)", "none"] },
+  // No end frame: the row slides to whatever height it has, "Show all" included once it appears.
+  row.animate([{ height: "0px", paddingBlock: "0px", opacity: 0, transform: "translateX(-26px)", offset: 0 }],
     { duration: 400, easing: "cubic-bezier(.22, 1, .36, 1)" });
   row.querySelector("i")!.animate({ transform: ["scale(2.6)", "none"], opacity: [0, 1] }, { duration: 300, delay: 150, fill: "backwards" });
 };
@@ -28,6 +29,7 @@ function Thought({ text }: { text: string }) {
   // Slide from the height it had to the height it now has.
   useLayoutEffect(() => {
     const el = clip.current!;
+    el.getAnimations().forEach((running) => running.cancel()); // a second click mid-slide would measure the slide
     if (from.current === undefined || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     el.animate({ height: [`${from.current}px`, `${el.offsetHeight}px`], maxHeight: ["none", "none"] }, { duration: 350, easing: "ease" });
   }, [open]);
@@ -112,7 +114,7 @@ export function Steps({ id, items, live, endedAt, waiting }: {
         <span>{live ? count : outcome}</span>
       </button>
       {thought && (
-        <div className="activity-stack-reasoning" data-testid="activity-stack-reasoning" role="region" aria-label="Agent reasoning" tabIndex={0}>
+        <div className="activity-stack-reasoning" data-testid="activity-stack-reasoning" role="region" aria-label="Agent reasoning">
           <Thought key={thought.id} text={thought.text.trim()} />
         </div>
       )}
