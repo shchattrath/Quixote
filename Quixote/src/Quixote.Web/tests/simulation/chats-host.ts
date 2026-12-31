@@ -113,7 +113,7 @@ export async function chatsHost(page: Page, chats = demoChats()) {
         json: { threadId: chat.id, sessionId: `s-${chat.id}`, state, providerId: "claude", cwd: ".", messages: messages(chat), pendingPermissions: chat.pending ? [chat.pending] : [] },
       });
     }
-    return route.fulfill({ status: 501, json: { error: `Unmodeled route: ${req.method()} ${url.pathname}` } });
+    return route.fulfill({ status: 501, json: { error: `Unmodeled route: ${method} ${url.pathname}` } });
   });
   return host;
 }

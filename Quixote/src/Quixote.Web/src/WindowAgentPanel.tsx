@@ -1,6 +1,6 @@
 // What a window's own agent is doing, and a way to talk to it. Quixote draws this; window code cannot remove it.
 import { MessageSquare, TriangleAlert, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ActivityStack, ThinkingIndicator } from "./ActivityStack";
 import { api } from "./api";
 import { FollowUpQueue } from "./FollowUpQueue";
@@ -208,7 +208,28 @@ function ApprovalWarning({ windowId, agent }: { windowId: string; agent: WindowA
   );
 }
 
-/** What a place that shows a window needs for that window's agent. */
+// Only the page itself runs its agent's queue. A title or pane around it reads the same one from here,
+// so a follow-up is never sent twice and an open chat stays open while the window moves.
+type WindowAgentUi = ReturnType<typeof useWindowAgentUi>;
+const running = new Map<string, WindowAgentUi>();
+const watchers = new Set<() => void>();
+const publish = () => watchers.forEach((fn) => fn());
+
+/** The agent of a window whose page is drawn elsewhere. */
+export function useShownWindowAgent(windowId: string): WindowAgentUi | undefined {
+  return useSyncExternalStore((fn) => {
+    watchers.add(fn);
+    return () => watchers.delete(fn);
+  }, () => running.get(windowId));
+}
+
+/** Its page has to keep running: it is what sends the follow-ups. */
+export const isWindowAgentBusy = (windowId: string) => {
+  const ui = running.get(windowId);
+  return Boolean(ui?.agent?.working || ui?.queue.items.length);
+};
+
+/** For the component that draws the page: exactly one at a time per window. */
 export function useWindowAgentUi(windowId: string, frameSrc: string | undefined) {
   const agent = useWindowAgent(windowId);
   const queue = useWindowQueue(windowId, agent);
@@ -221,7 +242,23 @@ export function useWindowAgentUi(windowId: string, frameSrc: string | undefined)
   const openChat = useCallback(() => setOpen(true), []);
   // A window that shows its own agent hides the button, except when the user has to act.
   const showButton = agent?.hasAgent && (!inline || open || agent.pendingPermissions.length > 0 || (!agent.working && !!agent.error));
-  return { agent, queue, open, setOpen, activity, onSubscribe, openChat, showButton };
+  // Everything the queue's functions depend on is in this list; without it each redraw would redraw the pane around it.
+  const ui = useMemo(
+    () => ({ agent, queue, open, setOpen, activity, onSubscribe, openChat, showButton }),
+    [agent, queue.items, queue.paused, queue.problem, open, activity, onSubscribe, openChat, showButton],
+  );
+  useLayoutEffect(() => {
+    running.set(windowId, ui);
+    publish();
+  }, [windowId, ui]);
+  const latest = useRef(ui);
+  latest.current = ui;
+  useLayoutEffect(() => () => {
+    if (running.get(windowId) !== latest.current) return; // the next copy has already taken over
+    running.delete(windowId);
+    publish();
+  }, [windowId]);
+  return ui;
 }
 
 /** Marks a window's tab when its agent needs the user, so it shows from any other tab. */

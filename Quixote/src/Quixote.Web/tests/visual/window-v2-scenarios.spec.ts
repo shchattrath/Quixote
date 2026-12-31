@@ -212,13 +212,14 @@ test("a long reply on one line does not push the page out of its window", async 
   await page.setViewportSize({ width: 700, height: 500 });
   const html = `<style>html,body{height:100%}body{display:grid;grid-template-rows:minmax(0,1fr) auto}canvas{display:block;width:100%;height:100%}
     footer{display:grid}form,#line{display:flex}input{flex:1}#text{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}</style>
-    <main><canvas></canvas></main><footer><form><input><button type="button">Send</button></form><div id="line"><span id="text"></span></div></footer>`;
+    <main><canvas></canvas></main><footer><form><input><button type="button">Send</button></form><div id="line"><button type="button">Open chat</button><span id="text"></span></div></footer>`;
   await page.route("**/w", (r) => r.fulfill({ contentType: "text/html", body: renderWindow("model", html) }));
   await page.goto("/w");
   for (const text of ["Done.", "I made the lobby taller. ".repeat(40)]) {
     await page.locator("#text").evaluate((el, t) => (el.textContent = t), text);
     expect((await box(page.locator("canvas"))).width).toBe(700);
     const send = await box(page.getByRole("button", { name: "Send" }));
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(700);
     expect(send.x + send.width).toBeLessThanOrEqual(700);
   }
 });

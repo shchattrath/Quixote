@@ -2,14 +2,22 @@ import { Check, ChevronDown, ChevronRight, Copy, CornerDownLeft, Globe, RotateCw
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "./api";
-import { SandboxedHtmlFrame } from "./SandboxedHtmlFrame";
+import { SandboxedHtmlFrame, type SandboxedHtmlFrameProps } from "./SandboxedHtmlFrame";
+import { WindowErrorBar } from "./WindowErrorBar";
 import { WindowSlot } from "./WindowInstancePool";
-import { useWindowAgentUi, WindowAgentButton, WindowAgentPanel, WindowApproval } from "./WindowAgentPanel";
+import { useShownWindowAgent, useWindowAgentUi, WindowAgentButton, WindowAgentPanel, WindowApproval } from "./WindowAgentPanel";
 import type { ChatWindow } from "./types";
 import type { WindowPlace } from "./DockWorkspace";
 import { inertWhen, isControl, WindowStatus, WindowTitle, type GrabWindow } from "./WindowTitle";
-import { resetPageFacts, setWindowFolded, setWindowInternet, useWindowData, useWindowFacts, useWindowOptions } from "./windowOptions";
+import { resetPageFacts, setWindowError, setWindowFolded, setWindowInternet, useWindowData, useWindowFacts, useWindowOptions } from "./windowOptions";
 import type { WorkspaceWindow } from "./workspaceState";
+
+/** The window's own copy of its page, which then also runs its agent. */
+function OwnFrame(props: SandboxedHtmlFrameProps & { windowId: string }) {
+  const { activity, onSubscribe, openChat } = useWindowAgentUi(props.windowId, props.src);
+  useEffect(() => setWindowError(props.windowId, undefined), [props.windowId]); // that error was another copy's
+  return <SandboxedHtmlFrame {...props} agentActivity={activity} onAgentSubscribe={onSubscribe} onOpenChat={openChat} />;
+}
 
 interface SubwindowRunnerProps {
   window: WorkspaceWindow;
@@ -19,8 +27,8 @@ interface SubwindowRunnerProps {
   /** Behind a tab, the buttons go in the tab strip. */
   toolsSlot?: HTMLElement | null;
   place: WindowPlace;
-  /** Sends it back to its place in the chat, when it has one. */
-  onReturn?: () => void;
+  /** Sends it back to its place in the chat, when it has one. Only the user's own request also shows that chat. */
+  onReturn?: (byUser: boolean) => void;
   onGrab: GrabWindow;
   onClose: (id: string) => void;
   /** Changes each time the user asks to see this tab. */
@@ -29,23 +37,24 @@ interface SubwindowRunnerProps {
 
 export function SubwindowRunner({ window: win, live, theme = "light", place, toolsSlot, onReturn, onGrab, onClose, showRequest }: SubwindowRunnerProps) {
   const options = useWindowOptions(live ?? { payload: { html: win.content } });
-  const { folded, sketch, internet } = useWindowFacts(win.id);
+  const { folded, sketch, internet, error } = useWindowFacts(win.id);
   const data = useWindowData(live ?? { id: win.id, payload: { html: win.content } });
   const bare = place !== "tab"; // no tab strip above it, so it carries its own title
   const isFolded = bare && folded;
   const toggleFold = () => setWindowFolded(win.id, !folded);
   // "Other shapes" is a question asked in the chat, so a window that was pulled out goes back there.
-  const asksForShape = options.sketches.length > 0 && !sketch;
+  const asksForShape = options.sketches.length > 0 && !sketch && live?.status !== "closed";
   useEffect(() => {
-    if (asksForShape) onReturn?.();
+    if (asksForShape) onReturn?.(false);
   }, [asksForShape]);
   const [reloadKey, setReloadKey] = useState(0);
   // Reloads the user asked for. The live copy already follows content changes by itself.
   const [askedReload, setAskedReload] = useState(0);
   const reload = useCallback(() => {
+    setWindowError(win.id, undefined);
     setReloadKey((k) => k + 1);
     setAskedReload((k) => k + 1);
-  }, []);
+  }, [win.id]);
   const [copied, setCopied] = useState(false);
   const [internetPrompt, setInternetPrompt] = useState<{ reason: string } | null>(null);
   const [internetBusy, setInternetBusy] = useState(false);
@@ -64,7 +73,8 @@ export function SubwindowRunner({ window: win, live, theme = "light", place, too
     () => (win.frameUrl ? `${win.frameUrl}${win.frameUrl.includes("?") ? "&" : "?"}v=${reloadKey}&theme=${themeRef.current}` : undefined),
     [win.frameUrl, reloadKey],
   );
-  const { agent, queue, open: agentOpen, setOpen: setAgentOpen, activity, onSubscribe, openChat, showButton } = useWindowAgentUi(win.id, frameSrc);
+  const agentUi = useShownWindowAgent(win.id);
+  const { agent, open: agentOpen = false, showButton } = agentUi ?? {};
 
   const sectionRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -112,11 +122,11 @@ export function SubwindowRunner({ window: win, live, theme = "light", place, too
       } else {
         deniedContentRef.current = null;
       }
-      reload();
+      setReloadKey((k) => k + 1); // the live copy follows the answer by itself
     } finally {
       setInternetBusy(false);
     }
-  }, [win.id, win.frameUrl, content, renderIdentity, reload]);
+  }, [win.id, win.frameUrl, content, renderIdentity]);
 
   const handleDenyPrompt = useCallback(() => {
     deniedContentRef.current = content;
@@ -159,13 +169,13 @@ export function SubwindowRunner({ window: win, live, theme = "light", place, too
       <button type="button" className="window-tool" data-testid="subwindow-copy" aria-label={copied ? "Copied" : "Copy source"} title="Copy source" onClick={handleCopy}>
         {copied ? <Check size={13} /> : <Copy size={13} />}
       </button>
-      {showButton && agent && <WindowAgentButton agent={agent} open={agentOpen} onToggle={() => setAgentOpen((o) => !o)} />}
+      {showButton && agent && <WindowAgentButton agent={agent} open={agentOpen} onToggle={() => agentUi!.setOpen((o) => !o)} />}
       {bare ? (
         <button type="button" className="window-tool" data-testid={`window-fold:${win.id}`} aria-label={folded ? "Expand window" : "Collapse window"} aria-expanded={!folded} title={folded ? "Expand" : "Collapse"} onClick={toggleFold}>
           {folded ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
         </button>
       ) : onReturn && (
-        <button type="button" className="window-tool" data-testid={`window-back-to-chat:${win.id}`} aria-label={`Return ${win.title} to chat`} title="Back to chat" onClick={onReturn}>
+        <button type="button" className="window-tool" data-testid={`window-back-to-chat:${win.id}`} aria-label={`Return ${win.title} to chat`} title="Back to chat" onClick={() => onReturn(true)}>
           <CornerDownLeft size={13} />
         </button>
       )}
@@ -179,14 +189,11 @@ export function SubwindowRunner({ window: win, live, theme = "light", place, too
 
   // Its own copy, for a window outside this browser window or one the host no longer has.
   const frame = (
-    <SandboxedHtmlFrame
+    <OwnFrame
       title={win.title}
       html={content}
       data={data}
       src={frameSrc}
-      agentActivity={activity}
-      onAgentSubscribe={onSubscribe}
-      onOpenChat={openChat}
       windowId={win.id}
       theme={theme}
       className="subwindow-iframe"
@@ -214,12 +221,13 @@ export function SubwindowRunner({ window: win, live, theme = "light", place, too
       {bare && (
         <WindowTitle id={win.id} title={win.title} draggable tools={<span className="window-tools">{tools}</span>}>
           {onReturn && (
-            <button type="button" className="window-back" data-testid={`window-back-to-chat:${win.id}`} aria-label={`Return ${win.title} to chat`} onClick={onReturn}>↩ Chat</button>
+            <button type="button" className="window-back" data-testid={`window-back-to-chat:${win.id}`} aria-label={`Return ${win.title} to chat`} onClick={() => onReturn(true)}>↩ Chat</button>
           )}
           <WindowStatus id={win.id} status={live?.status ?? "open"} />
         </WindowTitle>
       )}
 
+      {(live?.error || error) && <WindowErrorBar id={win.id} message={live?.error || error!.message} stack={live?.error ? undefined : error?.stack} />}
       {internetPrompt && (
         <div
           className="window-internet-banner"
@@ -277,7 +285,7 @@ export function SubwindowRunner({ window: win, live, theme = "light", place, too
             />
           ) : frame}
         </div>
-        {agentOpen && agent?.hasAgent && <WindowAgentPanel windowId={win.id} title={win.title} agent={agent} queue={queue} onHide={() => setAgentOpen(false)} />}
+        {agentOpen && agent?.hasAgent && <WindowAgentPanel windowId={win.id} title={win.title} agent={agent} queue={agentUi!.queue} onHide={() => agentUi!.setOpen(false)} />}
       </div>
       </div>
     </section>

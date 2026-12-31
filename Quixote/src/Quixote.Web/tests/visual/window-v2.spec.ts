@@ -19,10 +19,10 @@ async function open(page: Page) {
     if (r.request().resourceType() === "document") loads++;
     return r.fulfill({ contentType: "text/html", body: html });
   });
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message)); // before the reload, so errors while starting count too
   await page.reload();
   await page.waitForFunction(() => "stream" in window); // events sent before the app listens are lost
-  const errors: string[] = [];
-  page.on("pageerror", (e) => errors.push(e.message));
   return { host, errors, loads: () => loads };
 }
 

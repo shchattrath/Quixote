@@ -88,7 +88,8 @@ export function ChatPane({
   const scrollToBottom = (instant = false) => {
     const el = listRef.current;
     if (!el || !el.clientHeight) return;
-    lastScrollTop.current = el.scrollTop; // a list that shrank and grew again has moved up by itself
+    // A list that shrank and grew again has moved up a little by itself; more than that was the reader.
+    if (lastScrollTop.current - el.scrollTop <= 4) lastScrollTop.current = el.scrollTop;
     const target = Math.max(0, el.scrollHeight - el.clientHeight);
     if (instant || prefersReducedMotion() || Math.abs(target - el.scrollTop) <= 1) {
       cancelSmoothScroll();
@@ -217,10 +218,14 @@ export function ChatPane({
     });
     ro.observe(el);
     // A window at the end can grow without any change to the list itself.
-    const watchRows = () => { for (const row of el.children) ro.observe(row); };
-    const rows = new MutationObserver(watchRows);
+    const rows = new MutationObserver((changes) => {
+      for (const { removedNodes, addedNodes } of changes) {
+        removedNodes.forEach((row) => row instanceof Element && ro.unobserve(row));
+        addedNodes.forEach((row) => row instanceof Element && row.parentNode === el && ro.observe(row));
+      }
+    });
     rows.observe(el, { childList: true });
-    watchRows();
+    for (const row of el.children) ro.observe(row);
     return () => {
       obs.disconnect();
       rows.disconnect();

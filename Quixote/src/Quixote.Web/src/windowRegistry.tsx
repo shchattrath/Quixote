@@ -7,11 +7,6 @@ import type { ChatWindow } from "./types";
 
 export type UiTheme = "light" | "dark";
 
-export interface WindowRuntimeError {
-  message: string;
-  stack?: string;
-}
-
 export interface WindowFallbackProps {
   windowId?: string;
   title?: string;
@@ -51,7 +46,6 @@ export interface WindowRendererProps<TPayload = Record<string, unknown>> {
   isFullscreen?: boolean;
   mode?: "inline" | "float" | "docked" | "fullscreen";
   reloadSeq?: number;
-  onRuntimeError?: (error: WindowRuntimeError | null) => void;
   onEscape?: () => void;
 }
 

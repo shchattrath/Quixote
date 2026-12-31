@@ -14,13 +14,13 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import type { ChatWindow } from "./types";
+import { isWindowAgentBusy } from "./WindowAgentPanel";
 
 /** `float` is as tall as its content, like `inline`, but its card draws the buttons. */
 export type WindowSlotMode = "inline" | "float" | "docked" | "fullscreen";
 
 export interface PoolSlotProps {
   mode: WindowSlotMode;
-  onRuntimeError?: (error: { message: string; stack?: string } | null) => void;
   onEscape?: () => void;
 }
 
@@ -34,7 +34,6 @@ interface PoolEntry {
   host: HTMLDivElement;
   mode: WindowSlotMode;
   reloadSeq: number;
-  onRuntimeError?: (error: { message: string; stack?: string } | null) => void;
   onEscape?: () => void;
 }
 
@@ -45,6 +44,8 @@ interface WindowPoolContextValue {
   reload: (id: string) => void;
   evict: (id: string) => void;
 }
+
+const MAX_HIDDEN = 12; // pages kept running out of sight; the one hidden longest goes first
 
 const WindowPoolContext = createContext<WindowPoolContextValue | null>(null);
 
@@ -85,7 +86,6 @@ export function WindowPoolProvider({
       const existing = entriesRef.current.get(id);
       if (existing) {
         existing.mode = props.mode;
-        existing.onRuntimeError = props.onRuntimeError;
         existing.onEscape = props.onEscape;
         return existing;
       }
@@ -99,7 +99,6 @@ export function WindowPoolProvider({
         host,
         mode: props.mode,
         reloadSeq: 0,
-        onRuntimeError: props.onRuntimeError,
         onEscape: props.onEscape,
       };
       entriesRef.current.set(id, created);
@@ -125,8 +124,12 @@ export function WindowPoolProvider({
     const entry = entriesRef.current.get(id);
     if (entry && parkingRef.current) {
       moveNodeInto(parkingRef.current, entry.host);
+      // Back of the line, so the map lists hidden windows from the longest hidden to the latest.
+      entriesRef.current.delete(id);
+      entriesRef.current.set(id, entry);
+      syncEntries();
     }
-  }, []);
+  }, [syncEntries]);
 
   const updateProps = useCallback(
     (id: string, props: PoolSlotProps) => {
@@ -134,11 +137,9 @@ export function WindowPoolProvider({
       if (!entry) return;
       const changed =
         entry.mode !== props.mode ||
-        entry.onRuntimeError !== props.onRuntimeError ||
         entry.onEscape !== props.onEscape;
       if (!changed) return;
       entry.mode = props.mode;
-      entry.onRuntimeError = props.onRuntimeError;
       entry.onEscape = props.onEscape;
       syncEntries();
     },
@@ -177,6 +178,12 @@ export function WindowPoolProvider({
     }
   }, [windows, evict]);
 
+  // After a move, not during it: a window changing places is let go for a moment.
+  useEffect(() => {
+    const hidden = [...entriesRef.current.keys()].filter((id) => !ownersRef.current.has(id) && !isWindowAgentBusy(id));
+    hidden.slice(0, Math.max(0, hidden.length - MAX_HIDDEN)).forEach(evict);
+  }, [entries, evict]);
+
   const value = useMemo(() => ({ claim, release, updateProps, reload, evict }), [claim, release, updateProps, reload, evict]);
 
   return (
@@ -190,7 +197,6 @@ export function WindowPoolProvider({
           renderWindowBody(win, {
             mode: entry.mode,
             reloadSeq: entry.reloadSeq,
-            onRuntimeError: entry.onRuntimeError,
             onEscape: entry.onEscape,
           }),
           entry.host,
@@ -205,7 +211,6 @@ export function WindowSlot({
   windowId,
   mode,
   reloadSeq = 0,
-  onRuntimeError,
   onEscape,
   className,
   fallback,
@@ -214,7 +219,6 @@ export function WindowSlot({
   mode: WindowSlotMode;
   /** Raise it to load the window again. */
   reloadSeq?: number;
-  onRuntimeError?: (error: { message: string; stack?: string } | null) => void;
   onEscape?: () => void;
   className?: string;
   /** Rendered directly when outside the pool (e.g. popped-out OS window or standalone test). */
@@ -233,7 +237,7 @@ export function WindowSlot({
       return;
     }
     setIsPopoutDoc(false);
-    pool.claim(windowId, el, { mode, onRuntimeError, onEscape });
+    pool.claim(windowId, el, { mode, onEscape });
     return () => {
       pool.release(windowId, el);
     };
@@ -242,8 +246,8 @@ export function WindowSlot({
   useEffect(() => {
     const el = slotRef.current;
     if (!pool || !el || el.ownerDocument !== document) return;
-    pool.updateProps(windowId, { mode, onRuntimeError, onEscape });
-  }, [pool, windowId, mode, onRuntimeError, onEscape]);
+    pool.updateProps(windowId, { mode, onEscape });
+  }, [pool, windowId, mode, onEscape]);
 
   const seenReload = useRef(reloadSeq);
   useEffect(() => {

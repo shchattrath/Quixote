@@ -57,6 +57,8 @@ interface LiveFacts {
   folded: boolean;
   /** The user folded or opened it, so the page may no longer decide. */
   userFolded: boolean;
+  /** The last script error the page reported. */
+  error?: { message: string; stack?: string };
   /** The last internet answer, and the page version it was given for. */
   internet?: { page: string; approved: boolean };
 }
@@ -102,26 +104,42 @@ export function setWindowInternet(id: string, internet: LiveFacts["internet"]) {
   change(id, { internet });
 }
 
-export function pickSketch(id: string, sketch: string) {
+function storeSketch(id: string, sketch: string) {
   try {
     if (sketch) window.sessionStorage.setItem(sketchKey(id), sketch);
     else window.sessionStorage.removeItem(sketchKey(id));
   } catch {
     // Kept in memory only.
   }
+}
+
+export function pickSketch(id: string, sketch: string) {
+  storeSketch(id, sketch);
   change(id, { sketch });
+}
+
+export function setWindowError(id: string, error: LiveFacts["error"]) {
+  const known = read(id).error;
+  if (error?.message !== known?.message || error?.stack !== known?.stack) change(id, { error });
+}
+
+/** Its id may be used again, by a window that has nothing to do with this one. */
+export function forgetWindowFacts(id: string) {
+  storeSketch(id, "");
+  facts.delete(id); // told to nobody: a view that is still closing would take the empty sketch for a question
 }
 
 /** A new page starts clean; only what the user chose stays. */
 export function resetPageFacts(id: string) {
   const { folded, userFolded } = read(id);
-  change(id, { status: "", folded: folded && userFolded, internet: undefined });
+  change(id, { status: "", folded: folded && userFolded, internet: undefined, error: undefined });
 }
 
 /** What a page may ask for by itself, wherever it runs. */
 export function hearPage(id: string, msg: Record<string, unknown>) {
   if (msg.type === "qx:status") setWindowStatusText(id, msg.text);
   else if (msg.type === "qx:sketches") pickSketch(id, "");
+  else if (msg.type === "qx:error" && typeof msg.message === "string") setWindowError(id, { message: msg.message, stack: typeof msg.stack === "string" ? msg.stack : undefined });
   else if (msg.type === "qx:fold") setWindowFolded(id, true, "page");
 }
 
@@ -130,7 +148,11 @@ export function useWindowData(win: Pick<ChatWindow, "id" | "payload">): unknown 
   const own = win.payload?.data;
   const { sketches } = useWindowOptions(win);
   const { sketch } = useWindowFacts(win.id);
-  return useMemo(() => (sketch && sketches.length ? { ...(own && typeof own === "object" ? own : {}), sketch } : own), [own, sketch, sketches]);
+  return useMemo(() => {
+    if (!sketch || !sketches.length) return own;
+    if (Array.isArray(own)) return Object.assign([...own], { sketch }); // still a list to the page
+    return own === undefined || own === null || typeof own === "object" ? { ...own, sketch } : own;
+  }, [own, sketch, sketches]);
 }
 
 export function useWindowFacts(id: string): LiveFacts {

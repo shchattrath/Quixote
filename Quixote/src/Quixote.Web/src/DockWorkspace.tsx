@@ -92,7 +92,7 @@ interface Props {
   activeWindowId: string;
   onSelectWindow: (id: string) => void;
   onCloseWindow: (id: string) => void;
-  onReturnToChat: (id: string) => void;
+  onReturnToChat: (id: string, byUser: boolean) => void;
   /** Sets where a window floats; without a place it is docked. */
   onFloat: (id: string, float: WindowFloat | undefined) => void;
   /** Which windows are in sight outside the chat. */
@@ -101,7 +101,7 @@ interface Props {
   returnableWindowIds: string[];
   floatWidth: (id: string) => number;
   chat: ReactNode;
-  renderWindow: (window: WorkspaceWindow, view: { place: WindowPlace; toolsSlot: HTMLElement | null; onReturn?: () => void }) => ReactNode;
+  renderWindow: (window: WorkspaceWindow, view: { place: WindowPlace; toolsSlot: HTMLElement | null; onReturn?: (byUser: boolean) => void }) => ReactNode;
 }
 
 function ToolsSlot({ id, onSlot }: { id: string; onSlot: (id: string, el: HTMLElement | null) => void }) {
@@ -274,12 +274,15 @@ export const DockWorkspace = forwardRef<DockWorkspaceHandle, Props>(function Doc
   /** Lifts a window out of its pane so it can travel. */
   const lift = (id: string, box: Box) => onFloat(id, { ...box, z: topZ() + 1 });
 
-  const returnToChat = (id: string) => {
+  // Ways back that are still being travelled. Picking the window up again ends its journey.
+  const returning = useRef(new Map<string, () => void>());
+  const returnToChat = (id: string, byUser = true) => {
+    if (returning.current.has(id)) return;
     const from = cardOf(id);
     const spot = spotOf(id);
     if (!from || !spot || !from.offsetWidth || wantsStillness()) {
       setHeldId(null);
-      return onReturnToChat(id);
+      return onReturnToChat(id, byUser);
     }
     const start = boxOf(from, host.current!);
     if (!current.current.find((win) => win.id === id)?.float) withGlide(() => lift(id, start));
@@ -290,23 +293,33 @@ export const DockWorkspace = forwardRef<DockWorkspaceHandle, Props>(function Doc
     spot.scrollIntoView({ block: "nearest" });
     const opening = spot.animate([{ height: "0px", marginTop: "-8px" }, { height: `${height}px`, marginTop: "0px" }], { ...GLIDE, fill: "forwards" });
     const began = performance.now();
+    let frame = 0;
+    const stop = () => {
+      cancelAnimationFrame(frame);
+      returning.current.delete(id);
+      el.classList.remove("is-returning");
+      opening.cancel();
+    };
+    returning.current.set(id, stop);
     const step = (now: number) => {
+      if (!el.isConnected || !spot.isConnected) return stop(); // closed, or another chat was opened meanwhile
       const t = Math.max(0, Math.min(1, (now - began) / GLIDE.duration));
       const k = glideEase(t);
       const to = boxOf(spot, host.current!);
       const at = (key: keyof Box) => `${start[key] + (to[key] - start[key]) * k}px`;
       Object.assign(el.style, { left: at("left"), top: at("top"), width: at("width") });
-      if (t < 1 && el.isConnected) return void requestAnimationFrame(step);
-      flushSync(() => onReturnToChat(id));
-      opening.cancel();
+      if (t < 1) return void (frame = requestAnimationFrame(step));
+      flushSync(() => onReturnToChat(id, byUser));
+      stop();
     };
-    requestAnimationFrame(step);
+    frame = requestAnimationFrame(step);
   };
 
   const { grab, zone, shield } = useWindowDrag({
     host,
     size,
     pickUp: (id, source, pointer) => {
+      returning.current.get(id)?.();
       const maximized = model.getMaximizedTabset();
       if (maximized) flushSync(() => void model.doAction(Actions.maximizeToggle(maximized.getId())));
       const win = windows.find((w) => w.id === id);
@@ -331,7 +344,7 @@ export const DockWorkspace = forwardRef<DockWorkspaceHandle, Props>(function Doc
       if (inChat && !wantsStillness()) inChat.animate([{ height: `${full}px`, marginTop: "0px" }, { height: "0px", marginTop: "-8px" }], GLIDE);
       if (!inChat && !win?.float && !isChat && !wantsStillness())
         card.animate([{ height: `${full}px` }, { height: `${card.offsetHeight}px` }], { ...GLIDE, duration: 300 });
-      const panes: Pane[] = mainGroups(model).map((group) => {
+      const panes = (): Pane[] => mainGroups(model).map((group) => {
         const held = group.getChildren();
         const { x, y, width, height } = group.getRect();
         return {
@@ -355,7 +368,8 @@ export const DockWorkspace = forwardRef<DockWorkspaceHandle, Props>(function Doc
         },
         land: (at, where) => ifStillOpen(() => {
           if (where?.kind === "chat") return returnToChat(id);
-          if (where) return dock(id, where);
+          // A pane that closed after the last movement is no longer a place to land.
+          if (where && (where.kind === "root" || model.getNodeById(where.pane))) return dock(id, where);
           if (isChat) return setHeldId(null);
           const width = Math.min(at.width, wide);
           withGlide(() => {
@@ -388,7 +402,7 @@ export const DockWorkspace = forwardRef<DockWorkspaceHandle, Props>(function Doc
     renderWindow(win, {
       place,
       toolsSlot: place === "tab" ? slots[win.id] ?? null : null,
-      onReturn: returnableWindowIds.includes(win.id) ? () => returnToChat(win.id) : undefined,
+      onReturn: returnableWindowIds.includes(win.id) ? (byUser) => returnToChat(win.id, byUser) : undefined,
     });
 
   return (

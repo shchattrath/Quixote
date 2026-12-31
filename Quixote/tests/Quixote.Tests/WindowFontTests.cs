@@ -34,6 +34,19 @@ public sealed class WindowFontTests
     Assert.Contains("<style data-quixote-centered>", small);
   }
 
+  [Theory]
+  [InlineData("{\"note\":\"a < b\",\"layout\":\"centered\"}", true)]
+  [InlineData("{\"data\":{\"layout\":\"centered\"}}", false)]
+  [InlineData("{\"layout\":\"centered\"", false)]
+  [InlineData("[]", false)]
+  public void TheSmallCard_IsReadFromTheOptions_LikeQuixoteItselfReadsThem(string options, bool centered)
+  {
+    var html = HtmlWindowFrameRenderer.Render(new ChatWindowStore().UpsertHtml(
+      $"<script type=\"application/json\" data-quixote-options>{options}</script><p>Hi</p>", "w").Window);
+
+    Assert.Equal(centered, html.Contains("<style data-quixote-centered>", StringComparison.Ordinal));
+  }
+
   [Fact]
   public void AgentFraming_ExplainsTheSmallCardAndStatus()
   {

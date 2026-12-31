@@ -71,8 +71,8 @@ public static partial class HtmlWindowFrameRenderer
       color: var(--ink);
       font-family: var(--sans);
     }
-    /* One long line must not widen the page and push the rest out of view. Any rule of the page wins. */
-    :where(body > *, body > :is(header, footer) > :is(div, form, p, section)) { min-width: 0; }
+    /* One long line in a header or footer must not widen the page and push the rest out of view. A group of only buttons, and everything outside them, keeps its size; any rule of the page wins. */
+    :where(header, footer, :is(header, footer) > :is(div, form, p, section):not(:has(> :is(button, a, input, select)):not(:has(> :not(button, a, input, select))))) { min-width: 0; }
     </style>
     """;
 
@@ -81,6 +81,7 @@ public static partial class HtmlWindowFrameRenderer
     <style data-quixote-centered>
     :where(*) { box-sizing: border-box; }
     body { display: flow-root; font: 500 14px/1.5 var(--sans); overflow: hidden; -webkit-user-select: none; user-select: none; }
+    :where(html[data-quixote-tall]) { overflow-y: auto; }
     :where(button) { font: inherit; color: inherit; border: 0; border-radius: 9px; background: var(--button); padding: 5px 11px; cursor: pointer; transition: transform .2s cubic-bezier(.22,1,.36,1), background .2s cubic-bezier(.6,0,.2,1); }
     :where(button:active) { transform: scale(.96); }
     :where(input[type="checkbox"]) { color-scheme: light; }
@@ -112,7 +113,7 @@ public static partial class HtmlWindowFrameRenderer
     var themeJson = JsonSerializer.Serialize(theme);
 
     var shelfBlock = string.IsNullOrWhiteSpace(extraHeadHtml) ? string.Empty : $"{extraHeadHtml}\n";
-    var centered = CenteredOptionsPattern().IsMatch(html) ? CenteredStyles : string.Empty;
+    var centered = IsCentered(html) ? CenteredStyles : string.Empty;
     var headInject = $"{ThemeStyles}\n{centered}{WindowFonts.Style}\n{shelfBlock}{BuildBridgeScript(idJson, themeJson, initialDataJson, window.InternetApproved)}";
 
     // If the agent authored a full HTML document, inject tokens + bridge into <head>
@@ -148,6 +149,29 @@ public static partial class HtmlWindowFrameRenderer
       </body>
       </html>
       """;
+  }
+
+  /// <summary>Read the same way as in Quixote.Web's windowOptions.ts, so the page and the card around it agree.</summary>
+  private static bool IsCentered(string html)
+  {
+    var block = OptionsPattern().Match(html);
+    if (!block.Success)
+    {
+      return false;
+    }
+
+    try
+    {
+      using var options = JsonDocument.Parse(block.Groups[1].Value);
+      return options.RootElement.ValueKind == JsonValueKind.Object &&
+        options.RootElement.TryGetProperty("layout", out var layout) &&
+        layout.ValueKind == JsonValueKind.String &&
+        layout.ValueEquals("centered");
+    }
+    catch (JsonException)
+    {
+      return false;
+    }
   }
 
   private static string NormalizeTheme(string? theme) =>
@@ -269,6 +293,12 @@ public static partial class HtmlWindowFrameRenderer
       var lastH=0,emitH=function(){if(!document.body)return;var h=Math.ceil(document.body.getBoundingClientRect().height);if(h>0&&h!==lastH){lastH=h;sendToHost({type:"qx:resize",id:id,height:h})}};
       if(typeof ResizeObserver!=="undefined"){var ro=new ResizeObserver(emitH);window.addEventListener("DOMContentLoaded",function(){if(document.body)ro.observe(document.body);emitH()})}
       window.addEventListener("load",emitH);
+      // A small card shows no scrollbar while it grows. If its window stays shorter than it, it has to scroll.
+      if(document.querySelector("style[data-quixote-centered]")){
+        var tallT=0,tall=function(){clearTimeout(tallT);tallT=setTimeout(function(){if(document.body)document.documentElement.toggleAttribute("data-quixote-tall",document.body.getBoundingClientRect().height>window.innerHeight+1)},300)};
+        window.addEventListener("DOMContentLoaded",function(){new ResizeObserver(tall).observe(document.body)});
+        window.addEventListener("resize",tall);
+      }
       // Quixote skips the height while the window fills a pane, so tell it again when the frame changes size.
       window.addEventListener("resize",function(){lastH=0;emitH()});
       window.addEventListener("keydown",function(e){
@@ -311,7 +341,7 @@ public static partial class HtmlWindowFrameRenderer
       });
       // A centered window can be pulled by any part that is not a control; Quixote does the moving.
       if(document.querySelector("style[data-quixote-centered]"))window.addEventListener("pointerdown",function(e){
-        if(e.defaultPrevented||e.button!==0||e.pointerType==="touch"||e.target.closest("button,a,input,select,textarea,label,summary,canvas,video,audio,[contenteditable],[draggable],[tabindex],[role],[onclick]"))return;
+        if(e.defaultPrevented||e.button!==0||e.pointerType==="touch"||e.target.closest("button,a,input,select,textarea,label,summary,canvas,video,audio,[contenteditable],[draggable],[tabindex],[role],[onclick]")||getComputedStyle(e.target).userSelect==="text")return;
         var tell=function(phase,at){sendToHost({type:"qx:drag",id:id,phase:phase,pointer:e.pointerId,x:at.clientX,y:at.clientY,screenX:at.screenX,screenY:at.screenY})};
         var move=function(at){tell("move",at)};
         var end=function(at){tell(at.type==="pointerup"?"up":"cancel",at);window.removeEventListener("pointermove",move);window.removeEventListener("pointerup",end);window.removeEventListener("pointercancel",end)};
@@ -324,8 +354,8 @@ public static partial class HtmlWindowFrameRenderer
     </script>
     """;
 
-  [GeneratedRegex(@"<script\b[^>]*\bdata-quixote-options\b[^>]*>[^<]*""layout""\s*:\s*""centered""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-  private static partial Regex CenteredOptionsPattern();
+  [GeneratedRegex(@"<script\b[^>]*\bdata-quixote-options\b[^>]*>([\s\S]*?)</script>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+  private static partial Regex OptionsPattern();
 
   [GeneratedRegex(@"<html\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
   private static partial Regex HtmlOpenTagPattern();

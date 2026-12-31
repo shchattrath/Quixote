@@ -12,12 +12,13 @@ import { SettingsMenu } from "./SettingsMenu";
 import { SubwindowRunner } from "./SubwindowRunner";
 import { DockWorkspace, type DockWorkspaceHandle } from "./DockWorkspace";
 import type { GrabWindow } from "./WindowTitle";
-import { readWindowOptions } from "./windowOptions";
+import { forgetWindowFacts, readWindowOptions } from "./windowOptions";
 import { WindowPoolProvider, type PoolBodyProps } from "./WindowInstancePool";
 import { WindowErrorBoundary } from "./WindowErrorBoundary";
 import { JsonFallbackRenderer, resolveWindowRenderer } from "./windowRegistry";
 import { PrivilegedChatWindow } from "./windows/chat";
 import {
+  CHAT_WINDOW_ID,
   closeWorkspaceWindow,
   createInitialWorkspaceState,
   openOrUpdateWorkspaceWindow,
@@ -99,6 +100,8 @@ interface ChatSessionProps {
   windows: Record<string, ChatWindow>;
   onWindows: (windows: ChatWindow[]) => void;
   onWindowGone: (id: string) => void;
+  /** Which windows have their place in this chat. */
+  onOwned: (chat: string, windowIds: string[]) => void;
   onWindowTab: (window: WorkspaceWindowPayload) => void;
   onOpenAsTab: (window: ChatWindow) => void;
   onGrab: GrabWindow;
@@ -112,7 +115,7 @@ interface ChatSessionProps {
 }
 
 // Everything that belongs to one chat. Switching replaces it; tabs and windows outside it stay.
-function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onWindowTab, onOpenAsTab, onGrab, tabIds, shownIds, onShowTab, theme, onToggleTheme, settingsOpen, onCloseSettings }: ChatSessionProps) {
+function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onOwned, onWindowTab, onOpenAsTab, onGrab, tabIds, shownIds, onShowTab, theme, onToggleTheme, settingsOpen, onCloseSettings }: ChatSessionProps) {
   const [api] = useState(() => chatApi(chat));
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [session, setSession] = useState<SessionSnapshot>(EMPTY_SESSION);
@@ -123,10 +126,9 @@ function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onWindowTab
     if (!session.sessionId) return;
     const before = queuedForSession.current;
     if (before && before.sessionId !== session.sessionId) before.windowIds.forEach(forgetWindowQueues);
-    queuedForSession.current = {
-      sessionId: session.sessionId,
-      windowIds: session.messages.flatMap((m) => (m.windowId ? [m.windowId] : [])),
-    };
+    const windowIds = session.messages.flatMap((m) => (m.windowId ? [m.windowId] : []));
+    queuedForSession.current = { sessionId: session.sessionId, windowIds };
+    onOwned(chat, windowIds);
   }, [session.sessionId, session.messages]);
   const [loaded, setLoaded] = useState(false);
   const [kept] = useState(() => keptChat(chat));
@@ -284,6 +286,7 @@ function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onWindowTab
       },
       onWindowClosed: (data) => {
         forgetWindowQueues(data.id);
+        forgetWindowFacts(data.id);
         if (mine(data.id)) bump();
         onWindowGone(data.id);
         setSession((current) => applyWindowClosed(current, data));
@@ -637,6 +640,11 @@ export default function App() {
   }, []);
   const addWindows = useCallback((incoming: ChatWindow[]) => setWindows((current) => mergeWindows(current, incoming)), []);
   const windowGone = useCallback((id: string) => setWindows((current) => closeWindowRecord(current, id)), []);
+  // Going back to the chat means the chat the window came from, which may not be the one on screen.
+  const owners = useRef<Record<string, string>>({});
+  const shownChat = useRef(chat);
+  shownChat.current = chat;
+  const noteOwned = useCallback((owner: string, ids: string[]) => ids.forEach((id) => (owners.current[id] = owner)), []);
   const openWindowTab = useCallback((data: WorkspaceWindowPayload) => {
     if (data.displayMode === "inline") return;
     setWorkspace((current) =>
@@ -652,6 +660,7 @@ export default function App() {
         const list = await pageApi.windows();
         addWindows(list);
         const saved = JSON.parse(window.sessionStorage.getItem(TABS_STORAGE_KEY) ?? "null");
+        owners.current = { ...saved?.owners, ...owners.current };
         for (const id of (saved?.ids ?? []) as string[]) {
           const win = list.find((w) => w.id === id);
           if (win && win.status !== "closed") handleOpenChatWindowAsTab(win, false, saved.floats?.[id]);
@@ -675,9 +684,10 @@ export default function App() {
     if (!tabsRestored) return;
     const open = workspace.windows.filter((w) => !w.isPinned);
     const ids = open.map((w) => w.id);
+    const owned = Object.fromEntries(ids.flatMap((id) => (id in owners.current ? [[id, owners.current[id]]] : [])));
     const floats = Object.fromEntries(open.flatMap((w) => (w.float ? [[w.id, w.float]] : [])));
     try {
-      window.sessionStorage.setItem(TABS_STORAGE_KEY, JSON.stringify({ ids, active: workspace.activeWindowId, floats }));
+      window.sessionStorage.setItem(TABS_STORAGE_KEY, JSON.stringify({ ids, active: workspace.activeWindowId, floats, owners: owned }));
     } catch {
       // Ignore storage access errors.
     }
@@ -694,19 +704,28 @@ export default function App() {
     returningId.current = null;
     // Wait for the layout to remove the tab and show what took its place.
     // Two frames: the chat is mounted again only after the layout reports it visible.
-    requestAnimationFrame(() => requestAnimationFrame(() => {
+    // A chat that was not on screen has to be read first, so wait up to two seconds for the window's place in it.
+    const giveUp = performance.now() + (returned && owners.current[returned] !== undefined ? 2000 : 0);
+    const before = document.activeElement;
+    const settle = () => {
+      const now = document.activeElement;
+      const movedOn = now !== before && now !== document.body; // the user is already doing something else
       const card = returned && document.querySelector<HTMLElement>(`[data-testid="chat-window:${CSS.escape(returned)}"]`);
       if (card) {
         const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
         card.scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" });
+        if (movedOn) return;
         return card.querySelector<HTMLElement>(`[data-testid="window-fold:${CSS.escape(returned)}"]`)?.focus({ preventScroll: true });
       }
+      if (performance.now() < giveUp) return void requestAnimationFrame(settle);
+      if (movedOn) return;
       if (workspace.windows.length === 1) return document.querySelector<HTMLElement>(".chat-composer-input")?.focus();
       document
         .querySelector(`[data-testid="workspace-tab-${CSS.escape(workspace.activeWindowId)}"]`)
         ?.closest<HTMLElement>('[role="tab"]')
         ?.focus();
-    }));
+    };
+    requestAnimationFrame(() => requestAnimationFrame(settle));
   }, [workspace.windows.length]);
 
   // Open tabs follow the agent: a renamed window is renamed, a closed one leaves.
@@ -734,9 +753,12 @@ export default function App() {
     setWorkspace((current) => closeWorkspaceWindow(current, id));
   };
 
-  const handleReturnWindowToChat = useCallback((id: string) => {
+  const handleReturnWindowToChat = useCallback((id: string, byUser: boolean) => {
+    if (!byUser) return setWorkspace((current) => closeWorkspaceWindow(current, id));
     returningId.current = id;
-    setWorkspace((current) => closeWorkspaceWindow(current, id));
+    const owner = owners.current[id];
+    if (owner !== undefined && owner !== shownChat.current) openChat(owner);
+    setWorkspace((current) => ({ ...closeWorkspaceWindow(current, id), activeWindowId: CHAT_WINDOW_ID })); // another tab may cover the chat
   }, []);
 
   const latestWindows = useRef(windows);
@@ -762,7 +784,6 @@ export default function App() {
           mode={props.mode}
           isFullscreen={props.mode === "fullscreen"}
           reloadSeq={props.reloadSeq}
-          onRuntimeError={props.onRuntimeError}
           onEscape={props.onEscape}
         />
         </WindowErrorBoundary>
@@ -787,6 +808,7 @@ export default function App() {
               windows={windows}
               onWindows={addWindows}
               onWindowGone={windowGone}
+              onOwned={noteOwned}
               onWindowTab={openWindowTab}
               onOpenAsTab={handleOpenChatWindowAsTab}
               onGrab={handleGrab}

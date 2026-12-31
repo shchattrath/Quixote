@@ -21,7 +21,7 @@ export function WindowStatus({ id, status }: { id: string; status?: ChatWindow["
   const quiet = !said && !writing && status !== "error" && status !== "closed" && !seenWriting.current;
   return (
     <small className={`window-status is-${status}${quiet ? " is-quiet" : ""}`} data-testid={`window-status:${id}`} aria-live="polite">
-      {said || (writing ? "writing…" : status === "open" ? "ready" : status)}
+      {(status !== "error" && status !== "closed" && said) || (writing ? "writing…" : status === "open" ? "ready" : status)}
     </small>
   );
 }

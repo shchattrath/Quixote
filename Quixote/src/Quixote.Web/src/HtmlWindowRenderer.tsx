@@ -5,7 +5,7 @@ import { useWindowBridgeRelay } from "./useWindowBridgeRelay";
 import { useKeptInput } from "./useKeptInput";
 import { useFrameAgent } from "./useFrameAgent";
 import { useWindowAgentUi, WindowAgentButton, WindowAgentPanel, WindowApproval } from "./WindowAgentPanel";
-import { hearPage, resetPageFacts, setWindowInternet, useWindowData, useWindowOptions } from "./windowOptions";
+import { hearPage, resetPageFacts, setWindowError, setWindowFolded, setWindowInternet, useWindowData, useWindowFacts, useWindowOptions } from "./windowOptions";
 import type { UiTheme, WindowRendererProps } from "./windowRegistry";
 
 const MIN_INLINE_HEIGHT = 120;
@@ -71,13 +71,15 @@ function readRequestedHeight(payload: Record<string, unknown> | undefined): numb
     : null;
 }
 
+// Each drag a page reports gets a number of its own, below any real pointer's, so a page can only move what it picked up.
+let lastPress = -1;
+
 export function HtmlWindowRenderer({
   window: win,
   theme,
   isFullscreen = false,
   mode = "inline",
   reloadSeq = 0,
-  onRuntimeError,
   onEscape,
 }: WindowRendererProps) {
   const isDocked = mode === "docked";
@@ -125,9 +127,8 @@ export function HtmlWindowRenderer({
       setInternetPrompt(null);
       resetPageFacts(win.id);
       setCodeVersion((v) => v + 1);
-      onRuntimeError?.(null);
     }
-  }, [win.id, renderIdentity, onRuntimeError]);
+  }, [win.id, renderIdentity]);
 
   useEffect(() => {
     if (reloadSeq !== prevReloadSeqRef.current) {
@@ -135,6 +136,17 @@ export function HtmlWindowRenderer({
       setCodeVersion((v) => v + 1);
     }
   }, [reloadSeq]);
+
+  useEffect(() => setWindowError(win.id, undefined), [win.id]); // an error from an earlier copy of the page is not this one's
+
+  // The page itself follows the internet answer: whoever asked for it may be gone by the time the host has saved it.
+  const { internet, folded } = useWindowFacts(win.id);
+  const seenInternet = useRef(internet);
+  useEffect(() => {
+    if (seenInternet.current === internet) return;
+    seenInternet.current = internet;
+    if (internet) setCodeVersion((v) => v + 1);
+  }, [internet]);
 
   const postToFrame = useCallback((message: Record<string, unknown>) => {
     iframeRef.current?.contentWindow?.postMessage(message, "*");
@@ -165,17 +177,22 @@ export function HtmlWindowRenderer({
 
   // The page reports a drag that began on it. Replaying it on the card means there is only one way to move a window.
   const dragShift = useRef({ x: 0, y: 0 });
+  const press = useRef(0);
   const replayDrag = useCallback((msg: Record<string, unknown>) => {
     const frame = iframeRef.current!;
-    const [x, y, screenX, screenY, pointerId] = [msg.x, msg.y, msg.screenX, msg.screenY, msg.pointer].map(Number);
-    if (![x, y, screenX, screenY, pointerId].every(Number.isFinite)) return;
+    const [x, y, screenX, screenY] = [msg.x, msg.y, msg.screenX, msg.screenY].map(Number);
+    if (![x, y, screenX, screenY].every(Number.isFinite)) return;
     const down = msg.phase === "down";
     if (down) {
       // Only a real press on the page can start one: it gives the page focus and marks it as active.
       if (!frame.matches(":hover") || document.activeElement !== frame || !navigator.userActivation.isActive) return;
       const box = frame.getBoundingClientRect();
       dragShift.current = { x: box.left + x - screenX, y: box.top + y - screenY };
+      press.current = --lastPress;
     }
+    const pointerId = press.current;
+    if (!pointerId) return;
+    if (!down && msg.phase !== "move") press.current = 0;
     const type = down ? "pointerdown" : msg.phase === "move" ? "pointermove" : msg.phase === "up" ? "pointerup" : "pointercancel";
     const target = down ? frame.closest(".qx-window-pool-host")?.parentElement : window;
     target?.dispatchEvent(new PointerEvent(type, {
@@ -193,11 +210,6 @@ export function HtmlWindowRenderer({
       if (msg.type === "qx:resize" && typeof msg.height === "number") {
         // In a pane a page as tall as its frame reports the pane's height, not its own.
         if (!filling.current) setHeight(clampInlineHeight(msg.height, least));
-      } else if (msg.type === "qx:error" && typeof msg.message === "string") {
-        onRuntimeError?.({
-          message: msg.message,
-          stack: typeof msg.stack === "string" ? msg.stack : undefined,
-        });
       } else if (msg.type === "qx:drag") {
         replayDrag(msg);
       } else if (msg.type === "qx:escape") {
@@ -216,7 +228,7 @@ export function HtmlWindowRenderer({
 
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [win.id, least, onRuntimeError, onEscape, codeVersion, postToFrame, replayDrag]);
+  }, [win.id, least, onEscape, codeVersion, postToFrame, replayDrag]);
 
   const handleInternetDecision = useCallback(async (approved: boolean) => {
     setInternetBusy(true);
@@ -225,7 +237,6 @@ export function HtmlWindowRenderer({
         await api.setWindowInternetApproved(win.id, true);
         setWindowInternet(win.id, { page: renderIdentity, approved: true });
         setInternetPrompt(null);
-        setCodeVersion((v) => v + 1);
       } else {
         deniedVersionRef.current = codeVersion;
         setInternetPrompt(null);
@@ -241,6 +252,11 @@ export function HtmlWindowRenderer({
 
   const { agent, queue, open, setOpen, activity, onSubscribe, openChat, showButton } = useWindowAgentUi(win.id, src);
   useFrameAgent(iframeRef, activity, onSubscribe, openChat);
+  // A page may not fold away what the user has to answer. In a pane the approval button sits outside the fold.
+  const hidesApproval = folded && (internetPrompt !== null || (!inPane && Boolean(agent?.pendingPermissions?.length)));
+  useEffect(() => {
+    if (hidesApproval) setWindowFolded(win.id, false, "page");
+  }, [win.id, hidesApproval]);
 
   return (
     <div

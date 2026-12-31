@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppWindow, Check, ChevronDown, ChevronRight, Code2, Copy, Maximize2, X } from "lucide-react";
+import { AppWindow, ChevronDown, ChevronRight, Code2, Maximize2, X } from "lucide-react";
 import { CodeBlock } from "./CodeBlock";
+import { WindowErrorBar } from "./WindowErrorBar";
 import { WindowErrorBoundary } from "./WindowErrorBoundary";
 import { WindowSlot } from "./WindowInstancePool";
 import { WindowSketches } from "./WindowSketches";
@@ -12,7 +13,6 @@ import {
   getWindowSource,
   resolveWindowRenderer,
   type UiTheme,
-  type WindowRuntimeError,
 } from "./windowRegistry";
 
 export function ChatWindowCard({
@@ -38,29 +38,14 @@ export function ChatWindowCard({
   const windowSource = getWindowSource(win);
 
   const options = useWindowOptions(win);
-  const { folded: collapsed, sketch } = useWindowFacts(win.id);
+  const { folded: collapsed, sketch, error: pageError } = useWindowFacts(win.id);
   const setCollapsed = useCallback((next: boolean) => setWindowFolded(win.id, next), [win.id]);
   const [showSource, setShowSource] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [runtimeError, setRuntimeError] = useState<WindowRuntimeError | null>(null);
-  const [copiedError, setCopiedError] = useState(false);
-
-  const copyTimerRef = useRef<number | null>(null);
   const fullscreenBtnRef = useRef<HTMLButtonElement>(null);
   const collapseBtnRef = useRef<HTMLButtonElement>(null);
   const bodyWrapRef = useRef<HTMLDivElement>(null);
   const closeModalBtnRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    setRuntimeError(null);
-  }, [win.id, win.type]);
-
-  useEffect(
-    () => () => {
-      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-    },
-    [],
-  );
 
   const closeFullscreen = useCallback(() => {
     setIsFullscreen(false);
@@ -85,25 +70,8 @@ export function ChatWindowCard({
     }
   }, [isFullscreen, closeFullscreen]);
 
-  const errorText = win.error || runtimeError?.message || "";
-  const errorCopyPayload = runtimeError?.stack
-    ? `${runtimeError.message}\n${runtimeError.stack}`
-    : errorText;
-
-  const handleCopyError = () => {
-    if (!errorCopyPayload) return;
-    void navigator.clipboard
-      ?.writeText(errorCopyPayload)
-      .then(() => {
-        setCopiedError(true);
-        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = window.setTimeout(() => {
-          setCopiedError(false);
-          copyTimerRef.current = null;
-        }, 1500);
-      })
-      .catch(() => {});
-  };
+  const script = win.type === "html" && !win.error ? pageError : undefined;
+  const errorText = win.error || script?.message || "";
 
   const isClosed = win.status === "closed";
   const elsewhere = inTab && !isClosed;
@@ -236,20 +204,7 @@ export function ChatWindowCard({
           <WindowStatus id={win.id} status={win.status} />
         </WindowTitle>
 
-        {errorText && (
-          <div className="chat-window-error-bar" role="alert" data-testid={`window-error:${win.id}`}>
-            <span className="window-error-msg">{errorText}</span>
-            <button
-              type="button"
-              className="code-copy-btn"
-              aria-label={copiedError ? "Copied error" : "Copy error"}
-              onClick={handleCopyError}
-            >
-              {copiedError ? <Check size={12} /> : <Copy size={12} />}
-              <span>{copiedError ? "Copied" : "Copy error"}</span>
-            </button>
-          </div>
-        )}
+        {errorText && <WindowErrorBar id={win.id} message={errorText} stack={script?.stack} />}
 
         {elsewhere && (
           <div className="chat-window-elsewhere">
@@ -278,7 +233,6 @@ export function ChatWindowCard({
                 <WindowSlot
                   windowId={win.id}
                   mode={activeFullscreen ? "fullscreen" : "inline"}
-                  onRuntimeError={setRuntimeError}
                   onEscape={handleFrameEscape}
                   className="chat-window-slot"
                   fallback={
@@ -286,7 +240,6 @@ export function ChatWindowCard({
                       window={win}
                       theme={theme}
                       isFullscreen={activeFullscreen}
-                      onRuntimeError={setRuntimeError}
                       onEscape={handleFrameEscape}
                     />
                   }

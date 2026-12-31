@@ -1,5 +1,5 @@
 // One way to hold a window, whether it is a card in the chat, floating, docked or a tab.
-import { useCallback, useRef, useState, type PointerEvent, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
 import { findZone, keepInside, type Box, type Pane, type Point, type Zone } from "./windowDrag";
 
 const START = 4; // px before a press becomes a drag
@@ -9,7 +9,8 @@ const MARGIN = 20; // a sloppy drag just past the edge is not a request for a ne
 export interface HeldWindow {
   card: HTMLElement;
   box: Box;
-  panes: Pane[];
+  /** Read on every move: a pane can close or change size while something is held. */
+  panes: () => Pane[];
   fromChat: boolean;
   spot: () => Box | null;
   land: (at: Box, zone: Zone | null) => void;
@@ -39,6 +40,8 @@ export function useWindowDrag(options: {
   const [zone, setZone] = useState<Zone | null>(null);
   const shield = useRef<HTMLDivElement>(null);
   const busy = useRef(false);
+  const letGo = useRef<(() => void) | null>(null);
+  useEffect(() => () => letGo.current?.(), []);
 
   const grab = useCallback((id: string, event: PointerEvent<HTMLElement>, onTap?: () => void, from?: HTMLElement) => {
     if (event.button !== 0 || !event.isPrimary || busy.current) return;
@@ -46,6 +49,7 @@ export function useWindowDrag(options: {
     const source = from ?? event.currentTarget;
     const { pointerId } = event;
     const start = { x: event.clientX, y: event.clientY };
+    const cover = shield.current;
     const origin = latest.current.host.current!.getBoundingClientRect();
     const local = (e: { clientX: number; clientY: number }): Point => ({ x: e.clientX - origin.left, y: e.clientY - origin.top });
     let held: HeldWindow | null = null;
@@ -80,7 +84,7 @@ export function useWindowDrag(options: {
       held.card.style.top = `${box.top}px`;
       const spot = held.spot();
       leftChat ||= !spot || Math.hypot(box.left - spot.left, box.top - spot.top) > LEAVE;
-      const next = isOutsideApp(e) ? null : findZone(box, p, size, held.panes, leftChat ? spot : null);
+      const next = isOutsideApp(e) ? null : findZone(box, p, size, held.panes(), leftChat ? spot : null);
       if (JSON.stringify(next) === JSON.stringify(over)) return;
       over = next;
       setZone(next);
@@ -89,11 +93,14 @@ export function useWindowDrag(options: {
     };
     const finish = () => {
       busy.current = false;
+      letGo.current = null;
+      window.removeEventListener("blur", left);
+      cover?.removeEventListener("lostpointercapture", abort);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
       window.removeEventListener("keydown", key, true);
-      shield.current!.style.display = "";
+      if (shield.current) shield.current.style.display = "";
       setZone(null);
     };
     const drop = (e: globalThis.PointerEvent) => {
@@ -113,7 +120,11 @@ export function useWindowDrag(options: {
       held?.cancel();
     };
     const cancel = (e: globalThis.PointerEvent) => {
-      if (e.pointerId === pointerId) abort();
+      if (mine(e)) abort();
+    };
+    // Focus going to a page inside Quixote is a blur too; only leaving Quixote ends the drag.
+    const left = () => {
+      if (!document.hasFocus()) abort();
     };
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || !held) return;
@@ -121,6 +132,9 @@ export function useWindowDrag(options: {
       e.stopPropagation();
       abort();
     };
+    letGo.current = finish;
+    window.addEventListener("blur", left);
+    cover?.addEventListener("lostpointercapture", abort); // a release comes first, so this is the system taking it
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel);
