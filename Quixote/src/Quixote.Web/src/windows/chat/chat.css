@@ -112,7 +112,7 @@
 .cw-dots i { display: inline-block; width: 4px; height: 4px; border-radius: 50%; background: var(--acc); opacity: .22; animation: cw-wave 1.4s ease-in-out infinite; }
 .cw-dots i:nth-child(2) { animation-delay: .22s; }
 .cw-dots i:nth-child(3) { animation-delay: .44s; }
-.cw .follow-up-queue { max-width: none; margin: 0; }
+.cw .follow-up-queue { max-width: none; margin: 0; flex: 0 0 auto; }
 .cw .follow-up-queue .btn { height: 26px; padding: 0 10px; border: 1px solid var(--rule); border-radius: 999px; background: var(--card); }
 
 /* Windows drawn inline: the demo's quiet card, with Quixote's own strip on top so a page can never pass for the chat. */

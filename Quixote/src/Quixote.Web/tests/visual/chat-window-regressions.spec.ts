@@ -278,4 +278,20 @@ test("streaming auto-scrolls to bottom and breaks on upward wheel", async ({ pag
   await expect.poll(async () =>
     thread.evaluate((el) => Math.abs(el.scrollHeight - el.scrollTop - el.clientHeight)),
   ).toBeLessThanOrEqual(4);
+
+  // 4. Queuing a follow-up while scrolled up does not snap back to the bottom
+  await thread.evaluate((el) => {
+    el.dispatchEvent(new WheelEvent("wheel", { deltaY: -220, bubbles: true }));
+    el.scrollTop = Math.max(0, el.scrollTop - 220);
+  });
+  const beforeQueueTop = await thread.evaluate((el) => el.scrollTop);
+  await page.getByTestId("chat-input").fill("queued follow-up");
+  await page.getByTestId("chat-send").click();
+  await expect(page.getByTestId("queued-item")).toBeVisible();
+  const afterQueueBox = await thread.boundingBox();
+  expect(afterQueueBox?.height ?? 0).toBeGreaterThan(200);
+  const afterQueueDist = await thread.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  const afterQueueTop = await thread.evaluate((el) => el.scrollTop);
+  expect(afterQueueDist).toBeGreaterThan(20);
+  expect(Math.abs(afterQueueTop - beforeQueueTop)).toBeLessThanOrEqual(4);
 });
