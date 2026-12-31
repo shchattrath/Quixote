@@ -92,19 +92,48 @@
 /* Live steps: a small window in the conversation. */
 .cw-steps { width: 100%; max-width: 620px; border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; background: var(--bg); animation: cw-fade .3s; }
 .cw .cw-steps-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 11px; background: var(--bar); font-size: 12px; text-align: left; }
-.cw-steps-head span { color: var(--mut); }
-.cw-steps.is-live .cw-steps-head span { color: var(--acc); }
-.cw-steps .activity-stack-reasoning { scrollbar-width: none; }
+.cw-steps-head :is(b, span) { color: var(--mut); }
+.cw-steps.is-live .cw-steps-head span { color: var(--acc-text); }
+.cw-steps .activity-stack-reasoning { max-height: none; overflow: visible; color: var(--mut); white-space: normal; }
 .cw-steps-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .35s ease, visibility .35s; }
 .cw-steps.is-shut .cw-steps-body { grid-template-rows: 0fr; visibility: hidden; }
-.cw-steps ol { min-height: 0; overflow: hidden; margin: 0; padding: 0; list-style: none; }
-.cw-steps li { display: grid; grid-template-columns: 7px 52px minmax(0, 1fr) auto; align-items: baseline; gap: 12px; padding: 7px 11px; border-top: 1px solid var(--rule); overflow: hidden; transition: background-color .3s; }
-.cw-steps li i { width: 7px; height: 7px; background: var(--mut); }
-.cw-steps li :is(code, time) { font: 11.5px var(--mono); color: var(--mut); }
-.cw-steps li span { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-.cw-steps li.is-now { background: var(--sel); }
-.cw-steps li.is-now i { background: var(--acc); animation: cw-blink .8s infinite; }
-.cw-steps li.is-failed i { background: var(--danger); }
+.cw-steps-body > ol { min-height: 0; overflow: hidden; margin: 0; padding: 0; list-style: none; color: var(--mut); } /* status, not the reply: it stays quiet */
+.cw-steps-body > ol > li { display: grid; grid-template-columns: 7px 52px minmax(0, 1fr) auto; align-items: baseline; gap: 12px; padding: 7px 11px; border-top: 1px solid var(--rule); overflow: hidden; transition: background-color .3s; }
+.cw-steps-body > ol > li > i { width: 7px; height: 7px; background: var(--mut); }
+.cw-steps-body > ol > li > :is(code, time) { font: 11.5px var(--mono); color: var(--mut); }
+.cw-steps-body > ol > li > span { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.cw-steps-body > ol > li.is-now { background: var(--sel); }
+.cw-steps-body > ol > li.is-now > i { background: var(--acc); animation: cw-blink .8s infinite; }
+.cw-steps-body > ol > li.is-failed > i { background: var(--danger); }
+.cw-steps-body > ol > li.is-thought { align-items: start; }
+.cw-steps-body > ol > li.is-thought > i { margin-top: 6px; }
+.cw-steps-body > ol > li.is-thought > :is(code, time) { line-height: 19px; }
+.cw-thought { min-width: 0; line-height: 19px; overflow-wrap: anywhere; user-select: text; }
+.cw-thought.is-long { cursor: pointer; }
+/* Closed, the text sits on the bottom edge, so the newest four lines are the ones in view. */
+.cw-thought-clip { display: flex; flex-direction: column; justify-content: flex-end; max-height: 76px; overflow: hidden; }
+.cw-thought-clip > div { flex: none; }
+.cw-thought.is-long:not(.is-open) .cw-thought-clip { -webkit-mask-image: linear-gradient(transparent, #000 19px); mask-image: linear-gradient(transparent, #000 19px); }
+.cw-thought.is-open .cw-thought-clip { max-height: none; }
+.cw-thought .bubble-markdown :is(p, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, .code-block, .md-table-wrap) { margin: 0; }
+.cw-thought.is-open .bubble-markdown > * + * { margin-top: 8px; }
+.cw-thought .bubble-markdown :is(ul, ol) { padding-left: 17px; }
+.cw-thought .bubble-markdown li { margin: 0; }
+.cw-thought .bubble-markdown :is(th, td) { padding-block: 0; }
+.cw-thought .bubble-markdown :is(h1, h2, h3, h4, h5, h6) { font-size: 1em; line-height: inherit; }
+.cw-thought .code-block-head { display: none; }
+.cw .cw-thought .code-block { border-radius: 6px; }
+.cw-thought .code-block-scroll { max-height: none; }
+.cw-thought .code-block-pre { padding: 0 8px; font-size: 11.5px; line-height: 19px; white-space: pre-wrap; }
+/* Bold, headings and code stay as quiet as the rest. */
+.cw .cw-thought .bubble-markdown :is(h1, h2, h3, h4, h5, h6, strong, code, th, a, blockquote), .cw .cw-thought :is(.code-block, .code-block-scroll, .code-block-pre, .code-line, .code-block-pre span) { color: inherit !important; } /* !important: the highlighter colours inline */
+.cw .cw-thought > button { display: block; padding: 2px 0 0; font-size: 11.5px; color: var(--acc-text); }
+.cw .cw-thought > button[hidden] { display: none; }
+/* A step's full text slides open and shut. */
+.cw-step-detail { interpolate-size: allow-keywords; }
+.cw-step-detail::details-content { height: 0; overflow: clip; transition: height .35s ease, content-visibility .35s allow-discrete; }
+.cw-step-detail[open]::details-content { height: auto; }
+@media (prefers-reduced-motion: reduce) { .cw-step-detail::details-content { transition: none; } }
 @keyframes cw-blink { 50% { opacity: .25; } }
 .cw-dots { align-self: flex-start; display: inline-flex; align-items: center; gap: 3px; max-width: 88%; min-height: 1.55em; font-size: 15.5px; line-height: 1.55; animation: cw-rise .3s; }
 .cw-dots i { display: inline-block; width: 4px; height: 4px; border-radius: 50%; background: var(--acc); opacity: .22; animation: cw-wave 1.4s ease-in-out infinite; }
