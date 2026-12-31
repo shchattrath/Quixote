@@ -10,6 +10,9 @@ import { Steps } from "./Steps";
 // A long chat must not be drawn again for every word that streams in.
 const Message = memo(MessageItem);
 
+// Per-conversation count of messages last seen on screen, so switching back to a chat with unread messages shows the New divider.
+const lastReadCount = new Map<string, number>();
+
 /** What the app hands the conversation. Only the built-in chat receives it. */
 export interface ChatPaneProps {
   session: SessionSnapshot;
@@ -46,14 +49,29 @@ export function ChatPane({
   const lastScrollTop = useRef(0);
   const [scrolledUp, setScrolledUp] = useState(false);
   const [newFromIndex, setNewFromIndex] = useState<number | null>(null);
-  const { messages, pendingPermissions, state } = session;
+  const { messages, pendingPermissions, state, sessionId } = session;
   const last = messages[messages.length - 1];
+
+  // When switching into a conversation that received messages while away, place the New divider at the first unread message.
+  useEffect(() => {
+    if (!loaded || !sessionId) return;
+    atBottom.current = true;
+    setScrolledUp(false);
+    const prev = lastReadCount.get(sessionId);
+    if (prev !== undefined && messages.length > prev) {
+      setNewFromIndex(prev);
+    } else {
+      setNewFromIndex(null);
+    }
+    lastReadCount.set(sessionId, messages.length);
+  }, [sessionId, loaded]);
 
   useEffect(() => {
     const el = listRef.current;
     if (el && atBottom.current) {
       el.scrollTop = el.scrollHeight;
       lastScrollTop.current = el.scrollTop;
+      if (loaded && sessionId) lastReadCount.set(sessionId, messages.length);
     } else if (!atBottom.current && newFromIndex === null && messages.length > 0) {
       setNewFromIndex(messages.length - 1);
     }
@@ -102,7 +120,7 @@ export function ChatPane({
             if (dist <= 4) {
               atBottom.current = true;
               setScrolledUp(false);
-              setNewFromIndex(null);
+              if (loaded && sessionId) lastReadCount.set(sessionId, messages.length);
             } else if (movedUp) {
               atBottom.current = false;
               setScrolledUp(true);
