@@ -43,6 +43,7 @@ export function ChatPane({
 }: ChatPaneProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
+  const lastScrollTop = useRef(0);
   const [scrolledUp, setScrolledUp] = useState(false);
   const [newFromIndex, setNewFromIndex] = useState<number | null>(null);
   const { messages, pendingPermissions, state } = session;
@@ -52,6 +53,7 @@ export function ChatPane({
     const el = listRef.current;
     if (el && atBottom.current) {
       el.scrollTop = el.scrollHeight;
+      lastScrollTop.current = el.scrollTop;
     } else if (!atBottom.current && newFromIndex === null && messages.length > 0) {
       setNewFromIndex(messages.length - 1);
     }
@@ -95,11 +97,13 @@ export function ChatPane({
             const el = e.currentTarget;
             if (!el.clientHeight) return;
             const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+            const movedUp = el.scrollTop < lastScrollTop.current - 1;
+            lastScrollTop.current = el.scrollTop;
             if (dist <= 4) {
               atBottom.current = true;
               setScrolledUp(false);
               setNewFromIndex(null);
-            } else if (!atBottom.current || dist > 24) {
+            } else if (movedUp) {
               atBottom.current = false;
               setScrolledUp(true);
             }

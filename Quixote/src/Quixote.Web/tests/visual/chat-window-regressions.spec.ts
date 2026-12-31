@@ -115,6 +115,13 @@ test("cancel turn stays reachable when user types a draft", async ({ page }) => 
     pendingPermissions: [],
     windows: {},
   });
+  await page.route("**/api/threads", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ activeThreadId: "t1", threads: [{ threadId: "t1", title: "Chat", state: "Working" }] }),
+    }),
+  );
   await page.route("**/api/threads/t1/session", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: sessionBody }),
   );
@@ -140,6 +147,13 @@ test("delayed chat read does not borrow another chat's Working state", async ({ 
   const t2Held = new Promise<void>((r) => {
     releaseT2 = r;
   });
+  await page.route("**/api/threads", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ activeThreadId: "t1", threads: [{ threadId: "t1", title: "Chat", state: "Working" }] }),
+    }),
+  );
   await page.route("**/api/threads/t1/session", (route) =>
     route.fulfill({
       status: 200,
@@ -181,6 +195,13 @@ test("narrow viewport keeps long user bubbles inside thread", async ({ page }) =
     pendingPermissions: [],
     windows: {},
   });
+  await page.route("**/api/threads", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ activeThreadId: "t1", threads: [{ threadId: "t1", title: "Chat", state: "Working" }] }),
+    }),
+  );
   await page.route("**/api/threads/t1/session", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: narrowBody }),
   );
@@ -199,6 +220,8 @@ test("narrow viewport keeps long user bubbles inside thread", async ({ page }) =
 
 test("streaming auto-scrolls to bottom and breaks on upward wheel", async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 500 });
+  await mountBase(page);
+  await mockThreads(page, [{ id: "t1", title: "Chat", status: "working" }]);
   const longHistory = Array.from({ length: 14 }, (_, i) => ({
     id: `m${i}`,
     role: i % 2 === 0 ? "user" : "assistant",
@@ -208,6 +231,8 @@ test("streaming auto-scrolls to bottom and breaks on upward wheel", async ({ pag
   const body = JSON.stringify({
     sessionId: "t1",
     state: "Working",
+    providerId: "copilot",
+    cwd: "/tmp",
     messages: longHistory,
     pendingPermissions: [],
     windows: {},
@@ -220,7 +245,7 @@ test("streaming auto-scrolls to bottom and breaks on upward wheel", async ({ pag
   );
 
   await page.goto("/");
-  const thread = page.getByTestId("message-list");
+  const thread = page.locator(".cw-thread");
   await expect(thread).toBeVisible();
 
   // 1. Starts pinned at the bottom
@@ -228,10 +253,29 @@ test("streaming auto-scrolls to bottom and breaks on upward wheel", async ({ pag
     thread.evaluate((el) => Math.abs(el.scrollHeight - el.scrollTop - el.clientHeight)),
   ).toBeLessThanOrEqual(4);
 
-  // 2. Upward wheel moves scrollTop away from bottom
-  await page.mouse.move(200, 200);
-  await page.mouse.wheel(0, -180);
+  // 2. Upward scroll moves scrollTop away from bottom, stays there, and shows styled jump pill
+  await thread.evaluate((el) => {
+    el.dispatchEvent(new WheelEvent("wheel", { deltaY: -180, bubbles: true }));
+    el.scrollTop = Math.max(0, el.scrollTop - 180);
+  });
   await expect.poll(async () =>
     thread.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight),
   ).toBeGreaterThan(20);
+
+  const pill = page.locator(".cw-jump-bottom");
+  await expect(pill).toBeVisible();
+  const styles = await pill.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { bg: cs.backgroundColor, color: cs.color, paddingLeft: cs.paddingLeft, radius: cs.borderRadius };
+  });
+  expect(styles.bg).toBe("rgb(135, 82, 61)");
+  expect(styles.color).toBe("rgb(255, 255, 255)");
+  expect(styles.paddingLeft).toBe("12px");
+  expect(styles.radius).toBe("999px");
+
+  // 3. Clicking the pill scrolls back to the bottom
+  await pill.click();
+  await expect.poll(async () =>
+    thread.evaluate((el) => Math.abs(el.scrollHeight - el.scrollTop - el.clientHeight)),
+  ).toBeLessThanOrEqual(4);
 });
