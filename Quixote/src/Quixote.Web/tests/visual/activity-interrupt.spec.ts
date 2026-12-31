@@ -483,7 +483,7 @@ test("expanded Activity Stack shows full multi-line plan steps and marks interru
 
   // Expanding shows both lines of the multi-line plan and marks the pending tool as interrupted
   await stack.locator("button.cw-steps-head").click();
-  await expect(stack).toContainText("- [completed] Read file");
-  await expect(stack).toContainText("- [in_progress] Review edits");
+  await expect(stack).toContainText("[completed] Read file");
+  await expect(stack).toContainText("[in_progress] Review edits");
   await expect(stack.getByTestId("message:tool:tc-pending")).toContainText("interrupted");
 });

@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { deriveTone, findLatestThought, formatActivityLabel } from "../../ActivityStack";
+import { MarkdownContent } from "../../MarkdownContent";
 import type { SessionMessage } from "../../types";
 
 const KINDS: Record<string, string> = { read: "read", search: "search", execute: "run", edit: "edit", delete: "delete", move: "move", fetch: "fetch", think: "think" };
@@ -12,6 +13,51 @@ const arrive = (row: HTMLLIElement) => {
     { duration: 400, easing: "cubic-bezier(.22, 1, .36, 1)" });
   row.querySelector("i")!.animate({ transform: ["scale(2.6)", "none"], opacity: [0, 1] }, { duration: 300, delay: 150, fill: "backwards" });
 };
+
+/** Reasoning as formatted text: the latest four lines, or all of it once asked. */
+function Thought({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  const clip = useRef<HTMLDivElement>(null);
+  const from = useRef<number | undefined>(undefined);
+  const toggle = () => {
+    from.current = clip.current!.offsetHeight;
+    setOpen(!open);
+  };
+  // Slide from the height it had to the height it now has.
+  useLayoutEffect(() => {
+    const el = clip.current!;
+    if (from.current === undefined || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    el.animate({ height: [`${from.current}px`, `${el.offsetHeight}px`], maxHeight: ["none", "none"] }, { duration: 350, easing: "ease" });
+  }, [open]);
+  useEffect(() => {
+    const el = body.current!;
+    const sizes = new ResizeObserver(() => setLong(el.offsetHeight > 77)); // four 19px lines
+    sizes.observe(el);
+    return () => sizes.disconnect();
+  }, []);
+  return (
+    <div
+      className={`cw-thought${long ? " is-long" : ""}${open ? " is-open" : ""}`}
+      onClick={(event) => {
+        // A link, a button or a selection is not a request to open the text.
+        if (long && !(event.target as Element).closest("a, button") && !String(window.getSelection())) toggle();
+      }}
+    >
+      <div className="cw-thought-clip" ref={clip}>
+        <div ref={body}>
+          <MarkdownContent text={text} />
+        </div>
+      </div>
+      {long && (
+        <button type="button" aria-expanded={open} onClick={toggle}>
+          {open ? "Show less" : "Show all"}
+        </button>
+      )}
+    </div>
+  );
+}
 
 /** What the agent did for one reply: open while its turn runs, then folded to one line that reopens. */
 export function Steps({ id, items, live, endedAt, waiting }: {
@@ -67,7 +113,7 @@ export function Steps({ id, items, live, endedAt, waiting }: {
       </button>
       {thought && (
         <div className="activity-stack-reasoning" data-testid="activity-stack-reasoning" role="region" aria-label="Agent reasoning" tabIndex={0}>
-          {thought.text.trim()}
+          <Thought key={thought.id} text={thought.text.trim()} />
         </div>
       )}
       <div className="cw-steps-body">
@@ -83,12 +129,12 @@ export function Steps({ id, items, live, endedAt, waiting }: {
               <li
                 key={index} // ids can change when read back; a row must not arrive twice
                 ref={enter}
-                className={[current && "is-now", failed && "is-failed"].filter(Boolean).join(" ")}
+                className={[current && "is-now", failed && "is-failed", item.role === "thought" && "is-thought"].filter(Boolean).join(" ")}
                 data-testid={tool ? `message:tool:${item.toolCallId ?? item.id}` : `message:${item.role}:${item.id}`}
               >
                 <i aria-hidden />
                 <code>{tool ? (KINDS[item.toolKind ?? ""] ?? "tool") : item.role === "thought" ? "think" : "info"}</code>
-                {(() => {
+                {item.role === "thought" ? <Thought text={item.text.trim()} /> : (() => {
                   const full = item.text.trim();
                   const summary = tool ? formatActivityLabel(item).summary : full.replace(/^Info:\s*/i, "");
                   return full.includes("\n") || full !== summary ? (
