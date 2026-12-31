@@ -267,6 +267,8 @@ public static partial class HtmlWindowFrameRenderer
       var lastH=0,emitH=function(){if(!document.body)return;var h=Math.ceil(document.body.getBoundingClientRect().height);if(h>0&&h!==lastH){lastH=h;sendToHost({type:"qx:resize",id:id,height:h})}};
       if(typeof ResizeObserver!=="undefined"){var ro=new ResizeObserver(emitH);window.addEventListener("DOMContentLoaded",function(){if(document.body)ro.observe(document.body);emitH()})}
       window.addEventListener("load",emitH);
+      // Quixote skips the height while the window fills a pane, so tell it again when the frame changes size.
+      window.addEventListener("resize",function(){lastH=0;emitH()});
       window.addEventListener("keydown",function(e){
         if(e.key!=="Escape"||e.isComposing||e.repeat||document.querySelector("dialog:modal"))return;
         // Checked after the window's own handlers have had their turn.

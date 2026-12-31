@@ -10,10 +10,10 @@ const pages = resolve(dirname(fileURLToPath(import.meta.url)), "../simulation/wi
 const at = new Date(0).toISOString();
 const say = (id: string, role: string, text: string) => ({ id, role, text, timestamp: at });
 
-async function open(page: Page, id: string, title: string, ask: string, answer: string) {
+async function open(page: Page, id: string, title: string, ask: string, answer: string, own?: { html: string; height?: number }) {
   await page.emulateMedia({ colorScheme: "dark" });
-  const html = readFileSync(resolve(pages, `${id}.html`), "utf8");
-  const win = { id, title, type: "html", version: 1, status: "ready", payload: { html }, updatedAt: at };
+  const html = own?.html ?? readFileSync(resolve(pages, `${id}.html`), "utf8");
+  const win = { id, title, type: "html", version: 1, status: "ready", payload: { html, height: own?.height }, updatedAt: at };
   const messages = [say("u", "user", ask), say("a", "agent", answer), { ...say("w", "window", ""), windowId: id }];
   const session = { sessionId: "s", state: "Ready", providerId: "claude", cwd: ".", messages, windows: { [id]: win }, pendingPermissions: [] };
   let loads = 0;
@@ -156,4 +156,55 @@ test("4: folds into a line", async ({ page }, info) => {
   await card.locator(".window-name").click();
   await settled(page);
   expect((await box(card)).height).toBe(full);
+});
+
+const pull = async (page: Page, id: string, x: number, y: number) => {
+  await settled(page);
+  const t = await box(page.getByTestId(`window-drag-handle:${id}`).locator("visible=true").first());
+  await page.mouse.move(t.x + 60, t.y + t.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x - 30, y, { steps: 6 });
+  await page.mouse.move(x, y, { steps: 4 });
+  await page.mouse.up();
+  await settled(page);
+};
+const FILLS = `<style>html,body{height:100%;margin:0}body{min-height:420px}</style><canvas></canvas>`;
+
+test("a page as tall as its frame keeps its size through the chat, every side and back", async ({ page }) => {
+  const { card, float, loads } = await open(page, "budget", "Budget", "My budget", "Here.", { html: FILLS, height: 560 });
+  await page.setViewportSize({ width: 1100, height: 900 });
+  const tall = async (where: typeof card) => Math.round((await box(where.locator("iframe"))).height);
+  const back = () => page.getByRole("button", { name: "Return Budget to chat" }).click();
+  await expect.poll(() => tall(card)).toBe(560);
+  // The middle of the app is not a side, however big the card is.
+  await pull(page, "budget", 700, 450);
+  await expect(float).toBeVisible();
+  expect(await tall(float)).toBe(560);
+  await back();
+  // One side is taller than the window's own height, the other shorter.
+  for (const [x, y] of [[1095, 450], [550, 895]]) {
+    await expect(card.locator("iframe")).toBeVisible();
+    await pull(page, "budget", x, y);
+    await expect(float).toHaveCount(0);
+    const pane = page.locator('.dock-pane[data-glide="budget"]');
+    expect(await tall(pane)).not.toBe(560);
+    await back();
+    await expect(card.locator("iframe")).toBeVisible();
+    await settled(page);
+    expect(await tall(card)).toBe(560);
+  }
+  await pull(page, "budget", 700, 450);
+  await expect(float).toBeVisible();
+  expect(await tall(float)).toBe(560);
+  expect(loads()).toBe(1);
+});
+
+test("a page that grew while docked comes back at its new height", async ({ page }) => {
+  const { card, frame } = await open(page, "list", "List", "My list", "Here.", { html: `<style>body{margin:0}</style><div id="d" style="height:200px"></div>` });
+  await expect.poll(async () => (await box(card.locator("iframe"))).height).toBe(200);
+  await pull(page, "list", 955, 300);
+  await frame.locator("#d").evaluate((el) => (el.style.height = "300px"));
+  await page.getByRole("button", { name: "Return List to chat" }).click();
+  await expect(card.locator("iframe")).toBeVisible();
+  await expect.poll(async () => (await box(card.locator("iframe"))).height).toBe(300);
 });

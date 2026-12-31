@@ -101,6 +101,8 @@ export function HtmlWindowRenderer({
   const prevRequestedHeightRef = useRef<number | null>(requestedHeight);
   const [codeVersion, setCodeVersion] = useState(1);
   const [height, setHeight] = useState(requestedHeight ?? DEFAULT_INLINE_HEIGHT);
+  const filling = useRef(fillHeight);
+  filling.current = fillHeight;
   const [internetPrompt, setInternetPrompt] = useState<{ reason: string } | null>(null);
   const [internetBusy, setInternetBusy] = useState(false);
   const deniedVersionRef = useRef<number | null>(null);
@@ -189,7 +191,8 @@ export function HtmlWindowRenderer({
       if (!msg || typeof msg !== "object" || typeof msg.type !== "string") return;
 
       if (msg.type === "qx:resize" && typeof msg.height === "number") {
-        setHeight(clampInlineHeight(msg.height, least));
+        // In a pane a page as tall as its frame reports the pane's height, not its own.
+        if (!filling.current) setHeight(clampInlineHeight(msg.height, least));
       } else if (msg.type === "qx:error" && typeof msg.message === "string") {
         onRuntimeError?.({
           message: msg.message,
