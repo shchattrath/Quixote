@@ -64,7 +64,7 @@ test("tabs appear with another window and plain chat returns after the last one 
   await expect(page.getByTestId("workspace-sidebar")).toHaveCount(0);
   await proof(page, "with-windows");
 
-  await page.getByRole("button", { name: "Close Report b" }).first().click();
+  await page.getByRole("tab", { name: "Report b" }).getByTitle("Close").click();
   await expect(page.getByRole("tab", { name: "Report a" })).toBeFocused();
   await page.getByRole("tab", { name: "Report a" }).hover();
   await page.mouse.down();
@@ -72,7 +72,7 @@ test("tabs appear with another window and plain chat returns after the last one 
   await page.mouse.move(page.viewportSize()!.width - 20, 400, { steps: 5 });
   await page.mouse.up();
   await expect(page.locator(".flexlayout__splitter")).toHaveCount(1);
-  await page.getByRole("button", { name: "Close Report a" }).first().click();
+  await page.getByRole("button", { name: "Close Report a" }).click();
   await expect(page.getByRole("tab")).toHaveCount(0);
   await expect(page.locator(".flexlayout__splitter")).toHaveCount(0);
   await expect(page.getByTestId("chat-input")).toBeFocused();
@@ -81,7 +81,7 @@ test("tabs appear with another window and plain chat returns after the last one 
 test("focus is not lost when the session cannot send yet after the last tab closes", async ({ page }) => {
   const openWindow = await openChat(page, "Starting");
   await openWindow("a");
-  await page.getByRole("button", { name: "Close Report a" }).first().click();
+  await page.getByRole("tab", { name: "Report a" }).getByTitle("Close").click();
   await expect(page.getByTestId("chat-input")).toBeFocused();
 });
 

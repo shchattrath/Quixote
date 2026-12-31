@@ -44,6 +44,8 @@ export async function chatsHost(page: Page, chats = demoChats()) {
     frames: {} as Record<string, (theme: string) => string>,
     agents: {} as Record<string, object>,
     maxRunning: 4,
+    /** The default chat, when it is not the first in the list. */
+    defaultId: undefined as string | undefined,
     calls: [] as { method: string; path: string; thread: string | null; body: any }[],
     /** Requests whose path matches wait here until they are let go, so tests need no sleeps. */
     hold: null as RegExp | null,
@@ -59,7 +61,7 @@ export async function chatsHost(page: Page, chats = demoChats()) {
     status: chat.pending ? "waiting" : (chat.status ?? "idle"), pending: chat.pending ?? null,
     tail: messages(chat).map(({ id, role, text }) => ({ id, role, text })).slice(-3),
   });
-  const list = () => ({ threads: host.chats.map(summary), defaultThreadId: host.chats[0].id, maxRunning: host.maxRunning });
+  const list = () => ({ threads: host.chats.map(summary), defaultThreadId: host.defaultId ?? host.chats[0].id, maxRunning: host.maxRunning });
   let made = 0;
 
   await page.addInitScript(() => {
@@ -113,7 +115,7 @@ export async function chatsHost(page: Page, chats = demoChats()) {
         json: { threadId: chat.id, sessionId: `s-${chat.id}`, state, providerId: "claude", cwd: ".", messages: messages(chat), pendingPermissions: chat.pending ? [chat.pending] : [] },
       });
     }
-    return route.fulfill({ status: 501, json: { error: `Unmodeled route: ${req.method()} ${url.pathname}` } });
+    return route.fulfill({ status: 501, json: { error: `Unmodeled route: ${method} ${url.pathname}` } });
   });
   return host;
 }

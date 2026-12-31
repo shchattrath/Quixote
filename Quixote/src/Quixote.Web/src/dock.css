@@ -29,11 +29,115 @@
   --flexlayout-font-family: inherit;
 }
 .dock-host { position: relative; flex: 1; min-height: 0; }
-.dock-host.is-single .flexlayout__tabset_tabbar_outer { display: none; }
-.flexlayout__tabset_tabbar_outer { border-bottom: 1px solid var(--line); background: var(--rail); min-height: 38px; align-items: center; }
-.flexlayout__tab_button { border-radius: 8px; border: 1px solid transparent; padding: 3px 8px; font-weight: 500; }
+/* A pane with one window has no strip: the window carries its own title. Popped-out windows keep theirs. */
+.dock-host .flexlayout__tabset:not(:has(.flexlayout__tab_button ~ .flexlayout__tab_button)) .flexlayout__tabset_tabbar_outer { display: none; }
+.flexlayout__tabset_tabbar_outer { border: 0; background: none; min-height: 38px; align-items: center; }
+.dock-host .flexlayout__tab_button { touch-action: none; }
+.flexlayout__splitter { background: none; }
+.flexlayout__splitter:is(:hover, :active) { background: var(--line); }
+.flexlayout__tab_button { border-radius: 8px; border: 1px solid transparent; padding: 3px 8px; font-weight: 500; transition: background .2s cubic-bezier(.6, 0, .2, 1), border-color .2s cubic-bezier(.6, 0, .2, 1); }
 .flexlayout__tab_button--selected { border-color: var(--line); }
 .flexlayout__tab { background: var(--canvas); overflow: hidden; }
-.dock-pane { display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; min-height: 0; position: relative; }
+.dock-pane { position: absolute; inset: 0; display: flex; flex-direction: column; background: inherit; min-width: 0; min-height: 0; container-type: inline-size; }
+.dock-pane.window-card { inset: 12px; }
+.is-dense .dock-pane.window-card { inset: 4px; }
 .dock-pane .chat-thread { flex: 1 1 0; min-height: 0; overflow-y: auto; }
 .flexlayout__floating_window_content { position: absolute; inset: 0; background: var(--canvas); color: var(--ink); font-family: var(--sans); }
+
+/* Live window instance pool + inline/docked slots */
+.chat-window-slot { width: 100%; }
+
+/* One card for every window: in the chat, floating or docked. No bar, only a title line on the card itself. */
+:root { --window-card: var(--surface-strong); --window-button: #ece6da; --window-shadow: 0 8px 24px #0002; }
+:root[data-theme="dark"] { --window-button: #3a312b; --window-shadow: 0 8px 24px #0006; }
+.window-card, .chat-window { border: 0; border-radius: 14px; background: var(--window-card); color: var(--ink); box-shadow: var(--window-shadow); font: 500 14px/1.5 var(--sans); }
+.chat-window { align-self: stretch; flex-shrink: 0; min-width: 0; animation: window-pop .3s cubic-bezier(.22, 1, .36, 1); }
+.chat-window.is-centered { align-self: flex-start; width: 100%; max-width: 440px; box-sizing: border-box; }
+.is-centered:is(.chat-window, .subwindow-runner:not(.in-tab)) { padding: 16px; }
+.chat-window.is-out { height: 0; margin-top: -8px; padding: 0; overflow: hidden; background: none; box-shadow: none; animation: none; } /* -8px: the thread's own gap */
+.chat-window.is-out > * { visibility: hidden; }
+@keyframes window-pop { from { opacity: 0; transform: scale(.97); } }
+
+.window-title { overflow-x: clip; position: relative; flex: none; display: flex; align-items: center; margin-bottom: 8px; font-weight: 600; user-select: none; }
+.is-fill > .window-title { margin: 0; padding: 10px 14px; }
+.window-title.is-draggable { cursor: grab; touch-action: none; }
+.window-name { flex-shrink: 100; min-width: 0; display: flex; gap: .25em; }
+.window-name strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.window-status { flex: 0 100 auto; min-width: 0; max-width: 45%; margin-left: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: smaller; font-weight: 400; font-variant-numeric: tabular-nums; }
+.window-status.is-error { color: var(--danger); }
+.window-status.is-quiet { display: none; }
+.window-back { flex: none; order: 3; margin-left: 6px; padding: 2px 7px; border: 0; border-radius: 9px; background: var(--window-button); color: inherit; font: 500 11px/1.5 var(--sans); cursor: pointer; transition: transform .2s cubic-bezier(.22, 1, .36, 1); }
+.window-back:active, .window-sketch:active { transform: scale(.96); }
+/* "↩ Chat" never moves under the pointer: it ends the line, or stands before a short name, as in the mock. */
+.window-title.is-short:has(.window-back):has(.window-status.is-quiet) { & .window-back { order: 1; margin: 0 6px 0 0; } & .window-name { order: 2; flex: none; } & .title-tools button { width: 24px; min-width: 0; padding: 0; } }
+
+/* The buttons take room only while you are there. The rest of the line is held to the right, so only a crowded name gives way. */
+.title-tools { flex: none; width: 0; height: 0; margin-left: auto; display: flex; align-items: center; justify-content: flex-end; }
+.title-tools > * { flex: none; }
+:is(.window-card, .chat-window):hover > .window-title .title-tools, .window-card:hover > .subwindow-runner > .window-title .title-tools,
+.title-tools:has(:focus-visible, .is-on, .is-active, .tone-working, .tone-failed, .window-approval), .chat-window.is-fullscreen .title-tools { flex: 0 1 auto; min-width: 0; width: auto; height: auto; margin-block: -2px; padding-inline: 6px; }
+.window-title:hover > .window-status { flex-shrink: 1000; } /* the buttons take its room before the name's */
+.title-tools:hover > *, .title-tools:has(.is-on) > * { flex: 0 1 auto; }
+.window-tools .is-on { overflow: hidden; }
+.window-tools .is-on > span { min-width: 0; overflow: hidden; white-space: nowrap; }
+.window-tools, .chat-window-actions { min-width: 0; display: inline-flex; align-items: center; gap: 1px; }
+:is(.window-tools, .chat-window-actions) button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 24px; height: 24px; padding: 0 5px;
+  border: 0; border-radius: 6px; background: none; box-shadow: none; color: var(--muted); font: 500 11px var(--sans); cursor: pointer;
+}
+:is(.window-tools, .chat-window-actions) > button { opacity: 0; transition: opacity .2s cubic-bezier(.6, 0, .2, 1), background .2s cubic-bezier(.6, 0, .2, 1); }
+.window-tools .agent-button > span:not(.agent-dot, .sr-only) { display: none; }
+:is(.window-tools, .chat-window-actions) button:is(:hover, :focus-visible, .is-active, [aria-pressed="true"]) { background: var(--window-button); color: var(--ink); }
+:is(.window-card, .chat-window, .flexlayout__tabset):hover :is(.window-tools, .chat-window-actions) > button,
+:is(.window-tools, .chat-window-actions):has(:focus-visible) > button, .chat-window.is-fullscreen .chat-window-actions > button,
+.window-tools > :is(.is-on, .is-active, .tone-working, .tone-failed) { opacity: 1; }
+.window-card.is-held .title-tools { visibility: hidden; }
+@media (hover: none) {
+  .title-tools { width: auto; height: auto; }
+  :is(.window-tools, .chat-window-actions) > button { opacity: 1; }
+}
+
+/* The page inside: all the room in a filled window, its own height in a centered one. */
+.window-fold { flex: 1 1 auto; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); transition: grid-template-rows .45s cubic-bezier(.22, 1, .36, 1); }
+.window-fold.is-folded { grid-template-rows: minmax(0, 0fr); }
+.window-fold > .subwindow-body { overflow: hidden; }
+.window-card .is-fill .subwindow-body { border-radius: 0 0 14px 14px; }
+.subwindow-slot, .qx-window-pool-host, .subwindow-slot .html-window-shell { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.is-centered .html-window-frame:not(.is-fullscreen) { flex: 0 1 auto; }
+.in-float:not(.is-centered) .html-window-frame { flex: 0 1 auto; border-radius: 0 0 14px 14px; }
+.in-pane.is-fill .html-window-frame { border-radius: 0 0 14px 14px; }
+.in-float .subwindow-stage > .subwindow-iframe { height: 320px; } /* no live copy to ask how tall it is */
+.in-pane.is-centered { justify-content: center; }
+.in-pane .is-folded { flex: 0 0 auto; }
+.in-pane.is-centered .window-fold { flex: 0 1 auto; }
+.window-card > .subwindow-runner { background: none; border-radius: inherit; outline: none; }
+.subwindow-runner:not(.in-tab) { cursor: grab; }
+
+/* Floating, held and landing. */
+.window-float { max-width: calc(100% - 24px); box-sizing: border-box; position: absolute; display: flex; flex-direction: column; cursor: grab; transition: left .45s cubic-bezier(.22, 1, .36, 1), top .45s cubic-bezier(.22, 1, .36, 1), width .45s cubic-bezier(.22, 1, .36, 1); }
+.window-float:is(.is-held, .is-returning) { transition: none; }
+.window-landing { position: absolute; z-index: 5; border-radius: 14px; background: var(--window-accent); opacity: 0; pointer-events: none; transition: opacity .25s; }
+.window-landing.is-on { opacity: .25; }
+.window-ghost { position: absolute; z-index: 90; width: 140px; padding: 8px 14px; font-weight: 600; }
+.window-shield { position: absolute; inset: 0; z-index: 95; display: none; cursor: grabbing; touch-action: none; }
+:root { --window-accent: #87523d; }
+:root[data-theme="dark"] { --window-accent: #aa745f; }
+.is-gliding .flexlayout__tab { overflow: visible; background: none; }
+.is-gliding .flexlayout__tab.is-landing { z-index: 20; }
+
+/* Rough shapes to pick from, in the chat. */
+.window-picks { align-self: flex-start; box-sizing: border-box; width: 100%; max-width: 440px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; animation: window-pop .3s cubic-bezier(.22, 1, .36, 1); }
+.window-picks .window-sketch { height: 96px; padding: 10px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; border: 0; border-radius: 14px; background: var(--window-card); color: var(--ink); font: 500 14px/1.5 var(--sans); cursor: pointer; transition: transform .2s cubic-bezier(.22, 1, .36, 1), background .2s cubic-bezier(.6, 0, .2, 1); }
+.window-sketch-shape { flex: 1; width: 100%; display: flex; align-items: flex-end; gap: 4px; margin-bottom: 6px; }
+.window-sketch-shape i { flex: 1; border-radius: 3px; background: var(--window-accent); opacity: .45; }
+
+/* Smooth inline fold (keeps live window mounted inside while inert) */
+.chat-window-fold { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .45s cubic-bezier(.22, 1, .36, 1); }
+.chat-window-fold > .chat-window-body { overflow: hidden; min-height: 0; }
+.chat-window-fold.is-folded { grid-template-rows: 0fr; }
+.chat-window-fold.is-fullscreen { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+@media (prefers-reduced-motion: reduce) {
+  .flexlayout__tab_button, .title-tools button, .window-tools button, .window-fold, .chat-window-fold,
+  .chat-window, .window-picks, .window-sketch, .window-back, .window-float, .window-landing { transition: none !important; animation: none !important; }
+}

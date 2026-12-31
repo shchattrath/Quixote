@@ -2193,52 +2193,7 @@ select.input { width: auto; cursor: pointer; }
   white-space: pre;
 }
 
-/* Extendable ChatWindow Card */
-.chat-window {
-  align-self: stretch;
-  flex-shrink: 0;
-  width: 100%;
-  min-width: 0;
-  border: 1px solid var(--code-border);
-  border-radius: 12px;
-  background: var(--code-bg);
-  overflow: hidden;
-  box-shadow: var(--card-shadow);
-}
-
-.chat-window-head {
-  flex-wrap: wrap;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--code-border);
-  background: var(--code-head);
-}
-
-.chat-window-title-group,
-.chat-window-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.chat-window-title {
-  font-family: var(--sans);
-  font-size: 13px;
-  color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.window-status-ready { color: var(--sage-dark); background: var(--sage-soft); }
-.window-status-streaming { color: var(--working-ink); background: var(--working-soft); }
-.window-status-error { color: var(--danger); background: var(--danger-soft); }
-.window-status-closed { color: var(--muted); background: var(--idle-soft); }
-
+/* What sits inside a window card; the card itself is in dock.css. */
 .chat-window-body {
   padding: 12px;
 }
@@ -2298,33 +2253,6 @@ select.input { width: auto; cursor: pointer; }
   font-size: 12px;
 }
 
-.chat-window-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: 4px;
-}
-
-.chat-window-action-btn {
-  display: inline-grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 1px solid var(--code-border);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ink-soft);
-  cursor: pointer;
-}
-
-.chat-window-action-btn:hover,
-.chat-window-action-btn:focus-visible,
-.chat-window-action-btn[aria-pressed="true"] {
-  background: var(--surface);
-  color: var(--ink);
-}
-
 .chat-window-error-bar {
   display: flex;
   align-items: center;
@@ -2352,10 +2280,8 @@ select.input { width: auto; cursor: pointer; }
 .html-window-frame {
   display: block;
   width: 100%;
-  min-height: 120px;
   border: 0;
-  border-radius: 8px;
-  background: var(--code-bg);
+  background: var(--window-card);
 }
 
 .html-window-frame.is-fullscreen {
@@ -2508,7 +2434,6 @@ select.input { width: auto; cursor: pointer; }
 }
 
 .workspace-chat-pane {
-  position: relative;
   display: flex;
   flex: 1;
   min-width: 0;
@@ -2520,41 +2445,7 @@ select.input { width: auto; cursor: pointer; }
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  background: var(--surface);
-}
-
-.subwindow-toolbar {
-  flex-wrap: wrap;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--line);
-  background: var(--rail);
-}
-
-.subwindow-toolbar-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.subwindow-title {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.subwindow-toolbar-actions {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
+  background: var(--window-card);
 }
 
 .subwindow-iframe {
@@ -2562,7 +2453,7 @@ select.input { width: auto; cursor: pointer; }
   width: 100%;
   height: 100%;
   border: 0;
-  background: var(--surface);
+  background: var(--window-card);
   color-scheme: light dark;
 }
 
@@ -2618,7 +2509,8 @@ select.input { width: auto; cursor: pointer; }
 .window-approval-toggle, .window-approval-toggle:hover:not(:disabled) { border-color: #2d2a25; background: #f5c518; color: #2d2a25; }
 .window-approval-bubble { position: fixed; z-index: 1000; width: min(320px, calc(100vw - 16px)); max-height: 260px; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 10px; text-align: left; border: 1px solid var(--warning-line); background: var(--canvas); color: var(--ink); }
 .html-window-shell .agent-panel { width: auto; height: min(320px, 40vh); border-left: 0; border-top: 1px solid var(--line); }
-.agent-window-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-panel > header { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); }
+.agent-window-name { flex: 1; font-size: 12.5px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-panel .chat-thread { padding: 14px; gap: 10px; }
 .agent-panel .bubble.user { padding: 9px 12px; font-size: 13.5px; }
 .agent-panel .bubble-markdown { font-size: 14.5px; }

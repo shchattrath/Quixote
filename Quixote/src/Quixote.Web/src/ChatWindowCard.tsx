@@ -1,77 +1,51 @@
-import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { AppWindow, Check, ChevronDown, ChevronRight, Code2, Copy, Maximize2, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AppWindow, ChevronDown, ChevronRight, Code2, Maximize2, X } from "lucide-react";
 import { CodeBlock } from "./CodeBlock";
+import { WindowErrorBar } from "./WindowErrorBar";
+import { WindowErrorBoundary } from "./WindowErrorBoundary";
+import { WindowSlot } from "./WindowInstancePool";
+import { WindowSketches } from "./WindowSketches";
+import { inertWhen, isControl, WindowStatus, WindowTitle, type GrabWindow } from "./WindowTitle";
+import { setWindowFolded, useWindowFacts, useWindowOptions } from "./windowOptions";
 import type { ChatWindow } from "./types";
 import {
   JsonFallbackRenderer,
   getWindowSource,
   resolveWindowRenderer,
   type UiTheme,
-  type WindowRuntimeError,
 } from "./windowRegistry";
-
-class WindowErrorBoundary extends Component<
-  { resetKey: string; fallback: ReactNode; children: ReactNode },
-  { hasError: boolean; lastResetKey: string }
-> {
-  state = { hasError: false, lastResetKey: this.props.resetKey };
-
-  static getDerivedStateFromError() {
-    return { hasError: true };
-  }
-
-  static getDerivedStateFromProps(
-    props: { resetKey: string },
-    state: { hasError: boolean; lastResetKey: string },
-  ) {
-    if (props.resetKey !== state.lastResetKey) {
-      return { hasError: false, lastResetKey: props.resetKey };
-    }
-    return null;
-  }
-
-  render() {
-    return this.state.hasError ? this.props.fallback : this.props.children;
-  }
-}
 
 export function ChatWindowCard({
   window: win,
   theme,
   onOpenAsTab,
+  onGrab,
   inTab = false,
+  shown = false,
   onShowTab,
 }: {
   window: ChatWindow;
   theme: UiTheme;
   onOpenAsTab?: (win: ChatWindow) => void;
+  onGrab?: GrabWindow;
   /** The window is open in a tab, so the card points there instead of running a second copy. */
   inTab?: boolean;
+  /** That tab is in sight, so the chat needs no pointer to it. */
+  shown?: boolean;
   onShowTab?: (id: string) => void;
 }) {
   const Renderer = resolveWindowRenderer(win.type);
   const windowSource = getWindowSource(win);
 
-  const [collapsed, setCollapsed] = useState(false);
+  const options = useWindowOptions(win);
+  const { folded: collapsed, sketch, error: pageError } = useWindowFacts(win.id);
+  const setCollapsed = useCallback((next: boolean) => setWindowFolded(win.id, next), [win.id]);
   const [showSource, setShowSource] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [runtimeError, setRuntimeError] = useState<WindowRuntimeError | null>(null);
-  const [copiedError, setCopiedError] = useState(false);
-
-  const copyTimerRef = useRef<number | null>(null);
   const fullscreenBtnRef = useRef<HTMLButtonElement>(null);
+  const collapseBtnRef = useRef<HTMLButtonElement>(null);
+  const bodyWrapRef = useRef<HTMLDivElement>(null);
   const closeModalBtnRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    setRuntimeError(null);
-  }, [win.id, win.type]);
-
-  useEffect(
-    () => () => {
-      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-    },
-    [],
-  );
 
   const closeFullscreen = useCallback(() => {
     setIsFullscreen(false);
@@ -96,32 +70,32 @@ export function ChatWindowCard({
     }
   }, [isFullscreen, closeFullscreen]);
 
-  const errorText = win.error || runtimeError?.message || "";
-  const errorCopyPayload = runtimeError?.stack
-    ? `${runtimeError.message}\n${runtimeError.stack}`
-    : errorText;
-
-  const handleCopyError = () => {
-    if (!errorCopyPayload) return;
-    void navigator.clipboard
-      ?.writeText(errorCopyPayload)
-      .then(() => {
-        setCopiedError(true);
-        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = window.setTimeout(() => {
-          setCopiedError(false);
-          copyTimerRef.current = null;
-        }, 1500);
-      })
-      .catch(() => {});
-  };
+  const script = win.type === "html" && !win.error ? pageError : undefined;
+  const errorText = win.error || script?.message || "";
 
   const isClosed = win.status === "closed";
-  const elsewhere = inTab && !isClosed && win.type === "html";
+  const elsewhere = inTab && !isClosed;
   const activeFullscreen = isFullscreen && !isClosed && !elsewhere;
+  const canDragOut = !isClosed && !elsewhere && !activeFullscreen && Boolean(onGrab);
+  // Its place in the chat stays, without height, so the window can travel back to it.
+  const out = elsewhere && shown;
+  const isFolded = collapsed && !activeFullscreen;
+
   useEffect(() => {
     if (elsewhere) setIsFullscreen(false);
   }, [elsewhere]);
+
+  // Keep folded body inert so keyboard Tab skips hidden controls, and rescue focus if it was inside.
+  useEffect(() => {
+    const el = bodyWrapRef.current as (HTMLDivElement & { inert?: boolean }) | null;
+    if (!el) return;
+    el.inert = isFolded;
+    if (isFolded && el.contains(document.activeElement)) {
+      collapseBtnRef.current?.focus();
+    }
+  }, [isFolded]);
+
+  if (options.sketches.length > 0 && !sketch && !isClosed && !elsewhere) return <WindowSketches id={win.id} title={win.title} sketches={options.sketches} />;
 
   return (
     <>
@@ -134,21 +108,27 @@ export function ChatWindowCard({
       )}
 
       <section
-        className={`chat-window status-${win.status}${activeFullscreen ? " is-fullscreen" : ""}`}
+        className={`chat-window status-${win.status}${activeFullscreen ? " is-fullscreen" : ""}${out ? " is-out" : elsewhere ? " is-elsewhere" : ""} is-${options.layout}`}
         data-testid={activeFullscreen ? `chat-window-modal:${win.id}` : `chat-window:${win.id}`}
         data-window-type={win.type}
         data-window-status={win.status}
         role={activeFullscreen ? "dialog" : undefined}
         aria-modal={activeFullscreen ? true : undefined}
         aria-label={win.title}
+        data-window-spot={win.id}
+        {...inertWhen(out)}
+        onPointerDown={(event) => {
+          if (!canDragOut || isControl(event.target)) return;
+          const onTitle = (event.target as HTMLElement).closest(".window-title");
+          onGrab?.(win.id, event, onTitle ? () => setCollapsed(!collapsed) : undefined);
+        }}
       >
-        <header className="chat-window-head">
-          <div className="chat-window-title-group">
-            <strong className="chat-window-title">{win.title}</strong>
-          </div>
-          <div className="chat-window-meta">
-            <span className={`pill status-pill window-status-${win.status}`}>{win.status}</span>
-            {!isClosed && !elsewhere && (
+        <WindowTitle
+          id={win.id}
+          title={win.title}
+          draggable={canDragOut}
+          tools={
+            !isClosed && !elsewhere && (
               <div className="chat-window-actions">
                 {!activeFullscreen && onOpenAsTab && (
                   <button
@@ -170,11 +150,8 @@ export function ChatWindowCard({
                     aria-pressed={showSource}
                     title={showSource ? "Hide source" : "View source"}
                     onClick={() => {
-                      setShowSource((v) => {
-                        const next = !v;
-                        if (next) setCollapsed(false);
-                        return next;
-                      });
+                      if (!showSource) setCollapsed(false);
+                      setShowSource(!showSource);
                     }}
                   >
                     <Code2 size={13} />
@@ -182,12 +159,14 @@ export function ChatWindowCard({
                 )}
                 {!activeFullscreen && (
                   <button
+                    ref={collapseBtnRef}
                     type="button"
                     className="chat-window-action-btn"
+                    data-testid={`window-fold:${win.id}`}
                     aria-label={collapsed ? "Expand window" : "Collapse window"}
                     aria-expanded={!collapsed}
                     title={collapsed ? "Expand" : "Collapse"}
-                    onClick={() => setCollapsed((v) => !v)}
+                    onClick={() => setCollapsed(!collapsed)}
                   >
                     {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
                   </button>
@@ -219,24 +198,13 @@ export function ChatWindowCard({
                   </button>
                 )}
               </div>
-            )}
-          </div>
-        </header>
+            )
+          }
+        >
+          <WindowStatus id={win.id} status={win.status} />
+        </WindowTitle>
 
-        {errorText && (
-          <div className="chat-window-error-bar" role="alert" data-testid={`window-error:${win.id}`}>
-            <span className="window-error-msg">{errorText}</span>
-            <button
-              type="button"
-              className="code-copy-btn"
-              aria-label={copiedError ? "Copied error" : "Copy error"}
-              onClick={handleCopyError}
-            >
-              {copiedError ? <Check size={12} /> : <Copy size={12} />}
-              <span>{copiedError ? "Copied" : "Copy error"}</span>
-            </button>
-          </div>
-        )}
+        {errorText && <WindowErrorBar id={win.id} message={errorText} stack={script?.stack} />}
 
         {elsewhere && (
           <div className="chat-window-elsewhere">
@@ -245,25 +213,39 @@ export function ChatWindowCard({
           </div>
         )}
 
-        {!isClosed && !elsewhere && (!collapsed || activeFullscreen) && (
-          <div className={`chat-window-body${activeFullscreen ? " is-fullscreen" : ""}`}>
-            {!activeFullscreen && showSource && windowSource !== null && (
-              <div className="chat-window-source">
-                <CodeBlock code={windowSource.code} language={windowSource.language} showLineNumbers />
-              </div>
-            )}
-            <WindowErrorBoundary
-              resetKey={`${win.type}:${win.version}`}
-              fallback={<JsonFallbackRenderer window={win} theme={theme} />}
-            >
-              <Renderer
-                window={win}
-                theme={theme}
-                isFullscreen={activeFullscreen}
-                onRuntimeError={setRuntimeError}
-                onEscape={handleFrameEscape}
-              />
-            </WindowErrorBoundary>
+        {!isClosed && !elsewhere && (
+          <div
+            ref={bodyWrapRef}
+            className={`chat-window-fold${isFolded ? " is-folded" : ""}${activeFullscreen ? " is-fullscreen" : ""}`}
+            data-testid={`window-fold-region:${win.id}`}
+            aria-hidden={isFolded || undefined}
+          >
+            <div className={`chat-window-body${activeFullscreen ? " is-fullscreen" : ""}`}>
+              {!activeFullscreen && showSource && windowSource !== null && (
+                <div className="chat-window-source">
+                  <CodeBlock code={windowSource.code} language={windowSource.language} showLineNumbers />
+                </div>
+              )}
+              <WindowErrorBoundary
+                resetKey={`${win.type}:${win.version}`}
+                fallback={<JsonFallbackRenderer window={win} theme={theme} />}
+              >
+                <WindowSlot
+                  windowId={win.id}
+                  mode={activeFullscreen ? "fullscreen" : "inline"}
+                  onEscape={handleFrameEscape}
+                  className="chat-window-slot"
+                  fallback={
+                    <Renderer
+                      window={win}
+                      theme={theme}
+                      isFullscreen={activeFullscreen}
+                      onEscape={handleFrameEscape}
+                    />
+                  }
+                />
+              </WindowErrorBoundary>
+            </div>
           </div>
         )}
       </section>

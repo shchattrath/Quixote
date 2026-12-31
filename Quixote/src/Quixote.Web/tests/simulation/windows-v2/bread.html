@@ -1,0 +1,6 @@
+<script type="application/json" data-quixote-options>{"layout":"centered","width":250}</script>
+<div class="big" id="time">35:00</div>
+<script>
+let left = 2100;
+setInterval(() => { left--; time.textContent = Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0"); }, 1000);
+</script>

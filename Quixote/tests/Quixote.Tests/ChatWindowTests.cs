@@ -328,7 +328,7 @@ public sealed class ChatWindowTests
 
     var frameHtml = await frameRes.Content.ReadAsStringAsync();
     Assert.Contains("data-theme=\"dark\"", frameHtml);
-    Assert.Contains("--canvas: #1c1714;", frameHtml);
+    Assert.Contains("--canvas: #2e2621;", frameHtml);
     Assert.Contains("--code-bg: #201d1b;", frameHtml);
     Assert.Contains("window.quixote=", frameHtml);
     Assert.Contains("qx:resize", frameHtml);

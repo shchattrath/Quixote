@@ -113,30 +113,18 @@
 .cw .follow-up-queue { max-width: none; margin: 0; flex: 0 0 auto; }
 .cw .follow-up-queue .btn { height: 26px; padding: 0 10px; border: 1px solid var(--rule); border-radius: 999px; background: var(--card); }
 
-/* Windows drawn inline: the demo's quiet card, with Quixote's own strip on top so a page can never pass for the chat. */
-.cw .cw-thread .chat-window { border-color: var(--rule); border-radius: 12px; background: var(--bg); box-shadow: none; animation: cw-fade .3s; } /* fades in place: a click on a page that is still moving misses */
-.cw .cw-thread .chat-window.is-fullscreen { animation: none; box-shadow: 0 14px 34px #0004; }
-.cw .chat-window-head { flex-wrap: nowrap; gap: 8px; height: 32px; padding: 0 5px 0 11px; border-color: var(--rule); background: var(--bar); }
-.cw .chat-window-head:last-child { border-bottom: 0; }
-.cw .chat-window-head:not(:has(.chat-window-actions)) { padding-right: 11px; }
-.cw .chat-window-title { font-size: 12px; }
-.cw .chat-window-title-group { flex: 1; }
-.cw .chat-window-meta { flex: none; }
-.cw .chat-window-meta .pill { padding: 0; border: 0; background: none; font-size: 10.5px; font-weight: 400; color: var(--mut); }
-.cw .chat-window-meta .status-pill::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.cw .chat-window-meta .window-status-ready { display: none; }
-.cw .chat-window-meta .window-status-streaming { color: var(--acc); }
-.cw .chat-window-meta .window-status-error { color: var(--danger); }
-.cw .chat-window-actions { gap: 1px; margin: 0; }
-.cw .chat-window-action-btn { width: 24px; height: 24px; border-radius: 50%; color: var(--mut); }
-.cw .chat-window-action-btn:is(:hover, :focus-visible, [aria-pressed="true"]) { background: var(--sel); color: var(--ink); }
+/* Windows drawn inline: a quiet card. Its title line stays Quixote's own, so a page can never pass for the chat. */
 .cw .chat-window-body { padding: 0; }
-.cw .chat-window-body > :not(.html-window-shell) { margin: 0; padding: 10px 11px; }
+.cw .chat-window-body > :not(:has(.html-window-shell)) { margin: 0; padding: 10px 11px; }
 .cw .chat-window-body .code-block { border-color: var(--rule); border-radius: 8px; }
 .cw .chat-window-body > .code-block { padding: 0; border: 0; border-radius: 0; }
 .cw .chat-window-body .code-block, .cw .chat-window-body .code-block-head { background: var(--card); border-color: var(--rule); }
-.cw .html-window-frame { border-radius: 0; background: var(--bg); }
-.cw .chat-window-elsewhere { padding: 8px 8px 8px 11px; font-size: 12px; color: var(--mut); }
+.cw .chat-window.is-elsewhere { display: flex; align-items: center; } /* its place in the chat, in one line */
+.cw .is-elsewhere .window-title { flex: none; max-width: 50%; }
+.cw .is-elsewhere .window-status { display: none; }
+.cw .chat-window-elsewhere { flex: 1; min-width: 0; flex-wrap: nowrap; padding: 4px 8px 4px 0; font-size: 12px; color: var(--mut); }
+.cw .chat-window-elsewhere > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw .chat-window-elsewhere .btn { flex: none; }
 .cw .chat-window-error-bar { padding: 5px 5px 5px 11px; font-size: 12px; }
 .cw .chat-window-error-bar .window-error-msg { font-size: 12px; }
 .cw .chat-window :is(.btn, .code-copy-btn) { height: 24px; padding: 0 10px; border: 1px solid var(--rule); border-radius: 999px; background: var(--card); font-size: 12px; color: var(--ink); }
@@ -144,8 +132,7 @@
 /* A window's own chat is offered once it has the page to itself. A request waiting for you still shows. */
 .cw .cw-thread .chat-window:not(.is-fullscreen) .agent-button { display: none; }
 .cw .cw-thread .chat-window:not(.is-fullscreen) .html-window-agent-bar:not(:has(.window-approval)) { display: none; }
-.cw .chat-window-head:has(+ .chat-window-body .window-approval) { border-bottom-color: transparent; }
-.cw .html-window-agent-bar { align-items: center; padding: 0 5px 5px; border-bottom: 1px solid var(--rule); background: var(--bar); }
+.cw .html-window-agent-bar { align-items: center; padding: 0 5px 5px; background: none; }
 .cw .chat-window .window-approval-toggle { border-color: #2d2a25; background: #f5c518; color: #2d2a25; }
 .cw .chat-window .agent-panel { border-color: var(--rule); background: var(--bg); }
 .cw .chat-window .agent-panel > header { padding: 4px 5px 4px 11px; border-color: var(--rule); background: var(--bar); font-size: 12px; }

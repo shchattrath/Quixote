@@ -1,6 +1,7 @@
 // Pieces of a chat, shared by the main chat and each window's chat.
 import { ArrowUp, Square } from "lucide-react";
 import { ChatWindowCard } from "./ChatWindowCard";
+import type { GrabWindow } from "./WindowTitle";
 import { MarkdownContent } from "./MarkdownContent";
 import type { ChatWindow, PermissionRequest, SessionMessage } from "./types";
 
@@ -50,7 +51,9 @@ export function MessageItem({
   theme = "light",
   isSystemNote = false,
   onOpenAsTab,
+  onGrab,
   tabIds,
+  shownIds,
   onShowTab,
   streaming = false,
 }: {
@@ -59,7 +62,9 @@ export function MessageItem({
   theme?: "light" | "dark";
   isSystemNote?: boolean;
   onOpenAsTab?: (win: ChatWindow) => void;
+  onGrab?: GrabWindow;
   tabIds?: string[];
+  shownIds?: string[];
   onShowTab?: (id: string) => void;
   streaming?: boolean;
 }) {
@@ -93,7 +98,7 @@ export function MessageItem({
         </article>
       );
     }
-    return <ChatWindowCard window={win} theme={theme} onOpenAsTab={onOpenAsTab} inTab={tabIds?.includes(win.id)} onShowTab={onShowTab} />;
+    return <ChatWindowCard window={win} theme={theme} onOpenAsTab={onOpenAsTab} onGrab={onGrab} inTab={tabIds?.includes(win.id)} shown={shownIds?.includes(win.id)} onShowTab={onShowTab} />;
   }
 
   if (isSystemNote || message.role === "system") {

@@ -1,5 +1,6 @@
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { MessageItem } from "../../ChatParts";
+import type { GrabWindow } from "../../WindowTitle";
 import { FollowUpQueue } from "../../FollowUpQueue";
 import { groupTranscriptItems } from "../../sessionState";
 import type { ChatWindow, SessionSnapshot } from "../../types";
@@ -51,7 +52,9 @@ export interface ChatPaneProps {
   windows: Record<string, ChatWindow>;
   theme: "light" | "dark";
   tabIds: string[];
+  shownIds: string[];
   onOpenAsTab: (window: ChatWindow) => void;
+  onGrab?: GrabWindow;
   onShowTab: (id: string) => void;
   /** Shown in place of the conversation while there is none. */
   setup: ReactNode;
@@ -60,7 +63,7 @@ export interface ChatPaneProps {
 /** One chat's conversation and message box. */
 export function ChatPane({
   session, loaded, queue, draft, setDraft, inputRef, busy, canCompose, canSend, canCancel, willQueue,
-  onSend, onStop, onPermission, windows, theme, tabIds, onOpenAsTab, onShowTab, setup,
+  onSend, onStop, onPermission, windows, theme, tabIds, shownIds, onOpenAsTab, onGrab, onShowTab, setup,
 }: ChatPaneProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -85,6 +88,8 @@ export function ChatPane({
   const scrollToBottom = (instant = false) => {
     const el = listRef.current;
     if (!el || !el.clientHeight) return;
+    // A list that shrank and grew again has moved up a little by itself; more than that was the reader.
+    if (lastScrollTop.current - el.scrollTop <= 4) lastScrollTop.current = el.scrollTop;
     const target = Math.max(0, el.scrollHeight - el.clientHeight);
     if (instant || prefersReducedMotion() || Math.abs(target - el.scrollTop) <= 1) {
       cancelSmoothScroll();
@@ -212,8 +217,18 @@ export function ChatPane({
       }
     });
     ro.observe(el);
+    // A window at the end can grow without any change to the list itself.
+    const rows = new MutationObserver((changes) => {
+      for (const { removedNodes, addedNodes } of changes) {
+        removedNodes.forEach((row) => row instanceof Element && ro.unobserve(row));
+        addedNodes.forEach((row) => row instanceof Element && row.parentNode === el && ro.observe(row));
+      }
+    });
+    rows.observe(el, { childList: true });
+    for (const row of el.children) ro.observe(row);
     return () => {
       obs.disconnect();
+      rows.disconnect();
       ro.disconnect();
       cancelSmoothScroll();
     };
@@ -263,7 +278,8 @@ export function ChatPane({
             const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
             const movedUp = el.scrollTop < lastScrollTop.current - 1;
             lastScrollTop.current = el.scrollTop;
-            if (movedUp) {
+            // Content that shrinks also moves the list up, but leaves it at the end; that is not the reader leaving.
+            if (movedUp && dist > 1) {
               detachFromBottom();
             } else if (dist <= 4) {
               markRead();
@@ -290,7 +306,9 @@ export function ChatPane({
                 theme={theme}
                 isSystemNote={item.isSystemNote}
                 onOpenAsTab={onOpenAsTab}
+                onGrab={onGrab}
                 tabIds={item.message.windowId ? tabIds : undefined}
+                shownIds={item.message.windowId ? shownIds : undefined}
                 onShowTab={onShowTab}
                 streaming={working && index === items.length - 1 && item.message.role === "assistant"}
               />

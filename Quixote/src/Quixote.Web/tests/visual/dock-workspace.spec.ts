@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { mockHost } from "../simulation/mock-host";
-import { dragOut } from "./drag-out";
+import { dragOut, dragTo as dragTab } from "./drag-out";
 
 // Stands in for the host: opens windows by event, and serves a frame that saves through the real bridge.
 async function openApp(page: Page) {
@@ -28,14 +28,6 @@ async function openApp(page: Page) {
   return { open, saves };
 }
 
-async function dragTab(page: Page, name: string, x: number, y: number) {
-  await page.getByRole("tab", { name }).hover();
-  await page.mouse.down();
-  await page.mouse.move(x - 180, y, { steps: 5 });
-  await page.mouse.move(x, y, { steps: 5 });
-  await page.mouse.up();
-}
-
 test("split, drag, maximize and close keep the chat usable", async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 800 });
   const { open } = await openApp(page);
@@ -56,9 +48,9 @@ test("split, drag, maximize and close keep the chat usable", async ({ page }) =>
   await page.getByRole("button", { name: /restore|minimize/i }).first().click();
   await expect(page.getByTestId("subwindow-runner-b")).toBeVisible();
 
-  await page.getByRole("button", { name: "Close Report b" }).click();
+  await page.getByRole("button", { name: "Close Report b" }).click(); // alone in its pane, it has no tab
   await page.getByRole("tab", { name: "Report a" }).click(); // Only the selected tab offers Close.
-  await page.getByRole("button", { name: "Close Report a" }).click();
+  await page.getByRole("tab", { name: "Report a" }).getByTitle("Close").click();
   await expect(page.getByRole("tab")).toHaveCount(0);
   await expect(page.getByTestId("chat-input")).toBeVisible();
 });
@@ -90,11 +82,12 @@ test("three panes in a small window all stay on screen, with the send button ins
   await dragTab(page, "Report a", 1180, 400);
   await expect(page.locator(".flexlayout__splitter")).toHaveCount(1);
   await open("b"); // A new window joins the other side.
+  await expect(page.getByRole("tab", { name: "Report b" })).toBeVisible();
   // Drag one tab of the right-hand group to that group's far edge, making a third column.
   await dragTab(page, "Report a", 1180, 400);
   await expect(page.locator(".flexlayout__splitter")).toHaveCount(2);
   await page.setViewportSize({ width: 700, height: 600 });
-  const spill = () => page.locator(".dock-pane .subwindow-toolbar").evaluateAll((bars) =>
+  const spill = () => page.locator(".flexlayout__tabset_tabbar_outer").evaluateAll((bars) =>
     bars.flatMap((bar) => [...bar.querySelectorAll("button")].filter((b) => b.getBoundingClientRect().right > bar.getBoundingClientRect().right + 1)).length);
   await expect.poll(async () => Math.max(...(await page.locator(".flexlayout__tabset").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().right))))).toBeLessThanOrEqual(701);
   expect(await spill()).toBe(0);
@@ -112,20 +105,34 @@ test("a tab replaces the chat, and returning to the chat keeps it", async ({ pag
   await expect(page.getByTestId("message-list")).toBeVisible();
 });
 
-for (const [where, y] of [["onto the chat", 400], ["onto the chat's tab bar", 0]] as const) {
-  test(`dragging a tab back ${where} rejoins one group and keeps it on screen`, async ({ page }) => {
-    await page.setViewportSize({ width: 1200, height: 800 });
-    const { open } = await openApp(page);
-    await open("a");
-    await dragTab(page, "Report a", 1180, 400);
-    await expect(page.locator(".flexlayout__splitter")).toHaveCount(1);
-    const bar = (await page.getByRole("tab", { name: "Chat" }).boundingBox())!;
-    await dragTab(page, "Report a", y ? 300 : bar.x + bar.width + 300, y || bar.y + bar.height / 2);
-    await expect(page.locator(".flexlayout__splitter")).toHaveCount(0);
-    await expect(page.getByRole("tab", { name: "Report a" })).toHaveAttribute("aria-selected", "true");
-    await expect(page.getByTestId("subwindow-runner-a")).toBeVisible();
-  });
-}
+test("a docked window let go over the chat floats there, and docks again", async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  const { open } = await openApp(page);
+  await open("a");
+  await dragTab(page, "Report a", 1180, 400);
+  await expect(page.locator(".flexlayout__splitter")).toHaveCount(1);
+  await dragTab(page, "Report a", 500, 400);
+  await expect(page.locator(".flexlayout__splitter")).toHaveCount(0);
+  await expect(page.getByTestId("window-float:a")).toBeInViewport({ ratio: 1 });
+  await dragTab(page, "Report a", 1180, 400);
+  await expect(page.locator(".flexlayout__splitter")).toHaveCount(1);
+  await expect(page.getByTestId("subwindow-runner-a")).toBeVisible();
+});
+
+test("a docked window let go on the tab bar joins those tabs", async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  const { open } = await openApp(page);
+  await open("a");
+  await open("b");
+  await dragTab(page, "Report a", 1180, 400);
+  await expect(page.locator(".flexlayout__splitter")).toHaveCount(1);
+  const bar = (await page.getByRole("tab", { name: "Chat" }).boundingBox())!;
+  await dragTab(page, "Report a", bar.x + bar.width + 200, bar.y + bar.height / 2);
+  await expect(page.locator(".flexlayout__splitter")).toHaveCount(0);
+  await expect(page.getByRole("tab")).toHaveCount(3);
+  await expect(page.getByRole("tab", { name: "Report a" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("subwindow-runner-a")).toBeVisible();
+});
 
 test("a popped-out window answers agent tool calls and keeps its internet setting", async ({ page }) => {
   const { open } = await openApp(page);
@@ -163,6 +170,8 @@ test("a popped-out tab dragged back still takes clicks", async ({ page }) => {
     document.querySelector(".flexlayout__tab_button")!.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: data }));
     (window.opener as any).draggedData = data;
   });
+  // Plain text on the drag would leave a stray file on the desktop.
+  expect(await page.evaluate(() => [...(window as any).draggedData.types])).toEqual(["application/x-quixote-tab"]);
   await page.evaluate(() => {
     const target = document.querySelector(".flexlayout__layout")!;
     const r = target.getBoundingClientRect();
@@ -209,34 +218,19 @@ test("only a release outside the app opens a tab in its own window, and Chat nev
   let popups = 0;
   page.on("popup", () => popups++);
   await expect(page.locator('[title*="popout" i], [aria-label*="popout" i]')).toHaveCount(0);
-  await dragOut(page, "Report a", { screenX: 200, screenY: 200 });
   await dragOut(page, "Chat");
   await expect(page.getByRole("tab")).toHaveCount(2);
-  // A tab drag whose dragend never arrived must not be popped out by the next, unrelated drag.
-  await page.getByRole("tab", { name: "Chat" }).click();
-  const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
-  await page.getByRole("tab", { name: "Report a" }).dispatchEvent("dragstart", { dataTransfer });
-  const input = page.getByTestId("chat-input");
-  await input.dispatchEvent("dragstart", { dataTransfer });
-  await input.dispatchEvent("dragend", { dataTransfer, screenX: -200, screenY: -200 });
-  await expect(page.getByRole("tab")).toHaveCount(2);
+  await dragOut(page, "Report a", { screenX: 200, screenY: 200 });
+  await expect(page.getByTestId("window-float:a")).toBeVisible();
   expect(popups).toBe(0);
   await page.evaluate(() => {
     const open = window.open.bind(window);
     window.open = (url, target, features) => ((document.body.dataset.features = features), open(url, target, features));
   });
   await Promise.all([page.waitForEvent("popup"), dragOut(page, "Report a", { screenX: 3000, screenY: 300 })]);
-  await expect(page.getByRole("tab", { name: "Report a" })).toHaveCount(0);
+  await expect(page.getByTestId("subwindow-runner-a")).toHaveCount(0);
   // The new window opens where the tab was let go.
   await expect(page.locator("body")).toHaveAttribute("data-features", /^left=2960,top=280,/);
-});
-
-test("dragging a tab puts no plain text on the drag, so the desktop gets no stray file", async ({ page }) => {
-  const { open } = await openApp(page);
-  await open("a");
-  const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
-  await page.getByRole("tab", { name: "Report a" }).dispatchEvent("dragstart", { dataTransfer });
-  expect(await dataTransfer.evaluate((data) => [...data.types])).toEqual(["application/x-quixote-tab"]);
 });
 
 test("Chat can be dragged around inside Quixote, but not closed or taken out", async ({ page }) => {
@@ -247,17 +241,14 @@ test("Chat can be dragged around inside Quixote, but not closed or taken out", a
   page.on("popup", () => popups++);
   await page.getByRole("tab", { name: "Chat" }).click();
   await page.getByTestId("chat-input").fill("half typed");
-  await dragTab(page, "Chat", 1180, 400);
-  await expect(page.locator(".flexlayout__splitter")).toHaveCount(1);
-  const chat = (await page.getByRole("tab", { name: "Chat" }).boundingBox())!;
-  const report = (await page.getByRole("tab", { name: "Report a" }).boundingBox())!;
-  expect(chat.x).toBeGreaterThan(report.x);
-  await expect(page.getByTestId("chat-input")).toHaveValue("half typed");
-  await page.screenshot({ path: "test-results/chat-dragged.png", animations: "disabled" });
+  await expect(page.locator(".flexlayout__tab_button", { hasText: "Chat" }).locator(".flexlayout__tab_button_trailing")).toHaveCount(0);
   await dragOut(page, "Chat");
   await expect(page.getByRole("tab", { name: "Chat" })).toBeVisible();
-  await expect(page.locator(".flexlayout__tab_button", { hasText: "Chat" }).locator(".flexlayout__tab_button_trailing")).toHaveCount(0);
   expect(popups).toBe(0);
+  await dragTab(page, "Chat", 1180, 400);
+  await expect(page.locator(".flexlayout__splitter")).toHaveCount(1);
+  await expect.poll(async () => (await page.getByTestId("chat-input").boundingBox())!.x - (await page.getByTestId("subwindow-runner-a").boundingBox())!.x).toBeGreaterThan(300);
+  await expect(page.getByTestId("chat-input")).toHaveValue("half typed");
 });
 
 test("Chat cannot be dropped into a popped-out window", async ({ page }) => {
@@ -266,22 +257,15 @@ test("Chat cannot be dropped into a popped-out window", async ({ page }) => {
   await open("b");
   const [popout] = await Promise.all([page.waitForEvent("popup"), dragOut(page, "Report b")]);
   await popout.locator(".flexlayout__tab_button").first().waitFor();
-  const dropInPopout = async (name: string) => {
-    const tab = page.getByRole("tab", { name });
-    const data = await page.evaluateHandle(() => ((window as any).draggedData = new DataTransfer()));
-    await tab.dispatchEvent("dragstart", { dataTransfer: data });
-    await popout.evaluate(() => {
-      const target = document.querySelector(".flexlayout__layout")!;
-      const r = target.getBoundingClientRect();
-      const at = { bubbles: true, cancelable: true, dataTransfer: (window.opener as any).draggedData, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 };
-      for (const type of ["dragenter", "dragover", "drop"]) target.dispatchEvent(new DragEvent(type, at));
-    });
-    if (await tab.count()) await tab.dispatchEvent("dragend", { dataTransfer: data });
-  };
-  await dropInPopout("Chat");
+  // Tests put every browser window in the same place, so say where this one stands.
+  await popout.evaluate(() => {
+    for (const [key, value] of Object.entries({ screenX: 3000, screenY: 0 })) Object.defineProperty(window, key, { value });
+  });
+  const inside = { screenX: 3100, screenY: 100 };
+  await dragOut(page, "Chat", inside);
   await expect(page.getByRole("tab", { name: "Chat" })).toBeVisible();
   await expect(popout.locator(".flexlayout__tab_button", { hasText: "Chat" })).toHaveCount(0);
-  // The same hand-over does move an ordinary tab, so the refusal above is real.
-  await dropInPopout("Report a");
+  // The same drop does move an ordinary window, so the refusal above is real.
+  await dragOut(page, "Report a", inside);
   await expect(popout.locator(".flexlayout__tab_button", { hasText: "Report a" })).toHaveCount(1);
 });

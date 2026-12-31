@@ -1,0 +1,13 @@
+<script type="application/json" data-quixote-options>{"layout":"centered","width":380}</script>
+<div id="list"></div>
+<script>
+quixote.setStatus("writing…");
+["09:00 Market run", "11:00 Fix the bike", "13:30 Pierogi with Ola", "17:00 Long walk"].forEach((text, i, all) => setTimeout(() => {
+  const row = document.createElement("label");
+  row.className = "row";
+  row.innerHTML = `<span>${text}</span><input type="checkbox">`;
+  row.lastChild.onchange = (e) => row.firstChild.classList.toggle("done", e.target.checked);
+  list.append(row);
+  if (i === all.length - 1) quixote.setStatus("ready");
+}, 700 + i * 750));
+</script>

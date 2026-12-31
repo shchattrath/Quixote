@@ -1,0 +1,14 @@
+<script type="application/json" data-quixote-options>{"layout":"centered","width":360}</script>
+<div class="bar" style="margin-top:8px"><i id="fill" style="width:0"></i></div>
+<script>
+let done = 0;
+const tick = () => {
+  if (done >= 240) return;
+  done += 6;
+  fill.style.width = done / 2.4 + "%";
+  quixote.setStatus(done < 240 ? `${done} of 240` : "✓ all 240");
+  setTimeout(tick, 200);
+};
+tick();
+setTimeout(() => quixote.fold(), 2000);
+</script>
