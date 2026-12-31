@@ -238,6 +238,7 @@ export function ChatPane({
         data-testid="chat-composer"
         onSubmit={(e) => {
           e.preventDefault();
+          setNewFromIndex(null);
           onSend();
         }}
       >
