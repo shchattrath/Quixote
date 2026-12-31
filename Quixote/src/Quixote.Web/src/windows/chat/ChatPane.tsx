@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
 import { MessageItem } from "../../ChatParts";
+import type { GrabWindow } from "../../WindowTitle";
 import { FollowUpQueue } from "../../FollowUpQueue";
 import { groupTranscriptItems } from "../../sessionState";
 import type { ChatWindow, SessionSnapshot } from "../../types";
@@ -30,7 +31,9 @@ export interface ChatPaneProps {
   windows: Record<string, ChatWindow>;
   theme: "light" | "dark";
   tabIds: string[];
+  shownIds: string[];
   onOpenAsTab: (window: ChatWindow) => void;
+  onGrab?: GrabWindow;
   onShowTab: (id: string) => void;
   /** Shown in place of the conversation while there is none. */
   setup: ReactNode;
@@ -39,7 +42,7 @@ export interface ChatPaneProps {
 /** One chat's conversation and message box. */
 export function ChatPane({
   session, loaded, queue, draft, setDraft, inputRef, busy, canCompose, canSend, canCancel, willQueue,
-  onSend, onStop, onPermission, windows, theme, tabIds, onOpenAsTab, onShowTab, setup,
+  onSend, onStop, onPermission, windows, theme, tabIds, shownIds, onOpenAsTab, onGrab, onShowTab, setup,
 }: ChatPaneProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -52,7 +55,7 @@ export function ChatPane({
     if (el && atBottom.current) el.scrollTop = el.scrollHeight;
   }, [messages.length, last?.text.length, last?.windowId && windows[last.windowId]?.version, pendingPermissions.length, state]);
 
-  // A new width wraps the text again, and a hidden tab loses its place.
+  // A new width wraps the text again, a hidden tab loses its place, and a window at the end can grow.
   useEffect(() => {
     const el = listRef.current!;
     let hidden = false;
@@ -62,7 +65,11 @@ export function ChatPane({
       hidden = !el.clientHeight;
     });
     observer.observe(el);
-    return () => observer.disconnect();
+    const watchRows = () => { for (const row of el.children) observer.observe(row); };
+    const rows = new MutationObserver(watchRows);
+    rows.observe(el, { childList: true });
+    watchRows();
+    return () => { observer.disconnect(); rows.disconnect(); };
   }, []);
 
   useEffect(() => {
@@ -110,7 +117,9 @@ export function ChatPane({
                 theme={theme}
                 isSystemNote={item.isSystemNote}
                 onOpenAsTab={onOpenAsTab}
+                onGrab={onGrab}
                 tabIds={item.message.windowId ? tabIds : undefined}
+                shownIds={item.message.windowId ? shownIds : undefined}
                 onShowTab={onShowTab}
               />
             );

@@ -22,7 +22,7 @@ async function openWindow(page: Page) {
   ];
   await page.route("**/api/session", (route) =>
     route.fulfill({ json: { sessionId: "s", state: "Ready", providerId: "claude", cwd: ".", messages, windows: { w: win }, pendingPermissions: [] } }));
-  await page.route("**/api/windows/**", (route) => route.fulfill({ contentType: "text/html", body: `${bridge}${form}` }));
+  await page.route("**/api/windows/**", (route) => route.fulfill({ contentType: "text/html", body: `<!doctype html>${bridge}${form}` }));
   await page.reload();
   return { inline: page.frameLocator('[data-testid="html-frame:w"]'), tab: page.frameLocator('[data-testid="subwindow-iframe-w"]') };
 }
@@ -42,7 +42,7 @@ test("what you typed stays when you switch tabs and follows the window into a ta
   await expect(tab.locator("#note")).toHaveValue("half written");
   await expect(tab.locator("#done")).toBeChecked();
   await expect(tab.locator("#pick")).toHaveValue("b");
-  await expect(tab.locator("#secret")).toHaveValue("");
+  await expect(tab.locator("#secret")).toHaveValue("hunter2"); // the same live window moved; nothing was copied or stored
   await expect(tab.locator(".apple")).toBeChecked();
   await expect(tab.locator(".pear")).not.toBeChecked();
   await expect(tab.locator(".big")).toBeChecked();
@@ -55,7 +55,7 @@ test("what you typed stays when you switch tabs and follows the window into a ta
   await page.getByRole("button", { name: "Show tab" }).click();
   await tab.locator("#note").fill("finished in the tab");
 
-  await page.getByRole("button", { name: "Close Form" }).first().click();
+  await page.getByRole("tab", { name: "Form" }).getByTitle("Close").click();
   await expect(inline.locator("#note")).toHaveValue("finished in the tab");
 });
 
@@ -78,7 +78,7 @@ test("chat keeps your place and your typing while a tab is in front", async ({ p
 
 test("what you typed follows the window into a popped-out window", async ({ page }) => {
   const { tab } = await openWindow(page);
-  await page.context().route("**/api/windows/**", (route) => route.fulfill({ contentType: "text/html", body: `${bridge}${form}` }));
+  await page.context().route("**/api/windows/**", (route) => route.fulfill({ contentType: "text/html", body: `<!doctype html>${bridge}${form}` }));
   await page.getByTestId("window-open-as-tab").click();
   await tab.locator("#note").fill("taking this with me");
   const [popout] = await Promise.all([page.waitForEvent("popup"), dragOut(page, "Form")]);

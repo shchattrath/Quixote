@@ -22,6 +22,8 @@ export interface ChatWindow {
   updatedAt: string;
   error?: string | null;
   loadError?: string | null;
+  /** The user allowed this version to reach the internet. */
+  internetApproved?: boolean;
   contentHash?: string | null;
   libs?: string[] | null;
   placement?: ChatWindowPlacement | null;

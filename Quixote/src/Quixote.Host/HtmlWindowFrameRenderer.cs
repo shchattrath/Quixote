@@ -26,8 +26,10 @@ public static partial class HtmlWindowFrameRenderer
   private const string ThemeStyles = """
     <style data-quixote-tokens>
     :root, :root[data-theme="light"] {
-      --canvas: #f3efe6;
-      --surface: #f8f5ee;
+      --canvas: #fbf9f4;
+      --surface: #fbf9f4;
+      --button: #ece6da;
+      --accent: #87523d;
       --ink: #2d2a25;
       --muted: #797165;
       --code-bg: #efefe9;
@@ -44,8 +46,10 @@ public static partial class HtmlWindowFrameRenderer
       color-scheme: light;
     }
     :root[data-theme="dark"] {
-      --canvas: #1c1714;
-      --surface: #251f1b;
+      --canvas: #2e2621;
+      --surface: #2e2621;
+      --button: #3a312b;
+      --accent: #aa745f;
       --ink: #eee6dc;
       --muted: #a99c8d;
       --code-bg: #201d1b;
@@ -70,6 +74,28 @@ public static partial class HtmlWindowFrameRenderer
     </style>
     """;
 
+  /// <summary>Plain defaults for a small window that is only as tall as its content; any rule of the page wins.</summary>
+  private const string CenteredStyles = """
+    <style data-quixote-centered>
+    :where(*) { box-sizing: border-box; }
+    body { display: flow-root; font: 500 14px/1.5 var(--sans); overflow: hidden; -webkit-user-select: none; user-select: none; }
+    :where(button) { font: inherit; color: inherit; border: 0; border-radius: 9px; background: var(--button); padding: 5px 11px; cursor: pointer; transition: transform .2s cubic-bezier(.22,1,.36,1), background .2s cubic-bezier(.6,0,.2,1); }
+    :where(button:active) { transform: scale(.96); }
+    :where(input[type="checkbox"]) { color-scheme: light; }
+    :where(.row) { display: flex; justify-content: space-between; align-items: center; padding: 6px 2px; animation: qx-row .4s cubic-bezier(.22,1,.36,1) both; }
+    :where(.done) { text-decoration: line-through; color: var(--muted); }
+    :where(.big) { font-size: 38px; font-weight: 700; }
+    :where(.bar) { height: 8px; border-radius: 5px; background: var(--button); overflow: hidden; }
+    :where(.bar > i) { display: block; height: 100%; background: var(--accent); transition: width .5s cubic-bezier(.22,1,.36,1); }
+    :where(.cols) { display: flex; gap: 8px; align-items: flex-end; height: 120px; }
+    :where(.cols > *) { flex: 1; text-align: center; font-size: 12px; color: var(--muted); }
+    :where(.cols i) { display: block; max-height: 102px; background: var(--accent); border-radius: 6px 6px 0 0; transition: height .6s cubic-bezier(.22,1,.36,1); }
+    @keyframes qx-row { from { opacity: 0; transform: translateY(26px); } }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+    </style>
+
+    """;
+
   public static string Render(ChatWindow window, string? themeQuery = null, string? extraHeadHtml = null)
   {
     if (!string.Equals(window.Type, "html", StringComparison.Ordinal))
@@ -84,7 +110,8 @@ public static partial class HtmlWindowFrameRenderer
     var themeJson = JsonSerializer.Serialize(theme);
 
     var shelfBlock = string.IsNullOrWhiteSpace(extraHeadHtml) ? string.Empty : $"{extraHeadHtml}\n";
-    var headInject = $"{ThemeStyles}\n{WindowFonts.Style}\n{shelfBlock}{BuildBridgeScript(idJson, themeJson, initialDataJson, window.InternetApproved)}";
+    var centered = CenteredOptionsPattern().IsMatch(html) ? CenteredStyles : string.Empty;
+    var headInject = $"{ThemeStyles}\n{centered}{WindowFonts.Style}\n{shelfBlock}{BuildBridgeScript(idJson, themeJson, initialDataJson, window.InternetApproved)}";
 
     // If the agent authored a full HTML document, inject tokens + bridge into <head>
     // and stamp data-theme on <html> so we never produce nested <html> documents.
@@ -191,6 +218,9 @@ public static partial class HtmlWindowFrameRenderer
         onData:function(fn){if(typeof fn==="function"){dCbs.push(fn);fn(data)}},
         onTheme:function(fn){if(typeof fn==="function"){tCbs.push(fn);fn(theme)}},
         onAgent:function(fn){if(typeof fn!=="function")return;aCbs.push(fn);if(agent)fn(agent);else sendToHost({type:"qx:agent_subscribe",id:id})},
+        setStatus:function(text){sendToHost({type:"qx:status",id:id,text:String(text)})},
+        showSketches:function(){sendToHost({type:"qx:sketches",id:id})},
+        fold:function(){sendToHost({type:"qx:fold",id:id})},
         openChat:function(){sendToHost({type:"qx:open_chat",id:id})},
         requestInternet:function(reason){
           if(hasInternet)return Promise.resolve(true);
@@ -275,11 +305,23 @@ public static partial class HtmlWindowFrameRenderer
         // Some windows build their fields a moment after loading.
         [0,100,600].forEach(function(ms){setTimeout(function(){restore(m.fields)},ms)});
       });
+      // A centered window can be pulled by any part that is not a control; Quixote does the moving.
+      if(document.querySelector("style[data-quixote-centered]"))window.addEventListener("pointerdown",function(e){
+        if(e.defaultPrevented||e.button!==0||e.pointerType==="touch"||e.target.closest("button,a,input,select,textarea,label,summary,canvas,video,audio,[contenteditable],[draggable],[tabindex],[role],[onclick]"))return;
+        var tell=function(phase,at){sendToHost({type:"qx:drag",id:id,phase:phase,pointer:e.pointerId,x:at.clientX,y:at.clientY,screenX:at.screenX,screenY:at.screenY})};
+        var move=function(at){tell("move",at)};
+        var end=function(at){tell(at.type==="pointerup"?"up":"cancel",at);window.removeEventListener("pointermove",move);window.removeEventListener("pointerup",end);window.removeEventListener("pointercancel",end)};
+        window.addEventListener("pointermove",move);window.addEventListener("pointerup",end);window.addEventListener("pointercancel",end);
+        tell("down",e);
+      });
       window.addEventListener("error",function(e){sendToHost({type:"qx:error",id:id,message:String(e.message||"Script error"),stack:e.error&&e.error.stack?String(e.error.stack):""})});
       window.addEventListener("unhandledrejection",function(e){var r=e&&e.reason;sendToHost({type:"qx:error",id:id,message:String(r&&r.message||r||"Unhandled rejection"),stack:r&&r.stack?String(r.stack):""})});
     })();
     </script>
     """;
+
+  [GeneratedRegex(@"<script\b[^>]*\bdata-quixote-options\b[^>]*>[^<]*""layout""\s*:\s*""centered""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+  private static partial Regex CenteredOptionsPattern();
 
   [GeneratedRegex(@"<html\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
   private static partial Regex HtmlOpenTagPattern();

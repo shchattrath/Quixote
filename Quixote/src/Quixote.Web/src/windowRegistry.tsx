@@ -49,6 +49,8 @@ export interface WindowRendererProps<TPayload = Record<string, unknown>> {
   window: ChatWindow & { payload: TPayload };
   theme: UiTheme;
   isFullscreen?: boolean;
+  mode?: "inline" | "float" | "docked" | "fullscreen";
+  reloadSeq?: number;
   onRuntimeError?: (error: WindowRuntimeError | null) => void;
   onEscape?: () => void;
 }

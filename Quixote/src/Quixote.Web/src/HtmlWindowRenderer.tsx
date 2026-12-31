@@ -5,20 +5,24 @@ import { useWindowBridgeRelay } from "./useWindowBridgeRelay";
 import { useKeptInput } from "./useKeptInput";
 import { useFrameAgent } from "./useFrameAgent";
 import { useWindowAgentUi, WindowAgentButton, WindowAgentPanel, WindowApproval } from "./WindowAgentPanel";
+import { hearPage, resetPageFacts, setWindowInternet, useWindowData, useWindowOptions } from "./windowOptions";
 import type { UiTheme, WindowRendererProps } from "./windowRegistry";
 
 const MIN_INLINE_HEIGHT = 120;
+const MIN_CENTERED_HEIGHT = 8;
 const MAX_INLINE_HEIGHT = 680;
 const DEFAULT_INLINE_HEIGHT = 280;
 
 const JAPANDI_TOKENS: Record<UiTheme, Record<string, string>> = {
   light: {
-    "--canvas": "#f3efe6",
-    "--surface": "#f8f5ee",
+    "--canvas": "#fbf9f4",
+    "--surface": "#fbf9f4",
+    "--button": "#ece6da",
     "--ink": "#2d2a25",
     "--ink-soft": "#4f4a41",
     "--muted": "#797165",
     "--line": "#ddd6c8",
+    "--accent": "#87523d",
     "--code-bg": "#efefe9",
     "--code-head": "#e5e5df",
     "--code-border": "#d2d1c9",
@@ -33,12 +37,14 @@ const JAPANDI_TOKENS: Record<UiTheme, Record<string, string>> = {
     "--mono": '"JetBrains Mono", Consolas, monospace',
   },
   dark: {
-    "--canvas": "#1c1714",
-    "--surface": "#251f1b",
+    "--canvas": "#2e2621",
+    "--surface": "#2e2621",
+    "--button": "#3a312b",
     "--ink": "#eee6dc",
     "--ink-soft": "#d4c9bc",
     "--muted": "#a99c8d",
-    "--line": "#3a312a",
+    "--line": "#4a3f37",
+    "--accent": "#aa745f",
     "--code-bg": "#201d1b",
     "--code-head": "#292523",
     "--code-border": "#3c3632",
@@ -54,9 +60,9 @@ const JAPANDI_TOKENS: Record<UiTheme, Record<string, string>> = {
   },
 };
 
-function clampInlineHeight(value: number): number {
+function clampInlineHeight(value: number, least = MIN_INLINE_HEIGHT): number {
   if (!Number.isFinite(value)) return DEFAULT_INLINE_HEIGHT;
-  return Math.max(MIN_INLINE_HEIGHT, Math.min(MAX_INLINE_HEIGHT, Math.round(value)));
+  return Math.max(least, Math.min(MAX_INLINE_HEIGHT, Math.round(value)));
 }
 
 function readRequestedHeight(payload: Record<string, unknown> | undefined): number | null {
@@ -69,20 +75,29 @@ export function HtmlWindowRenderer({
   window: win,
   theme,
   isFullscreen = false,
+  mode = "inline",
+  reloadSeq = 0,
   onRuntimeError,
   onEscape,
 }: WindowRendererProps) {
+  const isDocked = mode === "docked";
+  const inPane = isDocked || mode === "float";
+  const { layout } = useWindowOptions(win);
+  const centered = layout === "centered";
+  const fillHeight = isFullscreen || (isDocked && !centered);
+  const least = centered ? MIN_CENTERED_HEIGHT : MIN_INLINE_HEIGHT;
   const html = typeof win.payload?.html === "string" ? win.payload.html : "";
   const renderIdentity = win.contentHash
     ? `${win.contentHash}|${(win.libs ?? []).join(",")}`
     : `${html}|${(win.libs ?? []).join(",")}`;
-  const data = win.payload?.data;
+  const data = useWindowData(win);
   const requestedHeight = readRequestedHeight(win.payload);
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
   useWindowBridgeRelay({ iframeRef, windowId: win.id, frameToken: win.frameToken ?? undefined });
   const initialThemeRef = useRef<UiTheme>(theme);
   const prevRenderIdentityRef = useRef<string>(renderIdentity);
+  const prevReloadSeqRef = useRef<number>(reloadSeq);
   const prevRequestedHeightRef = useRef<number | null>(requestedHeight);
   const [codeVersion, setCodeVersion] = useState(1);
   const [height, setHeight] = useState(requestedHeight ?? DEFAULT_INLINE_HEIGHT);
@@ -106,10 +121,18 @@ export function HtmlWindowRenderer({
       prevRenderIdentityRef.current = renderIdentity;
       deniedVersionRef.current = null;
       setInternetPrompt(null);
+      resetPageFacts(win.id);
       setCodeVersion((v) => v + 1);
       onRuntimeError?.(null);
     }
-  }, [renderIdentity, onRuntimeError]);
+  }, [win.id, renderIdentity, onRuntimeError]);
+
+  useEffect(() => {
+    if (reloadSeq !== prevReloadSeqRef.current) {
+      prevReloadSeqRef.current = reloadSeq;
+      setCodeVersion((v) => v + 1);
+    }
+  }, [reloadSeq]);
 
   const postToFrame = useCallback((message: Record<string, unknown>) => {
     iframeRef.current?.contentWindow?.postMessage(message, "*");
@@ -138,6 +161,27 @@ export function HtmlWindowRenderer({
     restoreInput();
   }, [theme, data, postToFrame, restoreInput]);
 
+  // The page reports a drag that began on it. Replaying it on the card means there is only one way to move a window.
+  const dragShift = useRef({ x: 0, y: 0 });
+  const replayDrag = useCallback((msg: Record<string, unknown>) => {
+    const frame = iframeRef.current!;
+    const [x, y, screenX, screenY, pointerId] = [msg.x, msg.y, msg.screenX, msg.screenY, msg.pointer].map(Number);
+    if (![x, y, screenX, screenY, pointerId].every(Number.isFinite)) return;
+    const down = msg.phase === "down";
+    if (down) {
+      // Only a real press on the page can start one: it gives the page focus and marks it as active.
+      if (!frame.matches(":hover") || document.activeElement !== frame || !navigator.userActivation.isActive) return;
+      const box = frame.getBoundingClientRect();
+      dragShift.current = { x: box.left + x - screenX, y: box.top + y - screenY };
+    }
+    const type = down ? "pointerdown" : msg.phase === "move" ? "pointermove" : msg.phase === "up" ? "pointerup" : "pointercancel";
+    const target = down ? frame.closest(".qx-window-pool-host")?.parentElement : window;
+    target?.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, isPrimary: true, button: 0, pointerId, screenX, screenY,
+      clientX: screenX + dragShift.current.x, clientY: screenY + dragShift.current.y,
+    }));
+  }, []);
+
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return;
@@ -145,12 +189,14 @@ export function HtmlWindowRenderer({
       if (!msg || typeof msg !== "object" || typeof msg.type !== "string") return;
 
       if (msg.type === "qx:resize" && typeof msg.height === "number") {
-        setHeight(clampInlineHeight(msg.height));
+        setHeight(clampInlineHeight(msg.height, least));
       } else if (msg.type === "qx:error" && typeof msg.message === "string") {
         onRuntimeError?.({
           message: msg.message,
           stack: typeof msg.stack === "string" ? msg.stack : undefined,
         });
+      } else if (msg.type === "qx:drag") {
+        replayDrag(msg);
       } else if (msg.type === "qx:escape") {
         onEscape?.();
       } else if (msg.type === "qx:request_internet") {
@@ -160,18 +206,21 @@ export function HtmlWindowRenderer({
         }
         const reason = typeof msg.reason === "string" ? msg.reason.slice(0, 240) : "";
         setInternetPrompt({ reason });
+      } else {
+        hearPage(win.id, msg);
       }
     };
 
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [onRuntimeError, onEscape, codeVersion, postToFrame]);
+  }, [win.id, least, onRuntimeError, onEscape, codeVersion, postToFrame, replayDrag]);
 
   const handleInternetDecision = useCallback(async (approved: boolean) => {
     setInternetBusy(true);
     try {
       if (approved) {
         await api.setWindowInternetApproved(win.id, true);
+        setWindowInternet(win.id, { page: renderIdentity, approved: true });
         setInternetPrompt(null);
         setCodeVersion((v) => v + 1);
       } else {
@@ -182,7 +231,7 @@ export function HtmlWindowRenderer({
     } finally {
       setInternetBusy(false);
     }
-  }, [win.id, codeVersion, postToFrame]);
+  }, [win.id, renderIdentity, codeVersion, postToFrame]);
 
   const tokenQuery = win.frameToken ? `&token=${encodeURIComponent(win.frameToken)}` : "";
   const src = `/api/windows/${encodeURIComponent(win.id)}/frame?v=${codeVersion}&theme=${encodeURIComponent(initialThemeRef.current)}${tokenQuery}`;
@@ -192,8 +241,8 @@ export function HtmlWindowRenderer({
 
   return (
     <div
-      className="html-window-shell"
-      style={isFullscreen ? { height: "100%", display: "flex", flexDirection: "column" } : undefined}
+      className={`html-window-shell${isDocked ? " is-docked" : ""}${centered ? " is-centered" : ""}`}
+      style={fillHeight ? { height: "100%", display: "flex", flexDirection: "column" } : undefined}
     >
       {internetPrompt && (
         <div
@@ -237,7 +286,7 @@ export function HtmlWindowRenderer({
           </span>
         </div>
       )}
-      {showButton && agent && (
+      {!inPane && showButton && agent && (
         <div className="html-window-agent-bar">
           {agent.hasAgent && <WindowApproval windowId={win.id} agent={agent} />}
           <WindowAgentButton agent={agent} open={open} onToggle={() => setOpen((o) => !o)} />
@@ -245,15 +294,15 @@ export function HtmlWindowRenderer({
       )}
       <iframe
         ref={iframeRef}
-        className={`html-window-frame${isFullscreen ? " is-fullscreen" : ""}`}
-        data-testid={`html-frame:${win.id}`}
+        className={`html-window-frame${isFullscreen ? " is-fullscreen" : ""}${inPane ? " subwindow-iframe" : ""}`}
+        data-testid={inPane ? `subwindow-iframe-${win.id}` : `html-frame:${win.id}`}
         sandbox={WINDOW_SANDBOX}
         title={win.title || "HTML window"}
         src={src}
-        style={isFullscreen ? undefined : { height: `${height}px` }}
+        style={fillHeight ? { flex: 1, height: "100%" } : { height: `${height}px` }}
         onLoad={handleLoad}
       />
-      {open && agent?.hasAgent && <WindowAgentPanel windowId={win.id} title={win.title} agent={agent} queue={queue} onHide={() => setOpen(false)} />}
+      {!inPane && open && agent?.hasAgent && <WindowAgentPanel windowId={win.id} title={win.title} agent={agent} queue={queue} onHide={() => setOpen(false)} />}
     </div>
   );
 }

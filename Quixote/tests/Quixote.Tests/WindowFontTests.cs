@@ -21,4 +21,23 @@ public sealed class WindowFontTests
     Assert.DoesNotContain("!important", html[..html.IndexOf("Comic Sans", StringComparison.Ordinal)]);
     Assert.DoesNotContain("url(http", html);
   }
+
+  [Fact]
+  public void OnlyACenteredWindow_GetsTheSmallCardDefaults()
+  {
+    var store = new ChatWindowStore();
+    var plain = HtmlWindowFrameRenderer.Render(store.UpsertHtml("<p>Hi</p>", "plain").Window);
+    var small = HtmlWindowFrameRenderer.Render(store.UpsertHtml(
+      "<script type=\"application/json\" data-quixote-options>{\"layout\":\"centered\"}</script><p>Hi</p>", "small").Window);
+
+    Assert.DoesNotContain("<style data-quixote-centered>", plain);
+    Assert.Contains("<style data-quixote-centered>", small);
+  }
+
+  [Fact]
+  public void AgentFraming_ExplainsTheSmallCardAndStatus()
+  {
+    Assert.Contains("data-quixote-options", QuixoteHostSession.DefaultAgentFraming);
+    Assert.Contains("quixote.setStatus(", QuixoteHostSession.DefaultAgentFraming);
+  }
 }

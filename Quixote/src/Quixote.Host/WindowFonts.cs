@@ -27,7 +27,7 @@ internal static class WindowFonts
     var css = new StringBuilder("<style data-quixote-fonts>\n");
     foreach (var (file, family, weights) in new[]
     {
-      ("bitter", "Bitter", new[] { 400, 500, 600 }),
+      ("bitter", "Bitter", new[] { 400, 500, 600, 700 }),
       ("jetbrains-mono", "JetBrains Mono", new[] { 400, 500 })
     })
     {

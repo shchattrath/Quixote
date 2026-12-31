@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import { extractFrameToken, useWindowBridgeRelay } from "./useWindowBridgeRelay";
 import { useKeptInput } from "./useKeptInput";
 import { useFrameAgent } from "./useFrameAgent";
+import { hearPage } from "./windowOptions";
 
 export const WINDOW_SANDBOX = "allow-scripts allow-forms allow-downloads allow-modals";
 
@@ -33,7 +34,7 @@ export interface SandboxedHtmlFrameProps {
 function withThemeBase(html: string, theme: "light" | "dark"): string {
   const isDark = theme === "dark";
   const metaCsp = `<meta http-equiv="Content-Security-Policy" content="${BLOB_FALLBACK_CSP}">`;
-  const styleTag = `<style data-qx-theme>html,body{color-scheme:${theme};background:${isDark ? "#1c1714" : "#f3efe6"};color:${isDark ? "#eee6dc" : "#2d2a25"};}</style>`;
+  const styleTag = `<style data-qx-theme>html,body{color-scheme:${theme};background:${isDark ? "#2e2621" : "#fbf9f4"};color:${isDark ? "#eee6dc" : "#2d2a25"};}</style>`;
   const inject = `${metaCsp}\n${styleTag}`;
   if (/<head[^>]*>/i.test(html)) {
     return html.replace(/<head[^>]*>/i, (m) => `${m}\n${inject}`);
@@ -64,17 +65,17 @@ export function SandboxedHtmlFrame({
   useWindowBridgeRelay({ iframeRef, windowId, frameToken: resolvedToken });
 
   useEffect(() => {
-    if (!onRequestInternet) return;
     const onMessage = (event: MessageEvent) => {
       if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return;
       const msg = event.data as Record<string, unknown> | null;
-      if (!msg || typeof msg !== "object" || msg.type !== "qx:request_internet") return;
+      if (!msg || typeof msg !== "object") return;
+      if (msg.type !== "qx:request_internet") return void (windowId && hearPage(windowId, msg));
       const reason = typeof msg.reason === "string" ? msg.reason.slice(0, 240) : "";
-      onRequestInternet(reason);
+      onRequestInternet?.(reason);
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [onRequestInternet]);
+  }, [windowId, onRequestInternet]);
 
   const restoreInput = useKeptInput(iframeRef, windowId, html);
   useFrameAgent(iframeRef, agentActivity, onAgentSubscribe, onOpenChat);

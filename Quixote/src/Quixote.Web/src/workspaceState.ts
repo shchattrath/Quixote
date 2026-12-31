@@ -1,5 +1,13 @@
 export type WorkspaceWindowKind = "chat" | "html" | "app";
 
+/** Where a window floats over the page. The highest `z` is in front. */
+export interface WindowFloat {
+  left: number;
+  top: number;
+  width: number;
+  z: number;
+}
+
 export interface WorkspaceWindow {
   id: string;
   title: string;
@@ -8,6 +16,7 @@ export interface WorkspaceWindow {
   frameUrl?: string;
   isPinned: boolean;
   updatedAt: string;
+  float?: WindowFloat;
 }
 
 export interface WorkspaceWindowPayload {
@@ -19,6 +28,7 @@ export interface WorkspaceWindowPayload {
   displayMode?: "inline" | "inline+tab";
   isPinned?: boolean;
   updatedAt?: string;
+  float?: WindowFloat;
 }
 
 export interface WorkspaceState {
@@ -80,6 +90,7 @@ export function openOrUpdateWorkspaceWindow(
     frameUrl: payload.frameUrl,
     isPinned: Boolean(payload.isPinned),
     updatedAt,
+    float: payload.float,
   };
 
   return {

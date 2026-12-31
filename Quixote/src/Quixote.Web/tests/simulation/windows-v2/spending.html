@@ -1,0 +1,12 @@
+<script type="application/json" data-quixote-options>{"layout":"centered","width":360,"sketches":[{"label":"Bars","shape":[40,70,55,90]},{"label":"Total","shape":[100]},{"label":"List","shape":[60,60,60]}]}</script>
+<div id="body"></div>
+<button style="width:100%;margin-top:10px" onclick="quixote.showSketches()">Other shapes</button>
+<script>
+quixote.setStatus("example");
+const shapes = {
+  Bars: '<div class="cols"><div><i style="height:45px"></i>Food</div><div><i style="height:105px"></i>Rent</div><div><i style="height:25px"></i>Travel</div></div>',
+  Total: '<div class="big">3 520 zł</div>',
+  List: '<div class="row"><span>Food</span><b>820 zł</b></div><div class="row"><span>Rent</span><b>2 100 zł</b></div>',
+};
+quixote.onData(({ sketch }) => { body.innerHTML = shapes[sketch] ?? ""; });
+</script>

@@ -296,8 +296,8 @@ export function WindowAgentPanel({ windowId, title, agent, queue, onHide }: { wi
       e.stopPropagation(); // hide only the chat, not a fullscreen window behind it
       onHide();
     }}>
-      <header className="subwindow-toolbar">
-        <span className="subwindow-title agent-window-name">Open chat</span>
+      <header>
+        <span className="agent-window-name">Open chat</span>
         <button type="button" className="btn compact-btn" aria-label="Hide chat" title="Hide chat" onClick={onHide}>
           <X size={14} />
         </button>
