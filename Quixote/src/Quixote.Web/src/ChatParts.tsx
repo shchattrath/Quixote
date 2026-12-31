@@ -1,5 +1,4 @@
 // Pieces of a chat, shared by the main chat and each window's chat.
-import { useEffect, useRef, useState } from "react";
 import { ArrowUp, Square } from "lucide-react";
 import { ChatWindowCard } from "./ChatWindowCard";
 import { MarkdownContent } from "./MarkdownContent";
@@ -45,37 +44,6 @@ export function ComposerSendButton({
   );
 }
 
-function useSmoothedText(text: string, streaming: boolean): string {
-  const [shown, setShown] = useState(text.length);
-  const shownRef = useRef(text.length);
-  const targetRef = useRef(text.length);
-  targetRef.current = text.length;
-
-  useEffect(() => {
-    if (!streaming || shownRef.current > text.length) {
-      shownRef.current = text.length;
-      setShown(text.length);
-      return;
-    }
-    if (shownRef.current >= text.length) return;
-    let raf = 0;
-    const tick = () => {
-      const target = targetRef.current;
-      const cur = shownRef.current;
-      if (cur >= target) return;
-      const step = Math.max(2, Math.ceil((target - cur) * 0.14));
-      const next = Math.min(target, cur + step);
-      shownRef.current = next;
-      setShown(next);
-      if (next < target) raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [text.length, streaming]);
-
-  return streaming ? text.slice(0, shown) : text;
-}
-
 export function MessageItem({
   message,
   windows,
@@ -96,8 +64,7 @@ export function MessageItem({
   streaming?: boolean;
 }) {
   const time = new Date(message.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  const cleanText = message.role === "assistant" && !isSystemNote ? message.text.replace(/^(SEEN:|WINDOW CHECK:).*$/gm, "") : "";
-  const displayText = useSmoothedText(cleanText, streaming && message.role === "assistant" && !isSystemNote);
+  const displayText = message.role === "assistant" && !isSystemNote ? message.text.replace(/^(SEEN:|WINDOW CHECK:).*$/gm, "") : "";
 
   if (message.role === "user") {
     return (

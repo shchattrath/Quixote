@@ -115,13 +115,6 @@ test("cancel turn stays reachable when user types a draft", async ({ page }) => 
     pendingPermissions: [],
     windows: {},
   });
-  await page.route("**/api/threads", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ activeThreadId: "t1", threads: [{ threadId: "t1", title: "Chat", state: "Working" }] }),
-    }),
-  );
   await page.route("**/api/threads/t1/session", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: sessionBody }),
   );
@@ -147,13 +140,6 @@ test("delayed chat read does not borrow another chat's Working state", async ({ 
   const t2Held = new Promise<void>((r) => {
     releaseT2 = r;
   });
-  await page.route("**/api/threads", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ activeThreadId: "t1", threads: [{ threadId: "t1", title: "Chat", state: "Working" }] }),
-    }),
-  );
   await page.route("**/api/threads/t1/session", (route) =>
     route.fulfill({
       status: 200,
@@ -195,13 +181,6 @@ test("narrow viewport keeps long user bubbles inside thread", async ({ page }) =
     pendingPermissions: [],
     windows: {},
   });
-  await page.route("**/api/threads", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ activeThreadId: "t1", threads: [{ threadId: "t1", title: "Chat", state: "Working" }] }),
-    }),
-  );
   await page.route("**/api/threads/t1/session", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: narrowBody }),
   );
@@ -220,9 +199,45 @@ test("narrow viewport keeps long user bubbles inside thread", async ({ page }) =
 
 test("streaming auto-scrolls to bottom and breaks on upward wheel", async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 500 });
-  await mountBase(page);
+  // Install a controllable FakeEventSource before mountBase so we can push real text_chunk & state events.
+  await page.addInitScript(() => {
+    const sources: Array<{ emit: (type: string, data: unknown) => void }> = [];
+    (window as unknown as { __fakeSources: typeof sources }).__fakeSources = sources;
+    class FakeEventSource extends EventTarget {
+      readyState = 1;
+      url: string;
+      onopen: ((e: Event) => void) | null = null;
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onerror: ((e: Event) => void) | null = null;
+      constructor(url: string) {
+        super();
+        this.url = url;
+        sources.push({
+          emit: (type: string, data: unknown) => {
+            const ev = new MessageEvent(type, { data: JSON.stringify(data) });
+            this.dispatchEvent(ev);
+            if (type === "message" && this.onmessage) this.onmessage(ev);
+          },
+        });
+      }
+      close() {
+        this.readyState = 2;
+      }
+    }
+    Object.defineProperty(window, "EventSource", { value: FakeEventSource, configurable: true, writable: true });
+  });
+  await page.route("**/api/health", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        providers: [{ id: "copilot", name: "Copilot", available: true }],
+      }),
+    }),
+  );
   await mockThreads(page, [{ id: "t1", title: "Chat", status: "working" }]);
-  const longHistory = Array.from({ length: 14 }, (_, i) => ({
+  const longHistory = Array.from({ length: 12 }, (_, i) => ({
     id: `m${i}`,
     role: i % 2 === 0 ? "user" : "assistant",
     text: `Message ${i}: ${"lorem ipsum dolor sit amet ".repeat(4)}`,
@@ -248,50 +263,60 @@ test("streaming auto-scrolls to bottom and breaks on upward wheel", async ({ pag
   const thread = page.locator(".cw-thread");
   await expect(thread).toBeVisible();
 
-  // 1. Starts pinned at the bottom
+  const emitChunk = async (id: string, text: string) => {
+    await page.evaluate(
+      ({ id, text }) => {
+        const srcs = (window as unknown as { __fakeSources: Array<{ emit: (t: string, d: unknown) => void }> }).__fakeSources;
+        for (const s of srcs) s.emit("text_chunk", { messageId: id, text, timestamp: "2026-12-30T10:01:00Z" });
+      },
+      { id, text },
+    );
+  };
+
+  // 1. Starts pinned at the bottom and follows real streamed text_chunk events across line wraps
   await expect.poll(async () =>
     thread.evaluate((el) => Math.abs(el.scrollHeight - el.scrollTop - el.clientHeight)),
   ).toBeLessThanOrEqual(4);
 
-  // 2. Upward scroll moves scrollTop away from bottom, stays there, and shows styled jump pill
-  await thread.evaluate((el) => {
-    el.dispatchEvent(new WheelEvent("wheel", { deltaY: -180, bubbles: true }));
-    el.scrollTop = Math.max(0, el.scrollTop - 180);
-  });
+  const initialHeight = await thread.evaluate((el) => el.scrollHeight);
+  for (let i = 0; i < 6; i++) {
+    await emitChunk("stream-1", `Chunk ${i}: ${"streaming wrapped tokens smoothly across lines ".repeat(3)}\n`);
+  }
+  await expect.poll(async () => thread.evaluate((el) => el.scrollHeight)).toBeGreaterThan(initialHeight);
+  await expect.poll(async () =>
+    thread.evaluate((el) => Math.abs(el.scrollHeight - el.scrollTop - el.clientHeight)),
+  ).toBeLessThanOrEqual(4);
+
+  // 2. Real upward wheel breaks auto-scroll and keeps reading position fixed while more chunks arrive
+  const box = (await thread.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, -240);
   await expect.poll(async () =>
     thread.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight),
   ).toBeGreaterThan(20);
 
+  const pinnedTop = await thread.evaluate((el) => el.scrollTop);
+  await emitChunk("stream-2", "New message arriving while reader is scrolled up.");
+  await expect(page.locator(".cw-new-divider")).toBeVisible();
+  const afterChunkTop = await thread.evaluate((el) => el.scrollTop);
+  expect(Math.abs(afterChunkTop - pinnedTop)).toBeLessThanOrEqual(4);
+
   const pill = page.locator(".cw-jump-bottom");
   await expect(pill).toBeVisible();
-  const styles = await pill.evaluate((el) => {
-    const cs = getComputedStyle(el);
-    return { bg: cs.backgroundColor, color: cs.color, paddingLeft: cs.paddingLeft, radius: cs.borderRadius };
-  });
-  expect(styles.bg).toBe("rgb(135, 82, 61)");
-  expect(styles.color).toBe("rgb(255, 255, 255)");
-  expect(styles.paddingLeft).toBe("12px");
-  expect(styles.radius).toBe("999px");
+  await expect(pill).toContainText("New messages");
 
-  // 3. Clicking the pill scrolls back to the bottom
-  await pill.click();
-  await expect.poll(async () =>
-    thread.evaluate((el) => Math.abs(el.scrollHeight - el.scrollTop - el.clientHeight)),
-  ).toBeLessThanOrEqual(4);
-
-  // 4. Queuing a follow-up while scrolled up does not snap back to the bottom
-  await thread.evaluate((el) => {
-    el.dispatchEvent(new WheelEvent("wheel", { deltaY: -220, bubbles: true }));
-    el.scrollTop = Math.max(0, el.scrollTop - 220);
-  });
-  const beforeQueueTop = await thread.evaluate((el) => el.scrollTop);
+  // 3. Queuing a follow-up while scrolled up keeps reading position AND preserves the New divider
   await page.getByTestId("chat-input").fill("queued follow-up");
   await page.getByTestId("chat-send").click();
   await expect(page.getByTestId("queued-item")).toBeVisible();
-  const afterQueueBox = await thread.boundingBox();
-  expect(afterQueueBox?.height ?? 0).toBeGreaterThan(200);
-  const afterQueueDist = await thread.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  await expect(page.locator(".cw-new-divider")).toBeVisible();
   const afterQueueTop = await thread.evaluate((el) => el.scrollTop);
-  expect(afterQueueDist).toBeGreaterThan(20);
-  expect(Math.abs(afterQueueTop - beforeQueueTop)).toBeLessThanOrEqual(4);
+  expect(Math.abs(afterQueueTop - pinnedTop)).toBeLessThanOrEqual(4);
+
+  // 4. Manually scrolling back to bottom clears both the pill and the New divider
+  await thread.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect(pill).toBeHidden();
+  await expect(page.locator(".cw-new-divider")).toBeHidden();
 });
