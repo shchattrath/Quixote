@@ -47,28 +47,27 @@ export function ComposerSendButton({
 
 function useSmoothedText(text: string, streaming: boolean): string {
   const [shown, setShown] = useState(text.length);
+  const shownRef = useRef(text.length);
   const targetRef = useRef(text.length);
   targetRef.current = text.length;
 
   useEffect(() => {
-    if (!streaming) {
+    if (!streaming || shownRef.current > text.length) {
+      shownRef.current = text.length;
       setShown(text.length);
       return;
     }
-    if (shown >= text.length) {
-      if (shown > text.length) setShown(text.length);
-      return;
-    }
+    if (shownRef.current >= text.length) return;
     let raf = 0;
     const tick = () => {
-      setShown((cur) => {
-        const target = targetRef.current;
-        if (cur >= target) return target;
-        const step = Math.max(2, Math.ceil((target - cur) * 0.14));
-        const next = Math.min(target, cur + step);
-        if (next < target) raf = requestAnimationFrame(tick);
-        return next;
-      });
+      const target = targetRef.current;
+      const cur = shownRef.current;
+      if (cur >= target) return;
+      const step = Math.max(2, Math.ceil((target - cur) * 0.14));
+      const next = Math.min(target, cur + step);
+      shownRef.current = next;
+      setShown(next);
+      if (next < target) raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);

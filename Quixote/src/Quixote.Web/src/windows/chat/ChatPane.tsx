@@ -125,7 +125,8 @@ export function ChatPane({
           data-testid="message-list"
           ref={listRef}
           onWheel={(e) => {
-            if (e.deltaY < 0) {
+            const el = e.currentTarget;
+            if (e.deltaY < 0 && el.scrollHeight > el.clientHeight + 1) {
               atBottom.current = false;
               setScrolledUp(true);
             }
@@ -136,24 +137,28 @@ export function ChatPane({
             const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
             const movedUp = el.scrollTop < lastScrollTop.current - 1;
             lastScrollTop.current = el.scrollTop;
-            if (dist <= 4) {
+            if (movedUp) {
+              atBottom.current = false;
+              setScrolledUp(true);
+            } else if (dist <= 4) {
               atBottom.current = true;
               setScrolledUp(false);
               if (loaded && sessionId) lastReadCount.set(sessionId, messages.length);
-            } else if (movedUp) {
-              atBottom.current = false;
-              setScrolledUp(true);
             }
           }}
         >
         {loaded && messages.length === 0 && !working && state !== "Starting" && setup}
         {items.map((item, index) => {
+          const unreadId = newFromIndex !== null ? messages[newFromIndex]?.id : undefined;
+          const showNew = unreadId !== undefined && (
+            item.kind !== "activity"
+              ? item.message.id === unreadId
+              : item.items.some((m) => m.id === unreadId)
+          );
           if (item.kind !== "activity")
             return (
               <Fragment key={item.message.id}>
-                {newFromIndex !== null && messages[newFromIndex]?.id === item.message.id && (
-                  <div className="cw-new-divider">New</div>
-                )}
+                {showNew && <div className="cw-new-divider">New</div>}
                 <Message
                   message={item.message}
                   windows={item.message.windowId ? windows : undefined}
@@ -168,14 +173,16 @@ export function ChatPane({
             );
           const next = items[index + 1];
           return (
-            <Steps
-              key={`steps:${cards++}`}
-              id={item.id}
-              items={item.items}
-              live={turnActive && index === lastSteps && index > lastUser}
-              endedAt={next?.kind === "message" ? next.message.timestamp : undefined}
-              waiting={state === "WaitingPermission" && pendingPermissions.length > 0 && index === lastSteps && index > lastUser}
-            />
+            <Fragment key={`steps:${cards++}`}>
+              {showNew && <div className="cw-new-divider">New</div>}
+              <Steps
+                id={item.id}
+                items={item.items}
+                live={turnActive && index === lastSteps && index > lastUser}
+                endedAt={next?.kind === "message" ? next.message.timestamp : undefined}
+                waiting={state === "WaitingPermission" && pendingPermissions.length > 0 && index === lastSteps && index > lastUser}
+              />
+            </Fragment>
           );
         })}
         {pendingPermissions.map((permission) => (
@@ -254,6 +261,7 @@ export function ChatPane({
           onKeyDown={(e) => {
             if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
             e.preventDefault();
+            setNewFromIndex(null);
             onSend();
           }}
         />
