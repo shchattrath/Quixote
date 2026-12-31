@@ -42,7 +42,7 @@ test("long reasoning is a formatted four-line preview that opens in full", async
           { id: "t0", role: "thought", text: "A short thought.", timestamp: at },
           { id: "tool1", role: "tool", text: "npm test", timestamp: at, toolCallId: "tc-1", toolKind: "execute", toolStatus: "completed" },
           { id: "t1", role: "thought", text: long, timestamp: at },
-          { id: "a1", role: "agent", text: "This is the reply itself.", timestamp: at },
+          { id: "a1", role: "assistant", text: "This is the reply itself.", timestamp: at },
         ],
         pendingPermissions: [],
       },
