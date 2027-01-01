@@ -11,7 +11,7 @@ namespace Quixote.Tests;
 public sealed class AgentRuntimesTests : IDisposable
 {
   private readonly string _root = Directory.CreateTempSubdirectory("qx-runtimes-").FullName;
-  private readonly byte[] _package = Package(("package/dist/index.js", "// adapter"));
+  private readonly byte[] _package = Package(Layout());
   private int _downloads;
 
   public void Dispose()
@@ -28,7 +28,7 @@ public sealed class AgentRuntimesTests : IDisposable
     await Task.WhenAll(runtimes.Install("claude"), runtimes.Install("claude"));
 
     Assert.Equal(1, _downloads);
-    Assert.True(File.Exists(Path.Combine(_root, "claude", "0.120.1", "pkg", "dist", "index.js")));
+    Assert.True(File.Exists(Path.Combine(_root, "claude", "0.120.1", "node_modules", "@agentclientprotocol", "claude-agent-acp", "dist", "index.js")));
     Assert.Equal("signedOut", (await runtimes.GetAsync("claude")).State);
   }
 
@@ -61,6 +61,43 @@ public sealed class AgentRuntimesTests : IDisposable
     await runtimes.SubmitCodeAsync("claude", "  the-code ");
     await Until(runtimes, "claude", s => s.State == "ready");
     Assert.Equal("the-code", File.ReadAllText(signedIn));
+  }
+
+  [Fact]
+  public async Task Install_ADamagedDownloadCanBeDownloadedAgain()
+  {
+    using var runtimes = Runtimes(Hash(_package));
+    FakeCli(runtimes);
+    await runtimes.Install("claude");
+    var entry = Path.Combine(_root, "claude", "0.120.1", "node_modules", "@agentclientprotocol", "claude-agent-acp", "dist", "index.js");
+    File.Delete(entry);
+
+    Assert.Null(runtimes.Launch("claude"));
+    await runtimes.Install("claude");
+
+    Assert.Equal(2, _downloads);
+    Assert.True(File.Exists(entry));
+  }
+
+  [Fact]
+  public async Task Install_AQuietConnectionFailsSoItCanBeRetried()
+  {
+    using var runtimes = new AgentRuntimes(_root, new HttpClient(new Silent()),
+      _ => [new RuntimeFile("https://registry.npmjs.org/pkg/-/pkg-1.0.0.tgz", "sha512-", "")]);
+    runtimes.StallTimeout = TimeSpan.FromMilliseconds(200);
+
+    await runtimes.Install("claude").WaitAsync(TimeSpan.FromSeconds(10));
+
+    Assert.NotEqual("installing", (await runtimes.GetAsync("claude")).State);
+  }
+
+  private sealed class Silent : HttpMessageHandler
+  {
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+      await Task.Delay(Timeout.Infinite, ct);
+      throw new InvalidOperationException();
+    }
   }
 
   [Fact]
@@ -132,7 +169,7 @@ public sealed class AgentRuntimesTests : IDisposable
   }
 
   private AgentRuntimes Runtimes(string hash) => new(_root, new HttpClient(new Served(this)),
-    _ => [new RuntimeFile("https://registry.npmjs.org/pkg/-/pkg-1.0.0.tgz", hash, "pkg")]);
+    _ => [new RuntimeFile("https://registry.npmjs.org/pkg/-/pkg-1.0.0.tgz", hash, "")]);
 
   /// <summary>A Node script in place of the vendor's tool: signed in once a code has been written.</summary>
   private string FakeCli(AgentRuntimes runtimes)
@@ -162,6 +199,21 @@ public sealed class AgentRuntimesTests : IDisposable
   }
 
   private static string Hash(byte[] bytes) => "sha512-" + Convert.ToBase64String(SHA512.HashData(bytes));
+
+  /// <summary>The files a downloaded Claude or Codex must have to count as installed.</summary>
+  private static (string, string)[] Layout()
+  {
+    var os = OperatingSystem.IsWindows() ? "win32" : OperatingSystem.IsMacOS() ? "darwin" : "linux";
+    var cpu = System.Runtime.InteropServices.RuntimeInformation.OSArchitecture == System.Runtime.InteropServices.Architecture.Arm64 ? "arm64" : "x64";
+    var exe = OperatingSystem.IsWindows() ? ".exe" : "";
+    return
+    [
+      ("package/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js", "// adapter"),
+      ("package/node_modules/@agentclientprotocol/codex-acp/dist/index.js", "// adapter"),
+      ($"package/node_modules/@anthropic-ai/claude-agent-sdk-{os}-{cpu}/claude{exe}", "cli"),
+      ($"package/node_modules/@openai/codex-{os}-{cpu}/codex{exe}", "cli")
+    ];
+  }
 
   private static byte[] Package(params (string Name, string Text)[] files)
   {

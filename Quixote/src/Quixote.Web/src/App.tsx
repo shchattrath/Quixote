@@ -344,9 +344,12 @@ function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onOwned, on
     session.state === "Starting" ||
     session.state === "Stalled";
 
-  const access = useProviderSetup((isRunning && session.providerId) || providerId, session.state);
+  const access = useProviderSetup(
+    (isRunning && session.providerId) || providerId,
+    !session.providerId || session.providerId === providerId ? session.state : "",
+  );
   // A provider that still needs downloading or signing in keeps the draft until it is ready.
-  const needsSetup = !isRunning && access.setup !== null && access.setup.state !== "ready";
+  const needsSetup = !isRunning && access.setup !== null && access.setup.state !== "ready" && !access.refused;
 
   const canCompose =
     session.state === "Ready" ||

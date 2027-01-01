@@ -20,6 +20,8 @@ export interface ProviderAccess {
   setup: ProviderSetup | null;
   /** True once this provider was seen not to be ready, so that becoming ready is worth saying. */
   wasBlocked: boolean;
+  /** A message was refused for sign-in although the provider looked ready. Offers a way in without holding sends back. */
+  refused: boolean;
   error: string;
   install: () => void;
   signIn: () => void;
@@ -27,6 +29,7 @@ export interface ProviderAccess {
   cancel: () => void;
 }
 
+/** sessionState is that of a session on this provider, or empty. */
 export function useProviderSetup(id: string, sessionState: string): ProviderAccess {
   const [known, setKnown] = useState<Record<string, ProviderSetup>>({});
   const [failure, setFailure] = useState({ id: "", text: "" });
@@ -36,6 +39,9 @@ export function useProviderSetup(id: string, sessionState: string): ProviderAcce
   const managed = MANAGED.includes(id);
   const setup = managed ? (known[id] ?? null) : null;
   if (setup && setup.state !== "ready") blocked.current.add(id);
+  const refused = sessionState === "AuthRequired" && setup?.state === "ready" && !blocked.current.has(id);
+  const wasRefused = useRef(false);
+  if (refused) wasRefused.current = true;
 
   const ask = useCallback((question: () => Promise<ProviderSetup>, report: boolean) => {
     const turn = ++asked.current;
@@ -77,12 +83,18 @@ export function useProviderSetup(id: string, sessionState: string): ProviderAcce
   }, [moving, ask, id]);
 
   return {
-    setup,
+    // Someone's own install cannot be signed in from here, so the download is offered instead.
+    setup: refused ? { ...setup, state: setup.external ? "missing" : "signedOut" } : setup,
+    refused,
     wasBlocked: blocked.current.has(id),
     error: failure.id === id ? failure.text : "",
     install: () => void ask(() => api.providerAction(id, "install"), true),
     signIn: () => void ask(() => api.providerAction(id, "signin"), true),
     submitCode: (code) => void ask(() => api.providerAction(id, "code", { code }), true),
-    cancel: () => void ask(() => api.providerAction(id, "cancel"), true),
+    cancel: () => {
+      // Cancelling must not read as having signed in.
+      if (wasRefused.current) blocked.current.delete(id);
+      void ask(() => api.providerAction(id, "cancel"), true);
+    },
   };
 }

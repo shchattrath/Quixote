@@ -274,7 +274,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       errors.Add(error.Message);
     }
 
-    _runtimes.Dispose();
+    _runtimes.CancelSignIns();
     _stop.Dispose();
     return new QuixoteTeardownResult(errors.Count == 0, errors, []);
   }

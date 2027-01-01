@@ -42,6 +42,8 @@ export interface ProviderSetup {
   percent: number;
   error?: string | null;
   url?: string | null;
+  /** Ready because of an install Quixote did not make. */
+  external?: boolean;
 }
 
 export interface HealthResponse {

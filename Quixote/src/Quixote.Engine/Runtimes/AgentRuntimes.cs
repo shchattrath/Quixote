@@ -12,7 +12,7 @@ using Quixote.Engine.Acp;
 namespace Quixote.Engine.Runtimes;
 
 /// <summary>State is "missing", "installing", "signedOut", "signingIn" or "ready".</summary>
-public sealed record ProviderSetup(string State, int Percent = 0, string? Error = null, string? Url = null);
+public sealed record ProviderSetup(string State, int Percent = 0, string? Error = null, string? Url = null, bool External = false);
 
 /// <summary>One pinned download. <paramref name="Hash"/> is "sha512-base64" from npm, or a sha256 in hex.</summary>
 public sealed record RuntimeFile(string Url, string Hash, string Folder);
@@ -29,6 +29,7 @@ public sealed partial class AgentRuntimes : IDisposable
 
   private static readonly TimeSpan SignInTimeout = TimeSpan.FromMinutes(10);
   private static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(30);
+  internal TimeSpan StallTimeout { get; set; } = TimeSpan.FromSeconds(60);
 
   private readonly string _root;
   private readonly HttpClient _http;
@@ -61,7 +62,30 @@ public sealed partial class AgentRuntimes : IDisposable
   private static string Version(string id) => id switch { "claude" => "0.120.1", "codex" => "2.18.0", _ => "1.6.5" };
 
   private string Home(string id) => Path.Combine(_root, id, Version(id));
-  private bool Installed(string id) => Directory.Exists(Home(id));
+
+  // A folder that lost its program (antivirus, a manual delete) counts as missing, so it can be downloaded again.
+  private bool Installed(string id)
+  {
+    if (!Directory.Exists(Home(id)))
+    {
+      return false;
+    }
+    if (id == "antigravity")
+    {
+      return File.Exists(Cli(id));
+    }
+    try
+    {
+      return File.Exists(Entry(id)) && File.Exists(Cli(id));
+    }
+    catch (Exception error) when (error is IOException or InvalidOperationException)
+    {
+      return false;
+    }
+  }
+
+  private string Entry(string id) => Path.Combine(Home(id), "node_modules", "@agentclientprotocol",
+    id == "claude" ? "claude-agent-acp" : "codex-acp", "dist", "index.js");
 
   private static string Os => OperatingSystem.IsWindows() ? "win32" : OperatingSystem.IsMacOS() ? "darwin" : "linux";
   private static string Cpu => RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "arm64" : "x64";
@@ -78,8 +102,6 @@ public sealed partial class AgentRuntimes : IDisposable
       return new RuntimeLaunch(Path.Combine(Home(id), OperatingSystem.IsWindows() ? "antigravity.exe" : "antigravity"), [], new Dictionary<string, string>());
     }
 
-    var adapter = id == "claude" ? "@agentclientprotocol/claude-agent-acp" : "@agentclientprotocol/codex-acp";
-    var entry = Path.Combine(Home(id), "node_modules", adapter.Replace('/', Path.DirectorySeparatorChar), "dist", "index.js");
     // The desktop app lends its own Node. The preload drops the switch again, so that an
     // Electron app started by the agent still starts as an app.
     var node = Environment.GetEnvironmentVariable("QUIXOTE_NODE");
@@ -98,7 +120,7 @@ public sealed partial class AgentRuntimes : IDisposable
     {
       env["CODEX_PATH"] = Cli(id);
     }
-    return new RuntimeLaunch(node, ["--require", Path.Combine(Home(id), "preload.cjs"), entry], env);
+    return new RuntimeLaunch(node, ["--require", Path.Combine(Home(id), "preload.cjs"), Entry(id)], env);
   }
 
   /// <summary>The agent's own command line tool, which signs in and out.</summary>
@@ -130,7 +152,7 @@ public sealed partial class AgentRuntimes : IDisposable
     {
       // An agent the user installed themselves keeps working as before.
       return ProcessAcpTransportFactory.ResolveExecutable(ProviderCatalog.BuiltIn[id].ExecutableNames) is not null
-        ? new ProviderSetup("ready")
+        ? new ProviderSetup("ready", External: true)
         : new ProviderSetup("missing", Error: agent.Error);
     }
     if (agent.Login is not null)
@@ -363,6 +385,9 @@ public sealed partial class AgentRuntimes : IDisposable
       agent.Error = null;
       if (login is not null)
       {
+        // Answer at once: nobody signed in, and a fresh check could take half a minute.
+        agent.SignedIn = false;
+        agent.CheckedAt = DateTime.UtcNow;
         Kill(login);
       }
     }
@@ -396,6 +421,10 @@ public sealed partial class AgentRuntimes : IDisposable
         try
         {
           await DownloadAsync(id, agent, staging).ConfigureAwait(false);
+          if (Directory.Exists(Home(id)))
+          {
+            Directory.Delete(Home(id), recursive: true);
+          }
           Directory.Move(staging, Home(id));
         }
         catch (Exception error)
@@ -429,10 +458,13 @@ public sealed partial class AgentRuntimes : IDisposable
     Directory.CreateDirectory(staging);
 
     var files = _files(id);
+    // A connection that goes quiet fails, so that the user can try again.
+    using var stalled = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+    stalled.CancelAfter(StallTimeout);
     var sizes = await Task.WhenAll(files.Select(async file =>
     {
       using var request = new HttpRequestMessage(HttpMethod.Head, file.Url);
-      using var response = await _http.SendAsync(request, _stop.Token).ConfigureAwait(false);
+      using var response = await _http.SendAsync(request, stalled.Token).ConfigureAwait(false);
       response.EnsureSuccessStatusCode();
       return response.Content.Headers.ContentLength ?? 0;
     })).ConfigureAwait(false);
@@ -445,16 +477,18 @@ public sealed partial class AgentRuntimes : IDisposable
     {
       var sha512 = file.Hash.StartsWith("sha512-", StringComparison.Ordinal);
       using var hash = IncrementalHash.CreateHash(sha512 ? HashAlgorithmName.SHA512 : HashAlgorithmName.SHA256);
-      using (var response = await _http.GetAsync(file.Url, HttpCompletionOption.ResponseHeadersRead, _stop.Token).ConfigureAwait(false))
+      stalled.CancelAfter(StallTimeout);
+      using (var response = await _http.GetAsync(file.Url, HttpCompletionOption.ResponseHeadersRead, stalled.Token).ConfigureAwait(false))
       {
         response.EnsureSuccessStatusCode();
-        await using var source = await response.Content.ReadAsStreamAsync(_stop.Token).ConfigureAwait(false);
+        await using var source = await response.Content.ReadAsStreamAsync(stalled.Token).ConfigureAwait(false);
         await using var target = File.Create(archive);
         int read;
-        while ((read = await source.ReadAsync(buffer, _stop.Token).ConfigureAwait(false)) > 0)
+        while ((read = await source.ReadAsync(buffer, stalled.Token).ConfigureAwait(false)) > 0)
         {
+          stalled.CancelAfter(StallTimeout);
           hash.AppendData(buffer, 0, read);
-          await target.WriteAsync(buffer.AsMemory(0, read), _stop.Token).ConfigureAwait(false);
+          await target.WriteAsync(buffer.AsMemory(0, read), stalled.Token).ConfigureAwait(false);
           done += read;
           agent.Percent = (int)Math.Min(99, done * 100 / total);
         }
@@ -543,12 +577,17 @@ public sealed partial class AgentRuntimes : IDisposable
       .Select(p => new RuntimeFile(p.Value.GetProperty("resolved").GetString()!, p.Value.GetProperty("integrity").GetString()!, p.Name))];
   }
 
-  public void Dispose()
+  public void CancelSignIns()
   {
-    _stop.Cancel();
     foreach (var id in _agents.Keys)
     {
       Cancel(id);
     }
+  }
+
+  public void Dispose()
+  {
+    _stop.Cancel();
+    CancelSignIns();
   }
 }

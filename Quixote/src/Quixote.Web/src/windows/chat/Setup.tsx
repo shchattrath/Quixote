@@ -153,7 +153,7 @@ function SignIn({ providerId, name, access }: { providerId: string; name: string
   );
   const box = (
     <form className="cw-code" onSubmit={submit}>
-      <input value={code} onChange={(event) => { setCode(event.target.value); setSent(false); }} aria-label="Sign-in code" placeholder="Paste your code" autoComplete="off" spellCheck={false} />
+      <input value={code} onChange={(event) => { setCode(event.target.value); setSent(false); }} aria-label="Sign-in code" placeholder="Paste your code" autoFocus={!google} autoComplete="off" spellCheck={false} />
       <button type="submit" className="cw-act" disabled={!url || !code.trim() || sent}>Continue</button>
     </form>
   );
