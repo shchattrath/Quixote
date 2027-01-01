@@ -130,6 +130,8 @@ textarea{min-height:56px;resize:vertical}
       else if (o.op === "spec" && all[o.id]) all[o.id].spec = o.text;
       else if (o.op === "answer") v.answers[o.id] = o;
       else if (o.op === "reply") v.replies[o.id] = o.action;
+      else if (o.op === "finishNow" && v.now && v.now.id === o.id) { v.finished.unshift(v.now); v.now = null; }
+      else if (o.op === "backlogNow" && v.now && v.now.id === o.id) { v.backlog.unshift(v.now); v.now = null; }
       else if (o.op === "move" && v[o.list]) {
         var item;
         ["upNext", "backlog"].forEach(function (k) {
@@ -228,7 +230,11 @@ textarea{min-height:56px;resize:vertical}
     var done = steps.filter(function (s) { return s.status === "done"; }).length;
     var picked = v.replies[v.now.id];
     return h("div", { class: "item now", "data-key": "now:" + v.now.id },
-      h("div", { class: "top" }, h("span", { class: "title" }, h("span", { class: "grow" }, v.now.label)), steps.length ? h("span", { class: "small" }, done + "/" + steps.length) : null),
+      h("div", { class: "top" },
+        h("span", { class: "title" }, h("span", { class: "grow" }, v.now.label)),
+        steps.length ? h("span", { class: "small" }, done + "/" + steps.length) : null,
+        btn("finishNow", "finish:" + v.now.id, "✓", { "data-id": v.now.id, title: "Mark finished", "aria-label": "Mark finished" }),
+        btn("backlogNow", "backlog:" + v.now.id, "Backlog", { "data-id": v.now.id, title: "Move to backlog", "aria-label": "Move to backlog" })),
       thoughts.length ? btn("toggle", "thought", (more ? thoughts : thoughts.slice(-1)).map(function (t) { return h("span", {}, t); }).concat(h("span", { class: "small" }, more ? "Show less ▴" : "Show more ▾")), { class: "thought" + (more ? "" : " clamp"), "data-id": "thought", "aria-expanded": String(more) }) : null,
       doing ? h("div", { class: "small doing", "data-key": "doing", title: doing.text }, doing.text) : null,
       h("div", { class: "body", "data-key": "body" },
@@ -355,6 +361,8 @@ textarea{min-height:56px;resize:vertical}
     if (d.act === "toggle") { open[d.id] = !open[d.id]; render(); }
     else if (d.act === "answer") change({ op: "answer", id: d.id, choice: d.choice, label: d.label });
     else if (d.act === "reply") change({ op: "reply", id: d.item, action: d.id });
+    else if (d.act === "finishNow") change({ op: "finishNow", id: d.id });
+    else if (d.act === "backlogNow") change({ op: "backlogNow", id: d.id });
     else if (d.act === "start") start(d.item);
     else if (d.act === "chat") window.quixote.openChat();
     else if (d.act === "retry") save();
