@@ -119,6 +119,8 @@ export const DockWorkspace = forwardRef<DockWorkspaceHandle, Props>(function Doc
 ) {
   const [model] = useState(() => Model.fromJson(JSON_MODEL));
   const [, setRevision] = useState(0);
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const savedWeights = useRef<Map<string, number>>(new Map());
   const lastActive = useRef("");
   const syncing = useRef(false);
   const host = useRef<HTMLDivElement>(null);
@@ -176,12 +178,38 @@ export const DockWorkspace = forwardRef<DockWorkspaceHandle, Props>(function Doc
     return () => observer.disconnect();
   }, []);
   useEffect(() => {
+    if (groups === 1 && collapsed.size > 0) {
+      for (const id of collapsed) {
+        const weight = savedWeights.current.get(id) ?? 50;
+        if (model.getNodeById(id)) model.doAction(Actions.updateNodeAttributes(id, { weight }));
+      }
+      setCollapsed(new Set());
+      return;
+    }
     if (!size.width || !size.height || !groups) return;
     // All panes could share one row or one column. The height limit is without the tab strip, so take that off too.
-    const minW = Math.max(0, Math.min(320, Math.floor(size.width / groups) - 10));
-    const minH = Math.max(0, Math.min(200, Math.floor(size.height / groups) - 48));
+    const minW = collapsed.size > 0 ? 38 : Math.max(0, Math.min(320, Math.floor(size.width / groups) - 10));
+    const minH = collapsed.size > 0 ? 38 : Math.max(0, Math.min(200, Math.floor(size.height / groups) - 48));
     model.doAction(Actions.updateModelAttributes({ tabSetMinWidth: minW, tabSetMinHeight: minH }));
-  }, [model, size.width, size.height, groups]);
+  }, [model, size.width, size.height, groups, collapsed]);
+
+  const toggleCollapse = (tabSetId: string) => {
+    const node = model.getNodeById(tabSetId);
+    if (!(node instanceof TabSetNode) || node.getLayoutId() !== Model.MAIN_LAYOUT_ID) return;
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(tabSetId)) {
+        next.delete(tabSetId);
+        const weight = savedWeights.current.get(tabSetId) ?? 50;
+        model.doAction(Actions.updateNodeAttributes(tabSetId, { weight }));
+      } else {
+        savedWeights.current.set(tabSetId, node.getWeight());
+        next.add(tabSetId);
+        model.doAction(Actions.updateNodeAttributes(tabSetId, { weight: 0.001 }));
+      }
+      return next;
+    });
+  };
 
   const shown = [
     ...windows.filter((win) => win.float).map((win) => win.id),
@@ -458,19 +486,52 @@ export const DockWorkspace = forwardRef<DockWorkspaceHandle, Props>(function Doc
           const win = windows.find((w) => w.id === node.getId());
           const kind = win?.kind;
           const descriptor = resolveWindowDescriptor(kind ?? "html");
+          const tabSet = node.getParent();
+          const tabSetId = tabSet?.getId() ?? "";
+          const isCollapsed = collapsed.has(tabSetId);
+          const isHorizontalSplit = tabSet?.getParent()?.getType() === "row";
           values.leading = descriptor.privileged ? <MessageSquare size={13} /> : kind === "app" ? <AppWindow size={13} /> : <Globe size={13} />;
           values.content = (
-            <>
+            <span
+              className={`dock-tab-label${isCollapsed ? " is-collapsed" : ""}${isCollapsed && isHorizontalSplit ? " is-vertical-text" : ""}`}
+              data-tabset-id={tabSetId}
+              onClick={(e) => {
+                if ((e.target as HTMLElement).closest(".flexlayout__tab_button_trailing")) return;
+                if (node.isSelected() || isCollapsed) {
+                  e.stopPropagation();
+                  toggleCollapse(tabSetId);
+                }
+              }}
+            >
               <span data-testid={`workspace-tab-${node.getId()}`} data-tab-id={node.getId()} title={node.isAllowedInWindow() ? `${node.getName()} (drag outside Quixote to open in its own window)` : node.getName()}>{node.getName()}</span>
-              {!descriptor.privileged && <TabAgentStatus windowId={node.getId()} />}
-            </>
+              {!descriptor.privileged && !isCollapsed && <TabAgentStatus windowId={node.getId()} />}
+            </span>
           );
         }}
         onRenderTabSet={(node, values) => {
           const selected = node instanceof TabSetNode ? node.getSelectedNode() : undefined;
-          if (selected && selected.getId() !== CHAT_WINDOW_ID) values.buttons.unshift(<ToolsSlot key={selected.getId()} id={selected.getId()} onSlot={onSlot} />);
+          if (selected && selected.getId() !== CHAT_WINDOW_ID && !(node instanceof TabSetNode && collapsed.has(node.getId()))) {
+            values.buttons.unshift(<ToolsSlot key={selected.getId()} id={selected.getId()} onSlot={onSlot} />);
+          }
         }}
         onAction={(action) => {
+          if (action.type === Actions.MOVE_NODE) {
+            const toNode = model.getNodeById(action.data.toNode);
+            const fromNode = model.getNodeById(action.data.fromNode);
+            if (
+              toNode instanceof TabSetNode &&
+              toNode.getLayoutId() === Model.MAIN_LAYOUT_ID &&
+              action.data.location === DockLocation.CENTER.getName() &&
+              typeof action.data.index === "number" &&
+              action.data.index >= 0 &&
+              fromNode instanceof TabNode &&
+              fromNode.getParent()?.getId() !== toNode.getId()
+            ) {
+              const rect = toNode.getRect();
+              const splitLocation = rect.height > rect.width ? DockLocation.BOTTOM : DockLocation.RIGHT;
+              return Actions.moveNode(action.data.fromNode, action.data.toNode, splitLocation, -1);
+            }
+          }
           if (action.type === Actions.SELECT_TAB) {
             lastActive.current = action.data.tabNode;
             onSelectWindow(action.data.tabNode);
