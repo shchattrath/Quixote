@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { keepStreamOpen } from "./open-stream";
 
-type Setup = { state: string; percent: number; error?: string | null; url?: string | null };
+type Setup = { state: string; percent: number; error?: string | null; url?: string | null; external?: boolean };
 
 const LINKS: Record<string, string> = {
   claude: "https://claude.ai/oauth/authorize?demo",

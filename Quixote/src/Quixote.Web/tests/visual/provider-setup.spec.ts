@@ -76,3 +76,17 @@ test("Copilot needs no setup and sends at once", async ({ page }) => {
   await page.getByTestId("chat-input").press("Enter");
   await expect.poll(() => host.prompts).toMatchObject([{ providerId: "copilot" }]);
 });
+
+test("a refused message offers a way in without holding the next one back", async ({ page }) => {
+  const host = await providerHost(page);
+  host.setup.claude = { state: "ready", percent: 0, external: true };
+  await page.route(/\/api\/session(\?|$)/, (route) =>
+    route.fulfill({ json: { sessionId: null, state: "AuthRequired", providerId: "claude", messages: [], pendingPermissions: [] } }));
+  await page.goto("/");
+  await page.getByTestId("provider-select").getByRole("button", { name: "Claude" }).click();
+
+  await expect(page.getByTestId("provider-setup").getByRole("button", { name: "Download" })).toBeVisible();
+  await page.getByTestId("chat-input").fill("try again");
+  await page.getByTestId("chat-input").press("Enter");
+  await expect.poll(() => host.prompts).toMatchObject([{ providerId: "claude" }]);
+});
