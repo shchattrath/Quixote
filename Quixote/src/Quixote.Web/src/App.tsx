@@ -618,7 +618,19 @@ export default function App() {
   const [windows, setWindows] = useState<Record<string, ChatWindow>>({});
   const [shownIds, setShownIds] = useState<string[]>([]);
   const [tabsRestored, setTabsRestored] = useState(false);
-  const [settingsFor, setSettingsFor] = useState<string | null>(null); // "" is the first chat's id
+  const [settingsFor, setSettingsFor] = useState<string | null>(null);
+  const [splashPhase, setSplashPhase] = useState<"shown" | "entering" | "done">("shown");
+
+  useEffect(() => {
+    if (splashPhase === "shown") {
+      const t = window.setTimeout(() => setSplashPhase("entering"), 3000);
+      return () => window.clearTimeout(t);
+    }
+    if (splashPhase === "entering") {
+      const t = window.setTimeout(() => setSplashPhase("done"), 550);
+      return () => window.clearTimeout(t);
+    }
+  }, [splashPhase]); // "" is the first chat's id
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -828,7 +840,10 @@ export default function App() {
           </PrivilegedChatWindow>
         )}
 
-        <div className="workspace-body" data-testid="workspace-body">
+        <div
+          className={`workspace-body${splashPhase === "shown" ? " splash-pending" : splashPhase === "entering" ? " splash-entering" : ""}`}
+          data-testid="workspace-body"
+        >
           <DockWorkspace
             ref={dockRef}
             windows={workspace.windows}
@@ -858,6 +873,20 @@ export default function App() {
             )}
           />
         </div>
+        {splashPhase !== "done" && (
+          <div
+            className={`splash-screen${splashPhase === "entering" ? " entering" : ""}`}
+            data-testid="splash-screen"
+          >
+            <button
+              type="button"
+              className="splash-wordmark"
+              onClick={() => setSplashPhase((p) => (p === "shown" ? "entering" : p))}
+            >
+              quixote
+            </button>
+          </div>
+        )}
       </div>
     </WindowPoolProvider>
   );
