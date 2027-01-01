@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Quixote.Engine.Runtimes;
 using Quixote.Engine;
 using Quixote.Engine.Acp;
 
@@ -101,6 +102,54 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     }
   }
 
+  private AgentRuntimes _runtimes = AgentRuntimes.Shared;
+
+  /// <summary>GET /api/providers/{id}, and POST .../install, signin, code and cancel.</summary>
+  private async Task HandleProviderAsync(HttpListenerRequest req, HttpListenerResponse res, string path)
+  {
+    // Installing and signing in are the user's to do. Reading is guarded too: it holds the sign-in link.
+    if (_desktopAttached && !HasValidUiApprovalToken(req))
+    {
+      await WriteJsonAsync(res, 403, new { error = "Only the Quixote app window can do this." }).ConfigureAwait(false);
+      return;
+    }
+
+    var parts = path["/api/providers/".Length..].Split('/');
+    var id = parts[0];
+    var action = parts.Length == 2 ? parts[1] : null;
+    if (!ProviderCatalog.BuiltIn.ContainsKey(id) || parts.Length > 2)
+    {
+      await WriteJsonAsync(res, 404, new { error = "Unknown provider." }).ConfigureAwait(false);
+      return;
+    }
+
+    switch (req.HttpMethod, action)
+    {
+      case ("GET", null):
+        break;
+      case ("POST", "install"):
+        _ = _runtimes.Install(id);
+        break;
+      case ("POST", "signin"):
+        _runtimes.SignIn(id);
+        break;
+      case ("POST", "code"):
+        var body = await ReadJsonAsync<SignInCodeRequest>(req).ConfigureAwait(false);
+        await _runtimes.SubmitCodeAsync(id, body.Code ?? "", _stop.Token).ConfigureAwait(false);
+        break;
+      case ("POST", "cancel"):
+        _runtimes.Cancel(id);
+        break;
+      default:
+        await WriteJsonAsync(res, 404, new { error = "Not found." }).ConfigureAwait(false);
+        return;
+    }
+
+    await WriteJsonAsync(res, 200, await _runtimes.GetAsync(id, _stop.Token).ConfigureAwait(false)).ConfigureAwait(false);
+  }
+
+  private sealed record SignInCodeRequest(string? Code);
+
   private bool HasValidUiApprovalToken(HttpListenerRequest req)
   {
     var provided = req.Headers["X-Quixote-Ui-Token"];
@@ -145,6 +194,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       {
         AcpProviderRuntime? runtime = null;
         return runtime = new AcpProviderRuntime(
+          transportFactory: new ProcessAcpTransportFactory(options.Runtimes),
           defaultInactivityTimeout: options.InactivityTimeout,
           autoApprovePermission: request => QxWinPermissionPolicy.TryAutoApprove(request, runtime!.Cwd));
       };
@@ -176,7 +226,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
     var uiApprovalToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
     var scriptsDir = ResolveScriptsDirectory();
 
-    return Task.FromResult(new QuixoteHostSession(listener, baseUrl.TrimEnd('/'), chats, windowAgents, wwwRoot, scriptsDir, token, uiApprovalToken) { _windowCheck = check, _allowAll = options.AllowAll });
+    return Task.FromResult(new QuixoteHostSession(listener, baseUrl.TrimEnd('/'), chats, windowAgents, wwwRoot, scriptsDir, token, uiApprovalToken) { _windowCheck = check, _allowAll = options.AllowAll, _runtimes = options.Runtimes ?? AgentRuntimes.Shared });
   }
 
   public async Task<QuixoteTeardownResult> StopAsync()
@@ -224,6 +274,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
       errors.Add(error.Message);
     }
 
+    _runtimes.CancelSignIns();
     _stop.Dispose();
     return new QuixoteTeardownResult(errors.Count == 0, errors, []);
   }
@@ -303,6 +354,12 @@ public sealed class QuixoteHostSession : IAsyncDisposable
         return;
       }
 
+      if (path.StartsWith("/api/providers/", StringComparison.Ordinal))
+      {
+        await HandleProviderAsync(req, res, path).ConfigureAwait(false);
+        return;
+      }
+
       if (path == "/api/session" && req.HttpMethod == "GET")
       {
         await WriteJsonAsync(res, 200, _chats.Get(req.QueryString["thread"]).GetSnapshot()).ConfigureAwait(false);
@@ -375,7 +432,7 @@ public sealed class QuixoteHostSession : IAsyncDisposable
 
         var chat = _chats.Get(req.QueryString["thread"]);
         _chats.Touch(chat);
-        if (chat.State is RuntimeConnectionState.Offline or RuntimeConnectionState.Error)
+        if (chat.State is RuntimeConnectionState.Offline or RuntimeConnectionState.Error or RuntimeConnectionState.AuthRequired)
         {
           // A saved chat carries on with the provider, model and folder it had.
           var providerId = !string.IsNullOrWhiteSpace(body.ProviderId)

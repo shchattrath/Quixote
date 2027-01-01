@@ -128,7 +128,7 @@ public static class ProviderCatalog
 
       ["antigravity"] = new ProviderDescriptor(
         Id: "antigravity",
-        DisplayName: "Google Antigravity",
+        DisplayName: "Gemini",
         ExecutableNames: OperatingSystem.IsWindows()
           ? ["agy.exe", "agy.cmd", "agy.bat", "agy"]
           : ["agy"],
@@ -141,7 +141,7 @@ public static class ProviderCatalog
           }
           return args;
         },
-        AuthHint: "Antigravity CLI is not signed in. Run 'agy' or 'agy acp --login' in a terminal, then retry."),
+        AuthHint: "Gemini is not signed in. Sign in from Chat Settings, or run 'agy acp --login' in a terminal."),
 
       ["claude"] = new ProviderDescriptor(
         Id: "claude",
@@ -150,7 +150,17 @@ public static class ProviderCatalog
           ? ["claude-agent-acp.exe", "claude-agent-acp.cmd", "claude-code-acp.exe", "claude-code-acp.cmd"]
           : ["claude-agent-acp", "claude-code-acp"],
         BuildArgs: _ => [],
-        AuthHint: "Claude Code ACP adapter is not authenticated. Sign in with 'claude' or set ANTHROPIC_API_KEY, then retry.")
+        AuthHint: "Claude is not signed in. Sign in from Chat Settings, or set ANTHROPIC_API_KEY."),
+
+      ["codex"] = new ProviderDescriptor(
+        Id: "codex",
+        DisplayName: "Codex",
+        ExecutableNames: OperatingSystem.IsWindows()
+          ? ["codex-acp.exe", "codex-acp.cmd"]
+          : ["codex-acp"],
+        BuildArgs: _ => [],
+        AuthHint: "Codex is not signed in. Sign in from Chat Settings, or run 'codex login' in a terminal.",
+        ReasoningConfigKey: "reasoning_effort")
     };
 
   public static ProviderDescriptor GetRequired(

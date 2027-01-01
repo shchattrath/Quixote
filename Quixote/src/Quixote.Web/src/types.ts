@@ -37,6 +37,15 @@ export interface ProviderInfo {
   supportsConfigOptions: boolean;
 }
 
+export interface ProviderSetup {
+  state: "missing" | "installing" | "signedOut" | "signingIn" | "ready";
+  percent: number;
+  error?: string | null;
+  url?: string | null;
+  /** Ready because of an install Quixote did not make. */
+  external?: boolean;
+}
+
 export interface HealthResponse {
   status: string;
   providers: ProviderInfo[];

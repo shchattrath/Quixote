@@ -1,6 +1,7 @@
 import { ChatPane } from "./windows/chat/ChatPane";
 import { ChatShell } from "./windows/chat/ChatShell";
 import { ChatSettings, Setup } from "./windows/chat/Setup";
+import { useProviderSetup } from "./windows/chat/providerSetup";
 import { keptChat, leaveChat } from "./keptChat";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Square } from "lucide-react";
@@ -336,13 +337,27 @@ function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onOwned, on
     });
 
   const hasProvider = Boolean(providerId || providers[0]?.id);
+  const isRunning =
+    session.state === "Ready" ||
+    session.state === "Working" ||
+    session.state === "WaitingPermission" ||
+    session.state === "Starting" ||
+    session.state === "Stalled";
+
+  const access = useProviderSetup(
+    (isRunning && session.providerId) || providerId,
+    !session.providerId || session.providerId === providerId ? session.state : "",
+  );
+  // A provider that still needs downloading or signing in keeps the draft until it is ready.
+  const needsSetup = !isRunning && access.setup !== null && access.setup.state !== "ready" && !access.refused;
+
   const canCompose =
     session.state === "Ready" ||
     session.state === "Working" ||
     session.state === "Stalled" ||
     session.state === "WaitingPermission" ||
-    ((session.state === "Offline" || session.state === "Error") && hasProvider);
-  const canSend = canCompose && !sseDisconnected;
+    ((session.state === "Offline" || session.state === "Error" || session.state === "AuthRequired") && hasProvider);
+  const canSend = canCompose && !sseDisconnected && !needsSetup;
 
   // A send from Offline or Error creates a session, and state events do not carry its id.
   const startingRef = useRef(false);
@@ -369,7 +384,7 @@ function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onOwned, on
     openingStateEpoch.current = 0;
     const optimisticId = `user-${Date.now()}`;
     setError("");
-    if (session.state === "Offline" || session.state === "Error") markStarting(true);
+    if (session.state === "Offline" || session.state === "Error" || session.state === "AuthRequired") markStarting(true);
     setSession((current) => ({
       ...current,
       state: "Working",
@@ -377,7 +392,7 @@ function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onOwned, on
       pendingPermissions: [],
       // A send from Offline or Error starts a session with the picked provider.
       providerId:
-        current.state === "Offline" || current.state === "Error"
+        current.state === "Offline" || current.state === "Error" || current.state === "AuthRequired"
           ? providerId || providers[0]?.id || null
           : current.providerId,
       messages: [
@@ -448,13 +463,6 @@ function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onOwned, on
       }));
     });
 
-  const isRunning =
-    session.state === "Ready" ||
-    session.state === "Working" ||
-    session.state === "WaitingPermission" ||
-    session.state === "Starting" ||
-    session.state === "Stalled";
-
   const known = loaded || session.state !== EMPTY_SESSION.state; // events can arrive before the first read
   if (known) kept.state = session.state;
   const shownState = known ? session.state : (kept.state ?? "Offline");
@@ -465,14 +473,18 @@ function ChatSession({ chat, slot, windows, onWindows, onWindowGone, onOwned, on
     cwd: (isRunning && session.cwd) || cwd,
     defaultCwd,
     disabled: isRunning || busy,
+    // A running chat already has its provider.
+    access: isRunning ? null : access,
     onProvider: (id: string) => setProviderId((kept.providerId = id)),
     onFolder: (path: string) => setCwd((kept.cwd = path)),
   };
 
   const bannerText =
     error ||
-    // Starting, and a request waiting for you, are shown in the conversation itself.
-    (session.state === "Starting" || (session.state === "WaitingPermission" && session.pendingPermissions.length > 0) ? "" : session.reason) ||
+    // Starting, and a request waiting for you, are shown in the conversation itself. "Not signed
+    // in" is out of date once the sign-in has worked.
+    (session.state === "Starting" || (session.state === "WaitingPermission" && session.pendingPermissions.length > 0) ||
+      (session.state === "AuthRequired" && access.setup?.state === "ready" && access.wasBlocked) ? "" : session.reason) ||
     (sseDisconnected ? "Live event stream disconnected. Reconnecting…" : "");
 
   return (

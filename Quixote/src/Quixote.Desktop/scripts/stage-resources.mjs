@@ -19,7 +19,8 @@ function defaultRid() {
 
 function run(cmd, args, cwd) {
   console.log(`> ${cmd} ${args.join(" ")}`);
-  execFileSync(cmd, args, { cwd, stdio: "inherit" });
+  // Node only starts a Windows .cmd file through a shell.
+  execFileSync(cmd, args, { cwd, stdio: "inherit", shell: cmd.endsWith(".cmd") });
 }
 
 const rid = defaultRid();
