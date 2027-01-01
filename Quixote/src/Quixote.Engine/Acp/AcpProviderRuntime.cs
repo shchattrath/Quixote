@@ -17,11 +17,13 @@ public interface IAcpTransportFactory
   IAcpTransport Create(ProviderDescriptor provider, string cwd, RuntimeStartOptions options);
 }
 
-public sealed class ProcessAcpTransportFactory : IAcpTransportFactory
+public sealed class ProcessAcpTransportFactory(Runtimes.AgentRuntimes? runtimes = null) : IAcpTransportFactory
 {
   public IAcpTransport Create(ProviderDescriptor provider, string cwd, RuntimeStartOptions options)
   {
-    var executable = ResolveExecutable(provider.ExecutableNames) ??
+    // What Quixote downloaded comes first; otherwise what is on PATH.
+    var managed = (runtimes ?? Runtimes.AgentRuntimes.Shared).Launch(provider.Id);
+    var executable = managed?.File ?? ResolveExecutable(provider.ExecutableNames) ??
       throw new InvalidOperationException(
         $"Executable for {provider.DisplayName} ({string.Join(", ", provider.ExecutableNames)}) was not found on PATH.");
 
@@ -56,7 +58,12 @@ public sealed class ProcessAcpTransportFactory : IAcpTransportFactory
       }
     }
 
-    foreach (var arg in provider.BuildArgs(options))
+    foreach (var (key, value) in managed?.Env ?? new Dictionary<string, string>())
+    {
+      info.Environment[key] = value;
+    }
+
+    foreach (var arg in (managed?.Args ?? []).Concat(provider.BuildArgs(options)))
     {
       info.ArgumentList.Add(arg);
     }

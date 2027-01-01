@@ -137,11 +137,12 @@ function configureSecurityPolicies() {
       !mainWindow.isDestroyed() &&
       details.webContentsId === mainWindow.webContents.id &&
       details.frame?.parent === null &&
-      ["POST", "PATCH", "DELETE"].includes(details.method)
+      ["GET", "POST", "PATCH", "DELETE"].includes(details.method)
     ) {
       try {
         const parsed = new URL(details.url);
-        if (parsed.origin === allowedOrigin && /^\/api\/(windows\/[^/]+\/(internet|agent\/(message|stop|permissions\/[^/]+))|threads(\/[^/]+)?|session\/(start|stop|prompt|cancel|config|model|permissions\/[^/]+))$/.test(parsed.pathname)) {
+        const provider = /^\/api\/providers\/[^/]+(\/(install|signin|code|cancel))?$/.test(parsed.pathname);
+        if (parsed.origin === allowedOrigin && (provider || details.method !== "GET" && /^\/api\/(windows\/[^/]+\/(internet|agent\/(message|stop|permissions\/[^/]+))|threads(\/[^/]+)?|session\/(start|stop|prompt|cancel|config|model|permissions\/[^/]+))$/.test(parsed.pathname))) {
           callback({
             requestHeaders: {
               ...details.requestHeaders,

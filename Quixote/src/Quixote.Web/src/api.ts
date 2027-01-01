@@ -7,6 +7,7 @@ import type {
   PermissionRequest,
   PermissionResolvedEvent,
   PromptResponse,
+  ProviderSetup,
   SessionSnapshot,
   StartSessionRequest,
   StateEvent,
@@ -101,6 +102,9 @@ return {
   deleteThread: (id: string) => call<{ deletedId: string; defaultThreadId: string }>("DELETE", `/api/threads/${enc(id)}`),
   health: () => call<HealthResponse>("GET", "/api/health"),
   session: () => call<SessionSnapshot>("GET", "/api/session"),
+  providerSetup: (id: string) => call<ProviderSetup>("GET", `/api/providers/${enc(id)}`),
+  providerAction: (id: string, action: "install" | "signin" | "code" | "cancel", body: object = {}) =>
+    call<ProviderSetup>("POST", `/api/providers/${enc(id)}/${action}`, body),
   start: (request: StartSessionRequest) =>
     call<SessionSnapshot>("POST", "/api/session/start", request),
   stop: () => call<SessionSnapshot>("POST", "/api/session/stop"),

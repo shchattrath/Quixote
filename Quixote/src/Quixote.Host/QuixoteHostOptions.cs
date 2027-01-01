@@ -22,6 +22,8 @@ public sealed record QuixoteHostOptions
   internal Func<string>? WindowCheckCode { get; init; }
   public TimeSpan? InactivityTimeout { get; init; }
   public Func<IProviderRuntime>? RuntimeFactory { get; init; }
+  /// <summary>Downloads and signs in agents. Tests pass their own, so nothing real is fetched.</summary>
+  public Quixote.Engine.Runtimes.AgentRuntimes? Runtimes { get; init; }
   public string? SessionFraming { get; init; } = QuixoteHostSession.DefaultAgentFraming;
 
   public static QuixoteHostOptions CreateDefault() => new();

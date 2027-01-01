@@ -136,7 +136,8 @@ class RunnerSupervisor {
   constructor(options) {
     this.runnerPath = options.runnerPath;
     this.wwwRootPath = options.wwwRootPath;
-    this.env = options.env || buildRuntimeEnvironment();
+    // The runner starts downloaded agents with this app's own Node.
+    this.env = { ...(options.env || buildRuntimeEnvironment()), QUIXOTE_NODE: process.execPath };
     this.cwd = options.cwd;
     this.extraArgs = options.extraArgs || [];
     this.startTimeoutMs = options.startTimeoutMs || DEFAULT_START_TIMEOUT_MS;

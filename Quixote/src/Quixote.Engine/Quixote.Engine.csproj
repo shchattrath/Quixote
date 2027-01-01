@@ -4,4 +4,9 @@
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Runtimes\*.lock.json" LogicalName="%(Filename)%(Extension)" />
+    <InternalsVisibleTo Include="Quixote.Tests" />
+  </ItemGroup>
+
 </Project>

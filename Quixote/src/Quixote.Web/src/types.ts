@@ -37,6 +37,13 @@ export interface ProviderInfo {
   supportsConfigOptions: boolean;
 }
 
+export interface ProviderSetup {
+  state: "missing" | "installing" | "signedOut" | "signingIn" | "ready";
+  percent: number;
+  error?: string | null;
+  url?: string | null;
+}
+
 export interface HealthResponse {
   status: string;
   providers: ProviderInfo[];
