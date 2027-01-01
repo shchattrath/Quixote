@@ -552,6 +552,7 @@ public sealed partial class AgentRuntimes : IDisposable
       var (asset, hash) = (Os, Cpu) switch
       {
         ("win32", "x64") => ("windows_x64.zip", "cb95a7a933cc0ca5dcef2e97012edd7521148a6fd0e50fa2e2d0438ab1b7f52f"),
+        ("win32", "arm64") => ("windows_arm64.zip", "639e5b11c6a733bae5f89b4da231d3707fcd8238d8031d8eedf63888cc83bb6d"),
         ("darwin", "arm64") => ("mac_arm64.tar.gz", "f90ba4354af22903ceb09fa1ff134eda3ec96613510a7fdd65391550d71c531e"),
         ("darwin", "x64") => ("mac_x64.tar.gz", "012984681c8126407a1ee3aa1499b25fbe18e564aa7aa8e750544e932e588a45"),
         ("linux", "x64") => ("linux_x64.tar.gz", "308f1921e3148e6bd0a3414c033b2e131eca530016c633bb3a0283c7c2d5130b"),
