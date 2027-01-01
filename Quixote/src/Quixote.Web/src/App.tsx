@@ -620,8 +620,10 @@ export default function App() {
   const [tabsRestored, setTabsRestored] = useState(false);
   const [settingsFor, setSettingsFor] = useState<string | null>(null);
   const [splashPhase, setSplashPhase] = useState<"shown" | "entering" | "done">("shown");
+  const workspaceRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (workspaceRef.current) workspaceRef.current.inert = splashPhase !== "done";
     if (splashPhase === "shown") {
       const t = window.setTimeout(() => setSplashPhase("entering"), 3000);
       return () => window.clearTimeout(t);
@@ -629,6 +631,9 @@ export default function App() {
     if (splashPhase === "entering") {
       const t = window.setTimeout(() => setSplashPhase("done"), 550);
       return () => window.clearTimeout(t);
+    }
+    if (splashPhase === "done") {
+      workspaceRef.current?.querySelector<HTMLElement>('[data-testid="chat-input"]')?.focus();
     }
   }, [splashPhase]); // "" is the first chat's id
 
@@ -841,6 +846,7 @@ export default function App() {
         )}
 
         <div
+          ref={workspaceRef}
           className={`workspace-body${splashPhase === "shown" ? " splash-pending" : splashPhase === "entering" ? " splash-entering" : ""}`}
           data-testid="workspace-body"
         >
