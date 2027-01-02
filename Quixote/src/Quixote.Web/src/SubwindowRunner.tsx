@@ -2,6 +2,7 @@ import { Check, ChevronDown, ChevronRight, Copy, CornerDownLeft, Globe, RotateCw
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "./api";
+import { copyText } from "./clipboard";
 import { SandboxedHtmlFrame, type SandboxedHtmlFrameProps } from "./SandboxedHtmlFrame";
 import { WindowErrorBar } from "./WindowErrorBar";
 import { WindowSlot } from "./WindowInstancePool";
@@ -135,14 +136,9 @@ export function SubwindowRunner({ window: win, live, theme = "light", place, too
   }, [content]);
 
   const handleCopy = async (event: React.MouseEvent<HTMLElement>) => {
-    // A popped-out window has its own clipboard permission.
-    const view = event.currentTarget.ownerDocument.defaultView ?? window;
-    try {
-      await view.navigator.clipboard.writeText(content);
+    if (await copyText(content, event.currentTarget.ownerDocument)) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // Clipboard may be unavailable in restricted contexts
     }
   };
 

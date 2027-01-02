@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { Check, Copy } from "lucide-react";
 import { Highlight, type PrismTheme } from "prism-react-renderer";
+import { copyText } from "./clipboard";
 
 const JAPANDI_PRISM_THEME: PrismTheme = {
   plain: { color: "var(--ink)", backgroundColor: "transparent" },
@@ -44,18 +45,19 @@ export function CodeBlock({
     [],
   );
 
-  const handleCopy = () => {
-    void navigator.clipboard
-      ?.writeText(trimmed)
-      .then(() => {
-        setCopied(true);
-        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = window.setTimeout(() => {
-          setCopied(false);
-          copyTimerRef.current = null;
-        }, 1600);
-      })
-      .catch(() => {});
+  const markCopied = () => {
+    setCopied(true);
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopied(false);
+      copyTimerRef.current = null;
+    }, 1600);
+  };
+
+  const handleCopy = (e: MouseEvent<HTMLButtonElement>) => {
+    void copyText(trimmed, e.currentTarget.ownerDocument).then((ok) => {
+      if (ok) markCopied();
+    });
   };
 
   return (
