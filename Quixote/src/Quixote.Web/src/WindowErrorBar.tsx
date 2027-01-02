@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
+import { copyText } from "./clipboard";
 
 /** What went wrong in a window, wherever the window sits. */
 export function WindowErrorBar({ id, message, stack }: { id: string; message: string; stack?: string }) {
@@ -7,13 +8,12 @@ export function WindowErrorBar({ id, message, stack }: { id: string; message: st
   const timer = useRef<number>();
   useEffect(() => () => window.clearTimeout(timer.current), []);
   const copy = (event: React.MouseEvent<HTMLElement>) => {
-    // A popped-out window has its own clipboard permission.
-    const view = event.currentTarget.ownerDocument.defaultView ?? window;
-    void view.navigator.clipboard?.writeText(stack ? `${message}\n${stack}` : message).then(() => {
+    void copyText(stack ? `${message}\n${stack}` : message, event.currentTarget.ownerDocument).then((ok) => {
+      if (!ok) return;
       setCopied(true);
       window.clearTimeout(timer.current);
       timer.current = window.setTimeout(() => setCopied(false), 1500);
-    }).catch(() => {});
+    });
   };
   return (
     <div className="chat-window-error-bar" role="alert" data-testid={`window-error:${id}`}>
