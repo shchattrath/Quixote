@@ -103,3 +103,29 @@ test("a checklist tick that cannot be saved stays and says so", async ({ page })
   await expect(page.getByRole("status")).toHaveText("Not saved yet. Tick any item to try again.");
   await expect(page.getByRole("checkbox", { name: "Hat" })).toBeChecked();
 });
+
+test("a checklist row spans the whole list and ticks from its far end", async ({ page }) => {
+  const items = [{ group: "Bag", label: "Hat" }, { label: "Map" }, { label: "x".repeat(300) }];
+  for (const width of [320, 640, 1000]) {
+    await open(page, "checklist", { items }, width);
+    for (const row of await page.locator("li").all())
+      expect((await row.locator("label").boundingBox())!.width).toBe((await row.boundingBox())!.width);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+
+    const row = (await page.getByRole("listitem").filter({ hasText: "Map" }).boundingBox())!;
+    const y = row.y + row.height / 2;
+    // The page's right padding is outside the list.
+    await page.mouse.click(row.x + row.width + 4, y);
+    await expect(page.locator("input:checked")).toHaveCount(0);
+    expect(await page.evaluate(() => (window as any).saved)).toBeNull();
+    await page.mouse.click(row.x + row.width - 4, y);
+    await expect(page.getByRole("checkbox", { name: "Map" })).toBeChecked();
+    await expect(page.locator("input:checked")).toHaveCount(1);
+    await expect(page.getByRole("status")).toHaveText("Saved");
+  }
+});
+
+test("an empty checklist says there is nothing to tick off", async ({ page }) => {
+  await open(page, "checklist", { items: [] }, 320);
+  await expect(page.getByText("Nothing to tick off.")).toBeVisible();
+});
